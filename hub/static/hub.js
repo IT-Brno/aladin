@@ -5038,6 +5038,21 @@ function nastavUsporny() {
 }
 window.HubUsporny = {nastav: nastavUsporny, slaby: slabyPocitac};
 
+/* Okno, na které se nikdo nedívá, nemá kreslit animace (hub.css):
+   schované (minimalizované, jiná plocha) → stojí všechny, na pozadí za jiným
+   oknem → jen ozdobné (Claudíci, kostra). Okno má vypnuté brzdění na pozadí
+   (desktop/main.js, kvůli dotazům od Clauda), takže by jinak kreslilo 60×
+   za vteřinu i tehdy, když ho nikdo nevidí. */
+function nastavViditelnostOkna() {
+  const k = document.documentElement.classList;
+  k.toggle('okno-skryte', document.hidden);
+  k.toggle('okno-v-pozadi', !document.hidden && !document.hasFocus());
+}
+document.addEventListener('visibilitychange', nastavViditelnostOkna);
+window.addEventListener('focus', nastavViditelnostOkna);
+window.addEventListener('blur', nastavViditelnostOkna);
+nastavViditelnostOkna();
+
 let reloadZnovu = null;
 async function reload() {
   STATE = await (window.__stavPredem ? window.__stavPredem.then((r) => {
@@ -6621,13 +6636,15 @@ function handle(msg) {
       tab.term.write(recolor(tab, msg.d));
       const now = Date.now();
       tab.lastOut = now;
-      // Chat (čtení) se hned doptá na přepis — odpověď je vidět bez čekání na další dotaz.
-      if (tab.cteni && tab.cteni.ping) tab.cteni.ping();
       if (now - (tab.lastInput || 0) > 400) {
         (tab.outTimes = tab.outTimes || []).push(now);
         if (tab.outTimes.length > 12) tab.outTimes.shift();
       }
     }
+  } else if (msg.t === 'prepis') {
+    // Přepis konverzace přibyl (server.py, hlidej_prepisy) — chat se doptá hned.
+    const tab = TABS.find(t => t.id === msg.id);
+    if (tab && tab.cteni && tab.cteni.ping) tab.cteni.ping();
   } else if (msg.t === 'opened') {
     const tab = TABS.find(t => t.ref === msg.ref);
     if (tab) {

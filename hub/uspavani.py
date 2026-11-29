@@ -166,16 +166,52 @@ def pamet_tabu(session):
 
 
 def tlak():
-    """Podíl stropu prostoru, který drží procesy (bez cache souborů); 0 = nevíme."""
+    """Podíl stropu prostoru, který drží procesy (bez cache souborů); 0 = nevíme.
+
+    Na počítači (bez stropu cgroupy) podíl obsazené paměti celého systému —
+    na notebooku s 8 GB, kde je volných 1,8 GB, se nečinné chaty uspí po
+    TLAK_MIN minutách místo po výchozích 45."""
     try:
         st = core.pamet_prostoru()
         if not st:
-            return 0.0
+            return tlak_systemu()
         cur, mx, _ = st
         anon = core.pamet_anon()
         return (anon if anon else cur) / mx if mx else 0.0
     except Exception:
         return 0.0
+
+
+def tlak_systemu():
+    """1 − dostupná/celková paměť systému (Linux, Windows); 0 = nevíme."""
+    if _PROC:
+        try:
+            info = {}
+            with open("/proc/meminfo", encoding="ascii") as fh:
+                for line in fh:
+                    k, _, v = line.partition(":")
+                    info[k] = int(v.split()[0])
+            celk, volno = info.get("MemTotal", 0), info.get("MemAvailable", 0)
+            return 1 - volno / celk if celk and volno else 0.0
+        except (OSError, ValueError):
+            return 0.0
+    if core.IS_WINDOWS:
+        try:
+            import ctypes
+
+            class _Stav(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            st = _Stav()
+            st.dwLength = ctypes.sizeof(_Stav)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) and st.ullTotalPhys:
+                return 1 - st.ullAvailPhys / st.ullTotalPhys
+        except Exception:
+            return 0.0
+    return 0.0
 
 
 def ma_konverzaci(path):

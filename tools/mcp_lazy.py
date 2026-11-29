@@ -176,8 +176,12 @@ class Zastupce:
             if mid is not None and "method" not in msg and mid in self.cekaji:
                 metoda = self.cekaji.pop(mid)
                 res = msg.get("result")
+                chyba = msg.get("error")
                 if isinstance(res, dict) and not res.get("nextCursor"):
                     self.cache[metoda] = res
+                    self._uloz()
+                elif isinstance(chyba, dict) and chyba.get("code") == -32601:
+                    self.cache[metoda] = {"__chyba": chyba}     # „tohle neumím“ platí i příště
                     self._uloz()
             if msg.get("method") in ZMENA.values():
                 # Server sám ohlásil změnu — mezipaměť zahodit, klient si řekne znovu.
@@ -210,9 +214,21 @@ class Zastupce:
         if metoda == "ping" and self.proc is None:
             return self.klientovi({"jsonrpc": "2.0", "id": mid, "result": {}})
         params = msg.get("params") or {}
-        if metoda in LISTY and self.proc is None and not params.get("cursor") \
-                and isinstance(self.cache.get(metoda), dict):
-            return self.klientovi({"jsonrpc": "2.0", "id": mid, "result": self.cache[metoda]})
+        if metoda in LISTY and self.proc is None and not params.get("cursor"):
+            ulozene = self.cache.get(metoda)
+            if isinstance(ulozene, dict) and "__chyba" in ulozene:
+                # Server tenhle seznam neumí (Method not found) — odpověď je
+                # uložená taky. Dřív se kvůli ní pouštěl celý server v každém
+                # chatu (prompts/list u Robloxu, Playwrightu…) a už běžel dál.
+                return self.klientovi({"jsonrpc": "2.0", "id": mid, "error": ulozene["__chyba"]})
+            if isinstance(ulozene, dict):
+                return self.klientovi({"jsonrpc": "2.0", "id": mid, "result": ulozene})
+            caps = (self.cache.get("initialize") or {}).get("capabilities")
+            if isinstance(caps, dict) and metoda.split("/")[0] not in caps:
+                # Schopnost server v initialize neohlásil: prázdný seznam bez spuštění.
+                prazdne = {"tools/list": "tools", "prompts/list": "prompts", "resources/list": "resources",
+                           "resources/templates/list": "resourceTemplates"}[metoda]
+                return self.klientovi({"jsonrpc": "2.0", "id": mid, "result": {prazdne: []}})
         if self.proc is None:
             byl = bool(self.cache.get("initialize"))
             err = self.spust()

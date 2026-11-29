@@ -3140,6 +3140,7 @@ def start():
     if prohlizec.povoleno(bool(core.CONFIG.get("server_mode"))):
         threading.Thread(target=prohlizec.hlidej_necinnost, args=(core.log,), daemon=True).start()
     threading.Thread(target=chats.warm_up, daemon=True).start()
+    threading.Thread(target=hlidej_prepisy, args=(HUB,), name="prepisy", daemon=True).start()
     threading.Thread(target=HUB.hlidej_nazvy, name="nazvy-tabu", daemon=True).start()
     # Naplánované úlohy: v nastavený čas nový tab s Claudem a zadáním (hub/naplanovane.py).
     from . import naplanovane
@@ -3209,6 +3210,50 @@ def open_ukol_tab(title, path, prompt, ukol=""):
     core.log(f"tab otevřen: úkol ze serveru {session.path or '~'} [claude]")
     HUB.broadcast({"t": "tab-opened", **session.info()})
     return session.info()
+
+
+def hlidej_prepisy(hub, kazdych=0.25, cesta_kazdych=5.0):
+    """Přepis konverzace se změnil → okno se hned doptá (cteni.js, ping).
+
+    Dřív se okno ptalo samo při každém výstupu terminálu — a Claude Code
+    kreslí ukazatel práce desetkrát za vteřinu, i když se v přepisu nic
+    nemění. Teď se tu čtyřikrát za vteřinu jen podívá na velikost souboru
+    (stat) a okno dostane zprávu, až když přibylo. Cesta k přepisu se hledá
+    jen občas (transcript_for umí procházet složku)."""
+    cesty, velikosti = {}, {}
+    while True:
+        time.sleep(kazdych)
+        try:
+            if not hub.conns:
+                continue
+            ted = time.monotonic()
+            zive = set()
+            for s in list(hub.sessions.values()):
+                if getattr(s, "exited", False) or getattr(s, "uspany", False):
+                    continue
+                if not (s.kind == "project" or s.kind.startswith("slash:")):
+                    continue
+                zive.add(s.id)
+                c = cesty.get(s.id)
+                if not c or ted - c[1] > cesta_kazdych:
+                    c = cesty[s.id] = (core.transcript_for(s), ted)
+                if not c[0]:
+                    continue
+                try:
+                    velikost = os.path.getsize(c[0])
+                except OSError:
+                    cesty.pop(s.id, None)
+                    continue
+                stara = velikosti.get(s.id)
+                velikosti[s.id] = (c[0], velikost)
+                if stara is not None and stara != (c[0], velikost):
+                    hub.broadcast({"t": "prepis", "id": s.id})
+            for sid in [x for x in velikosti if x not in zive]:
+                velikosti.pop(sid, None)
+                cesty.pop(sid, None)
+        except Exception as exc:
+            core.log_error("hlídání přepisů", exc)
+            time.sleep(5)
 
 
 def watch_autosave():

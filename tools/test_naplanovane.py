@@ -109,9 +109,13 @@ class Ulohy(unittest.TestCase):
     def test_splatna_po_terminu(self):
         u = self.nova()
         od = dt.datetime.fromtimestamp(u["od"])
-        # Den poté v 7:01 — termín 7:00 je splatný.
-        zitra = (od + dt.timedelta(days=1)).replace(hour=7, minute=1)
-        self.assertEqual(N._splatne(zitra), [u["id"]])
+        # Minutu po nejbližších 7:00 po založení — termín je splatný. (Dřív „den
+        # poté v 7:01“: úloha založená po půlnoci měla nejbližší termín ještě
+        # týž den a ten zítřejší už byl propadlý → test padal mezi 0:00 a 7:00.)
+        termin = od.replace(hour=7, minute=0, second=0, microsecond=0)
+        if termin <= od:
+            termin += dt.timedelta(days=1)
+        self.assertEqual(N._splatne(termin + dt.timedelta(minutes=1)), [u["id"]])
 
     def test_dlouho_propadla_se_nedohani(self):
         u = self.nova()

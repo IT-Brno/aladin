@@ -6218,3 +6218,9 @@ html.usporny .hriste { display: none !important; }
 .cteni-soubor-msg { padding: 8px 12px; color: var(--dim); font-family: system-ui, sans-serif; }
 .cteni-soubor-diff { margin: 0; max-height: none; }
 .cteni-soubor .cteni-html { margin: 8px; }
+
+/* Animace jen tehdy, když je okno vidět (hub.js, nastavViditelnostOkna). */
+html.okno-skryte *, html.okno-skryte *::before, html.okno-skryte *::after { animation-play-state: paused !important; }
+html.okno-v-pozadi .hriste, html.okno-v-pozadi .hriste *, html.okno-v-pozadi .claudik, html.okno-v-pozadi .claudik *,
+html.okno-v-pozadi .tab-visi, html.okno-v-pozadi .tab-visi *, html.okno-v-pozadi .cteni-kostra *,
+html.okno-v-pozadi .kostra-ja, html.okno-v-pozadi .kostra-on span { animation-play-state: paused !important; }

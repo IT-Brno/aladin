@@ -282,7 +282,7 @@ RENDERERU = 4
 # Po kolika minutách bez použití se prohlížeč zavře (0 = nikdy). Spustí se
 # zase sám, jakmile ho Claude (most, hub/prohlizec_proxy.py) nebo okno
 # v appce bude chtít; přihlášení zůstávají v profilu.
-NECINNOST_MIN = 20
+NECINNOST_MIN = 10            # dřív 20 — Chromium s kartami drží ~1,4 GB, naběhne znovu za pár vteřin
 _AKTIVITA_KAZDYCH = 20.0
 _aktivita_zapsana = 0.0
 
@@ -441,7 +441,7 @@ def zavri_prohlizec():
 # Karty, na které nikdo dlouho nesáhl (Claude přes most ani člověk v okně),
 # se zavřou a jejich adresa se zapamatuje (`odlozene`). Každá karta je
 # vlastní proces stránky (80–600 MB) a Claude je po sobě nezavírá.
-KARTA_NECINNOST_MIN = 30
+KARTA_NECINNOST_MIN = 15      # dřív 30
 MAX_KARET = 8               # víc živých karet → zavřou se nejdéle nepoužité
 KARTA_CHRANENA = 120        # karta použitá před méně než tolika vteřinami se nezavírá nikdy
 ODLOZENE_MAX = 50

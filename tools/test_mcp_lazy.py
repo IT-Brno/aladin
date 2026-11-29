@@ -88,6 +88,17 @@ class Lina(unittest.TestCase):
         self.assertEqual(out[2]["result"]["tools"][0]["name"], "secti")
         self.assertEqual(self.startu(), 1, "seznam má jít z mezipaměti")
 
+    def test_neohlaseny_seznam_bez_serveru(self):
+        """prompts/list, které server neohlásil (Roblox, Playwright…), nesmí v každém
+        chatu pouštět celý server — dřív jich pak běžely kopie v každém chatu."""
+        self.chat([self.INIT, self.INITED, self.LIST])
+        prompts = {"jsonrpc": "2.0", "id": 4, "method": "prompts/list"}
+        sablony = {"jsonrpc": "2.0", "id": 5, "method": "resources/templates/list"}
+        out = self.chat([self.INIT, self.INITED, self.LIST, prompts, sablony])
+        self.assertEqual(out[4]["result"], {"prompts": []})
+        self.assertEqual(out[5]["result"], {"resourceTemplates": []})
+        self.assertEqual(self.startu(), 1, "seznam, který server neumí, server pouštět nemá")
+
     def test_volani_server_pusti(self):
         self.chat([self.INIT, self.INITED, self.LIST])
         out = self.chat([self.INIT, self.INITED, self.LIST, self.CALL])

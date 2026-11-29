@@ -17,8 +17,9 @@
 
 (function (global) {
 
-  const POLL = 1200;          // jak často se ptát, když se něco děje
-  const POLL_KLID = 4000;     // a jak, když se dlouho nic nezměnilo
+  // Změnu přepisu hlásí server sám (zpráva „prepis“ → ping), dotazování je jen pojistka.
+  const POLL = 3000;          // jak často se ptát, když se něco děje
+  const POLL_KLID = 8000;     // a jak, když se dlouho nic nezměnilo
   const KLID_PO = 6;          // po kolika prázdných dotazech zpomalit
   const U_DNA = 90;           // px od spodku, dokud se ještě roluje samo
   // Kolik řádků konverzace stránka drží. Tab otevřený celý den přidává
@@ -3339,7 +3340,7 @@
     // Dotaz hned po výstupu terminálu (ping): krátké zpoždění, ať se slepí
     // kousky jednoho výpisu, a nejvýš jeden dotaz za PING_MIN.
     let pingTimer = null, posledniTik = 0;
-    const PING_ZPOZDENI = 120, PING_MIN = 450;
+    const PING_ZPOZDENI = 40, PING_MIN = 300;
 
     /* Agenti si píšou vlastní přepisy — dokud některý běží, doptává se
        čtení i na ně (co zrovna dělá, kolik nástrojů, kolik tokenů). */
