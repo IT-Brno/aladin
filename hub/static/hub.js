@@ -5112,6 +5112,42 @@ function openWith(agentId, {path, title}) {
   return openTab({kind: 'project', path, title, agent: agentId});
 }
 
+/* Čtení konverzace v tabu (cteni.js). Zvlášť, ať se dá zahodit a znovu pustit:
+   chat, na který se dlouho nikdo nedíval, vykreslenou konverzaci uvolní
+   (uvolniSkryteTaby) a po otevření si ji načte ze serveru znovu. */
+function zapniCteni(tab) {
+    tab.cteni = HubCteni.install(tab, {api, notice: toast, imageUrl, openLink, copy: copyText,
+                                       // Neodeslané zprávy z okna (ne z fronty na serveru) — přežijí reload.
+                                       odchozi: {nacti: () => nactiOdchozi(tab), uloz: (list) => ulozOdchozi(tab, list)},
+                                       rozvetvit: rozvetvitChat,
+                                       aktivni: () => ACTIVE === tab,
+                                       // Nepřevzatá zpráva se po restartu pošle sama znovu; odesílání jde pozastavit.
+                                       znovu: (text) => !!(tab.composer && tab.composer.znovu && tab.composer.znovu(text)),
+                                       zahod: (text) => !tab.composer || !tab.composer.zahod || tab.composer.zahod(text),
+                                       jeOnline: online,
+                                       pozastaveno: () => !!tab.pozastaveno,
+                                       pozastavit: (on) => {
+                                         tab.pozastaveno = !!on;
+                                         if (tab.id) api('fronta-pauza', {tab: tab.id, on: !!on}).catch(() => {});
+                                       },
+                                       serverZnovu: (id) => { if (tab.id) api('fronta-znovu', {tab: tab.id, id}).catch(() => {}); },
+                                       serverIhned: (id) => { if (tab.id) api('fronta-ihned', {tab: tab.id, id}).catch(() => {}); },
+                                       // Úprava a smazání zprávy, která ještě čeká (vrací odpověď serveru, nebo null při pádu spojení).
+                                       serverSeznam: async () => { try { return tab.id ? await api('fronta?tab=' + tab.id) : null; } catch (_) { return null; } },
+                                       serverUprav: (id, text) => api('fronta-uprav', {tab: tab.id, id, text}),
+                                       serverSmaz: (id) => api('fronta-zrus', {tab: tab.id, id}),
+                                       // Majitelův chat, který už je sdílený: bubliny podle lidí.
+                                       sdileny: () => { const r = relaceTabu(tab); return r ? {ja: r.majitel, majitel: r.majitel} : null; },
+                                       // Tlačítko rychlé odpovědi pod odpovědí Clauda.
+                                       odpovez: (text) => !!(tab.composer && tab.composer.run(text + '\r')),
+                                       // Panel Průběh vpravo (renderPrehled).
+                                       prehled: () => { if (ACTIVE === tab) showActionbar(tab); }});
+    // Co na serveru po restartu nebo reloadu ještě čeká, se ukáže znovu — i pozastavení.
+    nactiFrontu(tab);
+    // Úsilí mohla bublina zjistit dřív, než vzniklo hřiště — Claudík se převlékne hned.
+    if (tab.effort && tab.cteni.hriste) tab.cteni.hriste.effort(tab.effort);
+}
+
 function createTab({kind, path, title, id, agent, model, background, bypass, mode, resume, vault, novy}) {
   const ref = ++refSeq;
   const pane = document.createElement('div');
@@ -5130,7 +5166,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
     /* Server přehrává po reloadu jen 256 kB (server.py SCROLLBACK), víc
        historie tedy stejně nepřežije. 100 000 řádků bylo ~150 MB na tab —
        u dvaceti tabů stránka tuhla a padala. */
-    scrollback: 3000,
+    scrollback: SCROLLBACK,
     cursorBlink: true,
     allowProposedApi: true,
     theme: termTheme({vault}),   // firemní tab je fialový od prvního znaku
@@ -5196,36 +5232,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
      svůj přepis nepíšou, takže by nebylo z čeho číst. */
   if (kind === 'project' && window.HubCteni &&
       (agent || STATE.default_agent || 'claude') === 'claude') {
-    tab.cteni = HubCteni.install(tab, {api, notice: toast, imageUrl, openLink, copy: copyText,
-                                       // Neodeslané zprávy z okna (ne z fronty na serveru) — přežijí reload.
-                                       odchozi: {nacti: () => nactiOdchozi(tab), uloz: (list) => ulozOdchozi(tab, list)},
-                                       rozvetvit: rozvetvitChat,
-                                       aktivni: () => ACTIVE === tab,
-                                       // Nepřevzatá zpráva se po restartu pošle sama znovu; odesílání jde pozastavit.
-                                       znovu: (text) => !!(tab.composer && tab.composer.znovu && tab.composer.znovu(text)),
-                                       zahod: (text) => !tab.composer || !tab.composer.zahod || tab.composer.zahod(text),
-                                       jeOnline: online,
-                                       pozastaveno: () => !!tab.pozastaveno,
-                                       pozastavit: (on) => {
-                                         tab.pozastaveno = !!on;
-                                         if (tab.id) api('fronta-pauza', {tab: tab.id, on: !!on}).catch(() => {});
-                                       },
-                                       serverZnovu: (id) => { if (tab.id) api('fronta-znovu', {tab: tab.id, id}).catch(() => {}); },
-                                       serverIhned: (id) => { if (tab.id) api('fronta-ihned', {tab: tab.id, id}).catch(() => {}); },
-                                       // Úprava a smazání zprávy, která ještě čeká (vrací odpověď serveru, nebo null při pádu spojení).
-                                       serverSeznam: async () => { try { return tab.id ? await api('fronta?tab=' + tab.id) : null; } catch (_) { return null; } },
-                                       serverUprav: (id, text) => api('fronta-uprav', {tab: tab.id, id, text}),
-                                       serverSmaz: (id) => api('fronta-zrus', {tab: tab.id, id}),
-                                       // Majitelův chat, který už je sdílený: bubliny podle lidí.
-                                       sdileny: () => { const r = relaceTabu(tab); return r ? {ja: r.majitel, majitel: r.majitel} : null; },
-                                       // Tlačítko rychlé odpovědi pod odpovědí Clauda.
-                                       odpovez: (text) => !!(tab.composer && tab.composer.run(text + '\r')),
-                                       // Panel Průběh vpravo (renderPrehled).
-                                       prehled: () => { if (ACTIVE === tab) showActionbar(tab); }});
-    // Co na serveru po restartu nebo reloadu ještě čeká, se ukáže znovu — i pozastavení.
-    nactiFrontu(tab);
-    // Úsilí mohla bublina zjistit dřív, než vzniklo hřiště — Claudík se převlékne hned.
-    if (tab.effort && tab.cteni.hriste) tab.cteni.hriste.effort(tab.effort);
+    zapniCteni(tab);
   }
   if (kind === 'project' || kind.startsWith('slash:')) {
     tab.composer = HubComposer.install(tab, {
@@ -5490,6 +5497,33 @@ function measure(tab) {
   return {cols: 100, rows: 30};
 }
 
+/* Úspora paměti okna. Každý otevřený chat drží vykreslenou konverzaci
+   (čtení) a terminál s historií — u sedmi dlouhých chatů ~1 GB v okně, i když
+   se kouká na jeden. Chat, na který se 5 minut nikdo nedíval, čtení zahodí
+   a historii terminálu zkrátí; konverzace i Claude běží dál na serveru a po
+   otevření se čtení za okamžik načte znovu. */
+const USPAT_OKNO_MS = 5 * 60 * 1000;
+const SCROLLBACK = 3000, SCROLLBACK_SKRYTY = 300;
+function uvolniSkryteTaby() {
+  const ted = Date.now();
+  for (const t of TABS) {
+    if (t === ACTIVE || !t.cteni || t.cteniPryc) continue;
+    if (!t.videnoAt) { t.videnoAt = ted; continue; }
+    if (ted - t.videnoAt < USPAT_OKNO_MS) continue;
+    try { t.cteni.release(); } catch (_) { /* nic */ }
+    t.cteni = null;
+    t.cteniPryc = true;
+    try { t.term.options.scrollback = SCROLLBACK_SKRYTY; } catch (_) { /* starší xterm */ }
+  }
+}
+function obnovCteni(tab) {
+  tab.cteniPryc = false;
+  tab.frontaNactena = false;
+  try { tab.term.options.scrollback = SCROLLBACK; } catch (_) { /* starší xterm */ }
+  if (window.HubCteni) zapniCteni(tab);
+}
+setInterval(uvolniSkryteTaby, 60 * 1000);
+
 function activate(tab) {
   // Otevřít tab jiného prostoru = přepnout na něj celé okno.
   if (tab && TABS.includes(tab) && STATE && STATE.config && tabProstor(tab) !== prostor()) {
@@ -5497,6 +5531,8 @@ function activate(tab) {
   }
   // Odložený tab (rychlý start, restore): připojí se, až na něj člověk klepne.
   if (tab && tab.odlozeno) { tab.odlozeno = false; if (tab.id) attachTab(tab); }
+  if (ACTIVE && ACTIVE !== tab) ACTIVE.videnoAt = Date.now();   // odchází se z něj
+  if (tab && tab.cteniPryc) obnovCteni(tab);
   ACTIVE = tab;
   document.dispatchEvent(new CustomEvent('hub-tab', {detail: tab ? {id: tab.id, title: tab.title, path: tab.path || ''} : null}));
   showProjekty(false);
