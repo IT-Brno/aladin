@@ -31,6 +31,7 @@ CONFIG="$CLAUDE_DIR/hub-config.json"
 ASSUME_YES=false
 MINIMAL=false
 APP=false
+CORE=false
 UPDATE=false
 for arg in "$@"; do
     case "$arg" in
@@ -43,6 +44,11 @@ for arg in "$@"; do
         # Instalačka ke stažení (AppImage, .dmg) pouští tohle z okna hubu
         # (hub/setup.py): bez otázek a navíc doinstaluje Claude Code.
         --app) ASSUME_YES=true; APP=true ;;
+        # Instalačka ke stažení od 2.154.0: jen appka, žádné cizí programy.
+        # Git, Claude Code, Node, Obsidian, gh i prohlížeč pro Clauda se
+        # doinstalují až v appce (průvodce → krok Počítač, hub/vybava.py) —
+        # člověk vidí, co se děje, a když něco nejde samo, dostane příkaz.
+        --core) ASSUME_YES=true; APP=true; CORE=true ;;
     esac
 done
 
@@ -120,7 +126,7 @@ else
     echo -e "     ${D}Nativní okno: sudo apt install gir1.2-webkit2-4.1  (nebo chromium)${R}"
 fi
 
-if ! command -v claude >/dev/null 2>&1 && $APP; then
+if ! command -v claude >/dev/null 2>&1 && $APP && ! $CORE; then
     # Oficiální instalačka Claude Code jde do ~/.local/bin, bez sudo.
     info "instaluju Claude Code…"
     if curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1; then
@@ -129,6 +135,8 @@ if ! command -v claude >/dev/null 2>&1 && $APP; then
 fi
 if command -v claude >/dev/null 2>&1; then
     ok "Claude Code CLI ($(command -v claude))"
+elif $CORE; then
+    info "Claude Code tu ještě není — doinstaluješ ho v appce (krok Počítač)"
 else
     warn "Claude Code CLI ('claude') není v PATH — Hub se spustí, ale taby zůstanou v shellu."
     echo -e "     ${D}curl -fsSL https://claude.ai/install.sh | bash${R}"
@@ -161,8 +169,8 @@ install_node_user() {
 NODE_MAJOR="$(node -v 2>/dev/null | sed 's/^v//; s/\..*//')"
 if [ -n "$NODE_MAJOR" ] && [ "$NODE_MAJOR" -ge 20 ]; then
     ok "Node.js $(node -v)"
-elif $MINIMAL; then
-    info "--minimal: Node.js nedoinstalovávám"
+elif $MINIMAL || $CORE; then
+    info "Node.js nedoinstalovávám — nabídne ho appka (krok Počítač)"
 else
     info "doinstalovávám Node.js 22 ${D}(prohlížeč pro Clauda, MCP servery)${R}"
     if [ "$(uname)" = "Darwin" ]; then
@@ -178,7 +186,7 @@ fi
 # git: skilly do vaultu, klon vaultu, verze projektů v panelu.
 if command -v git >/dev/null 2>&1; then
     ok "git"
-elif ! $MINIMAL; then
+elif ! $MINIMAL && ! $CORE; then
     info "doinstalovávám git"
     if [ "$(uname)" = "Darwin" ]; then
         { command -v brew >/dev/null 2>&1 && brew install git >/dev/null 2>&1; } || xcode-select --install >/dev/null 2>&1
@@ -337,8 +345,8 @@ detect_vault() {
 echo ""
 if $UPDATE; then
     :   # aktualizace: programy i vault už stroj má
-elif $MINIMAL; then
-    info "--minimal: Obsidian ani gh nedoinstalovávám"
+elif $MINIMAL || $CORE; then
+    info "Obsidian ani gh nedoinstalovávám — nabídne je appka (krok Počítač)"
 else
     # Doinstalovává se bez ptaní: obojí k hubu patří (paměť, push) a otázka
     # navíc byla hlavní důvod, proč instalace nebyla „rychlá".
@@ -745,6 +753,8 @@ fi
 echo ""
 if $MINIMAL; then
     info "--minimal: Playwright MCP přeskočen"
+elif $CORE; then
+    info "prohlížeč pro Clauda nabídne appka (krok Počítač)"
 elif ! command -v claude >/dev/null 2>&1; then
     info "Playwright MCP přeskočen — chybí Claude Code CLI"
 elif [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 20 ]; then
@@ -777,8 +787,8 @@ fi
 # Codex, Gemini, opencode, aider, Ollama (+ základní modely do Ollamy ~7 GB)
 # — tools/install_agents.py, ze stejného katalogu, který ukazuje appka.
 echo ""
-if $MINIMAL || $UPDATE; then
-    :
+if $MINIMAL || $UPDATE || $CORE; then
+    :   # s --core: další agenti jsou v Nastavení → AI agenti
 elif $APP || ask "Nainstalovat i další AI agenty (Codex, Gemini, opencode, aider, Ollama) a lokální modely (~7 GB)?"; then
     info "instaluju další AI agenty a modely ${D}(může to trvat několik minut)${R}…"
     while IFS= read -r line; do

@@ -4899,11 +4899,11 @@ function renderWelcomeCols() {
 function renderDoctor() {
   const d = STATE.doctor, warn = $('welcome-warn');
   const problems = [];
+  const doVybavy = ' <button class="btn primary" data-fix="vybava">Doinstalovat</button>';
   if (!d.bash) {
-    problems.push(d.platform === 'windows'
-      ? 'Chybí součást <b>Git for Windows</b>, bez které Claude nefunguje. ' +
-        'Spusť prosím instalačku aplikace znovu — doinstaluje ji.'
-      : 'Chybí součást, bez které Claude nefunguje. Spusť prosím instalačku aplikace znovu.');
+    problems.push((d.platform === 'windows'
+      ? 'Chybí součást <b>Git for Windows</b>, bez které Claude nefunguje.'
+      : 'Chybí součást, bez které Claude nefunguje.') + doVybavy);
   }
   // Chybí-li úplně všechno, je to problém. Chybí-li jen ten vybraný, taky —
   // ale ostatní se nabídnou, ať se dá pracovat hned.
@@ -4911,10 +4911,12 @@ function renderDoctor() {
   const def = agentById(STATE.default_agent);
   if (!ready.length) {
     const first = agentList()[0];
+    // Claude Code se doinstaluje v Nastavení → Počítač (vybava.js) — s průběhem
+    // a s příkazem k ručnímu vložení, když to samo nejde.
     problems.push('<b>Claude tu ještě není nainstalovaný.</b>' +
-      (first && first.install
+      (first && first.id !== 'claude' && first.install
         ? ' <button class="btn primary" data-fix="install" data-agent="' + escapeHtml(first.id) +
-          '">Nainstalovat</button>' : ' Spusť prosím instalačku aplikace znovu.'));
+          '">Nainstalovat</button>' : doVybavy));
   } else if (def && !def.path) {
     problems.push('<b>' + escapeHtml(def.label) + '</b> tu není nainstalovaný.' +
       (def.install ? ' <button class="btn primary" data-fix="install" data-agent="' +
@@ -4936,6 +4938,9 @@ function renderDoctor() {
   warn.hidden = !problems.length;
   warn.innerHTML = problems.join('<hr style="border:none;border-top:1px solid var(--border);margin:8px 0">');
   // Opravit jedním kliknutím místo příkazu k opsání.
+  for (const b of warn.querySelectorAll('[data-fix=vybava]')) {
+    b.onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'pocitac'});
+  }
   for (const b of warn.querySelectorAll('[data-fix=install]')) {
     const a = agentById(b.dataset.agent);
     b.onclick = () => openTab({kind: 'install:' + b.dataset.agent, path: STATE.home,

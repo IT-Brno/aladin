@@ -8,10 +8,12 @@ tuhle instalaci: spustí `install.sh --app` (Windows `install.ps1 -App`),
 průběh řádek po řádku posílá stránce (hub/static/setup.js) a po doběhnutí
 se restartuje už do nainstalované appky, kde naváže průvodce.
 
-`--app` je `--yes` bez ptaní, jen navíc doinstaluje, co appka potřebuje
-(Claude Code, na Windows i Git kvůli bashi), a hooky i zástupce v nabídce
-míří na Python, kterým instalace běží (HUB_PYTHON) — na Macu a Windows jiný
-v systému být nemusí.
+`--app --core` (od 2.154.0) nainstaluje jen appku: bez otázek a bez cizích
+programů, takže to trvá chvilku. Git, Claude Code, Node, Obsidian, gh
+i prohlížeč pro Clauda nabídne až appka v průvodci (krok Počítač,
+hub/vybava.py) — s tlačítkem Nainstalovat, a když to samo nejde, s příkazem
+ke zkopírování. Hooky i zástupce v nabídce míří na Python, kterým instalace
+běží (HUB_PYTHON) — na Macu a Windows jiný v systému být nemusí.
 """
 import os
 import re
@@ -31,7 +33,7 @@ STATE = {"running": False, "done": False, "ok": False, "lines": [], "error": "",
          "started": 0.0, "finished": 0.0}
 MAX_LINES = 400
 LOG_PATH = os.path.join(core.CLAUDE_DIR, "hub-setup.log")
-TIMEOUT = 45 * 60          # prohlížeč pro Playwright a Obsidian stahují dlouho
+TIMEOUT = 20 * 60          # jen appka; cizí programy stahuje až krok Počítač
 
 
 def python_for_install():
@@ -54,11 +56,11 @@ def installer_argv(src=None):
         if not os.path.isfile(path):
             return None
         return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                "-File", path, "-App"]
+                "-File", path, "-App", "-Core"]
     path = os.path.join(src, "install.sh")
     if not os.path.isfile(path) or not core.BASH:
         return None
-    return [core.BASH, path, "--app"]
+    return [core.BASH, path, "--app", "--core"]
 
 
 def installer_env():

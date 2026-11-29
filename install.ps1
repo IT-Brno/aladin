@@ -14,11 +14,16 @@
 # Linux a macOS mají install.sh.
 
 [CmdletBinding()]
-param([switch]$Yes, [switch]$App, [switch]$Update)
+param([switch]$Yes, [switch]$App, [switch]$Update, [switch]$Core)
 
 # -App = instalačka ke stažení (Setup.exe) to pouští z okna hubu (hub/setup.py):
 # bez otázek, co chybí (Git, Claude Code, Obsidian, GitHub CLI, Node) se
 # rovnou doinstaluje a výpis jde v UTF-8, ať ho okno přečte i s háčky.
+# -Core (od 2.154.0, Setup.exe ho pouští s -App): jen appka. Git, Claude Code,
+# Node, Obsidian, gh ani prohlížeč pro Clauda se tu neinstalují — nabídne je
+# appka v průvodci (krok Počítač, hub/vybava.py), i s příkazem k ručnímu
+# vložení, když to samo nejde.
+if ($Core) { $App = $true }
 if ($App) {
     $Yes = $true
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
@@ -40,6 +45,11 @@ $Interactive = -not $Yes -and [Environment]::UserInteractive
 function Write-Ok   ($m) { Write-Host "  ✓ $m" -ForegroundColor Green }
 function Write-Info ($m) { Write-Host "  ▸ $m" -ForegroundColor DarkYellow }
 function Write-Warn ($m) { Write-Host "  ⚠ $m" -ForegroundColor Yellow }
+# Chybějící program: s -Core to není chyba instalace — appka ho nabídne sama.
+function Write-Missing ($m) {
+    if ($Core) { Write-Host "  ▸ $m (doinstaluješ v appce)" -ForegroundColor DarkYellow }
+    else { Write-Host "  ⚠ $m" -ForegroundColor Yellow }
+}
 function Write-Dim  ($m) { Write-Host "    $m" -ForegroundColor DarkGray }
 
 # Neúplný zdroj (dřív ho uprostřed instalace smazala automatická aktualizace)
@@ -62,6 +72,7 @@ function Test-Cmd($name) {
 # Doinstalovat chybějící program? S -App i -Yes ano (dřív -Yes nenainstaloval
 # nic — Ask-YesNo bez otázky vrací ne), jinak se ptá. -Update nic neinstaluje.
 function Want-Install($question) {
+    if ($Core) { return $false }
     if ($App -or ($Yes -and -not $Update)) { return $true }
     return (Ask-YesNo $question)
 }
@@ -116,7 +127,7 @@ Write-Host ''
 Write-Host $(if ($Update) { '  ✦ Aladin — aktualizace' } else { '  ✦ Aladin — instalace' }) -ForegroundColor DarkYellow
 Write-Host '  ────────────────────────────────────' -ForegroundColor DarkGray
 
-if (-not $HasWinget -and -not $Update) {
+if (-not $HasWinget -and -not $Update -and -not $Core) {
     Write-Warn 'winget na tomhle systému není — co bude chybět, si musíš doinstalovat ručně:'
     Write-Dim 'Python: python.org/downloads · Git: git-scm.com/downloads/win'
     Write-Dim 'Claude Code: irm https://claude.ai/install.ps1 | iex'
@@ -214,8 +225,8 @@ foreach ($candidate in $bashCandidates) {
     if ($candidate -and (Test-Path $candidate)) { $GitBash = $candidate; break }
 }
 if (-not $GitBash) {
-    Write-Warn 'Nenašel jsem Git for Windows (bash.exe)'
-    Write-Dim 'Bez něj hub neumí spustit tab — ani Claude Code nemá Bash tool.'
+    Write-Missing 'Git for Windows tu ještě není'
+    if (-not $Core) { Write-Dim 'Bez něj hub neumí spustit tab — ani Claude Code nemá Bash tool.' }
     if ($HasWinget -and (Want-Install 'Nainstalovat Git for Windows přes winget?')) {
         Install-WithWinget 'Git.Git'
         foreach ($candidate in $bashCandidates) {
@@ -225,7 +236,7 @@ if (-not $GitBash) {
 }
 if ($GitBash) {
     Write-Ok "Git for Windows ($GitBash)"
-} else {
+} elseif (-not $Core) {
     Write-Warn 'pokračuju bez bashe — doinstaluj: winget install Git.Git'
 }
 
@@ -234,11 +245,11 @@ $ClaudeCli = (Get-Command claude -ErrorAction SilentlyContinue).Source
 if ($ClaudeCli) {
     Write-Ok "Claude Code CLI ($ClaudeCli)"
 } else {
-    Write-Warn "Claude Code CLI ('claude') není v PATH — Hub se spustí, ale taby zůstanou v shellu."
+    Write-Missing "Claude Code tu ještě není"
     if ($HasWinget -and (Want-Install 'Nainstalovat Claude Code přes winget?')) {
         Install-WithWinget 'Anthropic.ClaudeCode'
         $ClaudeCli = (Get-Command claude -ErrorAction SilentlyContinue).Source
-    } else {
+    } elseif (-not $Core) {
         Write-Dim 'irm https://claude.ai/install.ps1 | iex'
     }
 }
@@ -309,7 +320,7 @@ Write-Host ''
 if (Find-Obsidian) {
     Write-Ok 'Obsidian'
 } else {
-    Write-Warn 'Obsidian není nainstalovaný — v něm žije paměť (/save, /learn, /project)'
+    Write-Missing 'Obsidian tu ještě není'
     if ($HasWinget -and (Want-Install 'Nainstalovat Obsidian přes winget?')) {
         Install-WithWinget 'Obsidian.Obsidian'
         if (Find-Obsidian) { Write-Ok 'Obsidian nainstalován' }
@@ -332,7 +343,7 @@ if ($vaultFound) {
 
 $Gh = Find-Gh
 if (-not $Gh) {
-    Write-Warn "GitHub CLI ('gh') není — bez něj se z tohohle stroje nepushuje na GitHub"
+    Write-Missing "GitHub CLI ('gh') tu ještě není"
     if ($HasWinget -and (Want-Install 'Nainstalovat GitHub CLI přes winget?')) {
         Install-WithWinget 'GitHub.cli'
         $Gh = Find-Gh
@@ -722,7 +733,9 @@ if ($ClaudeCli -and $NodeExe) {
     } catch { $mcpRegistered = $false }
 }
 
-if (-not $ClaudeCli) {
+if ($Core) {
+    Write-Info 'prohlížeč pro Clauda nabídne appka (krok Počítač)'
+} elseif (-not $ClaudeCli) {
     Write-Info 'Playwright MCP přeskočen — chybí Claude Code CLI'
 } elseif (-not $NodeExe -or -not $NpxExe) {
     Write-Info 'Playwright MCP přeskočen — bez Node.js/npx ho není čím spustit'
@@ -760,7 +773,7 @@ if (-not $ClaudeCli) {
 # ── 11c. Další AI agenti a lokální modely ────────────────────────────────────
 # Codex, Gemini, opencode, aider, Ollama (+ základní modely ~7 GB) — stejný
 # katalog jako v appce (tools/install_agents.py). Instalace přes -App, jinak otázka.
-if (-not $Update -and -not (Test-Path variable:Minimal)) {
+if (-not $Update -and -not $Core -and -not (Test-Path variable:Minimal)) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {

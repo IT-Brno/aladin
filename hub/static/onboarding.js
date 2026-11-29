@@ -23,8 +23,8 @@
  * v průvodci by znamenalo nastavit něco, k čemu se pak nedá vrátit. Zbydou
  * tedy tři kroky a hub naskočí na výchozích složkách; kdo je bude chtít jinak,
  * zapne si vývojářský režim a projde průvodce znovu. */
-  const STEPS_ZAKLAD = ['vitej', 'vzhled', 'hotovo'];
-  const STEPS_VYVOJ = ['vitej', 'vzhled', 'projekty', 'pamet', 'zaloha', 'hotovo'];
+  const STEPS_ZAKLAD = ['vitej', 'pocitac', 'vzhled', 'hotovo'];
+  const STEPS_VYVOJ = ['vitej', 'pocitac', 'vzhled', 'projekty', 'pamet', 'zaloha', 'hotovo'];
   /* Na serveru je všechno nastavené v prostoru, tady se jen přihlásí. Vzhled
      a zbytek průvodce patří hubu na serveru, ne tomuhle počítači. */
   const STEPS_SERVER = ['vitej', 'server'];
@@ -116,7 +116,7 @@
     next.disabled = false;
     next.onclick = goNext;             // krok `server` si ho přebije svým
     next.textContent = step === steps().length - 1 ? 'Začít' : 'Dál';
-    ({vitej, vzhled, projekty, pamet, zaloha, hotovo, server})[steps()[step]](box);
+    ({vitej, pocitac, vzhled, projekty, pamet, zaloha, hotovo, server})[steps()[step]](box);
   }
 
   function head(title, sub) {
@@ -160,38 +160,29 @@
     // slíbí nastavení projektů a paměti a hned skončí.
     const uvod = el('p', 'onb-lead');
     uvod.textContent = chosen.dev
-        ? 'Každý projekt má vlastní okno s Claudem. Teď si nastavíme vzhled, kde máš projekty a kde jsou poznámky.'
-        : 'Vítej! Stačí vybrat, jak má aplikace vypadat, a můžeš začít psát s Claudem.';
+        ? 'Každý projekt má vlastní okno s Claudem. Teď zkontrolujeme, co počítač potřebuje, a nastavíme vzhled, projekty a poznámky.'
+        : 'Vítej! Zkontrolujeme, co počítač potřebuje, vybereš vzhled a můžeš začít psát s Claudem.';
     box.appendChild(uvod);
+  }
 
-    // Vývojářský režim se v průvodci nevybírá — zapíná se jen v Nastavení →
-    // Ostatní. Průvodce zůstává jednoduchý pro každého.
-
-    /* Kontrola součástí. V běžném režimu se ukazuje jen to, co chybí —
-       seznam samých fajfek člověku nic neřekne. Obsidian je volitelný,
-       takže jeho absence se nezvýrazňuje jako chyba. */
-    const checks = [
-      [!!state.doctor.bash, 'Součást pro spouštění příkazů',
-       'Bez ní se rozhovor s Claudem neotevře.'],
-      [!!state.doctor.claude, 'Claude', 'Bez něj se nedá začít.'],
-      [!!state.doctor.clipboard, 'Kopírování a vkládání',
-       'Kopírovat půjde jen ručně.'],
-      [!!state.obsidian || !chosen.dev, 'Obsidian (volitelné)',
-       'Poznámky půjdou otevřít i bez něj.'],
-    ];
-    const missing = checks.filter(c => !c[0]);
-    const list = el('ul', 'onb-check');
-    if (!chosen.dev && !missing.length) {
-      list.appendChild(el('li', 'ok', 'Všechno potřebné je připravené.'));
-    }
-    for (const [ok, text, why] of (chosen.dev ? checks : missing)) {
-      list.appendChild(el('li', ok ? 'ok' : 'miss', ok ? text : text + ' chybí. ' + why));
-    }
-    box.appendChild(list);
-    if (missing.length) {
-      box.appendChild(el('div', 'onb-note',
-        'Když něco chybí, pomůže ten, kdo ti aplikaci instaloval.'));
-    }
+  /* Co počítač potřebuje (vybava.js, hub/vybava.py). Dřív to všechno stáhla
+     instalačka předem; teď je to tady — s tlačítkem Nainstalovat a když to
+     samo nejde, s příkazem ke zkopírování. Dál pustí i bez toho: v Nastavení
+     → Počítač se k tomu dá kdykoli vrátit. */
+  function pocitac(box) {
+    head('Co počítač potřebuje', 'Chybějící věci doinstaluješ jedním kliknutím.');
+    const pozn = el('div', 'onb-note');
+    const p = global.HubVybava.panel(io, {
+      dev: chosen.dev,
+      onChange: (data) => {
+        const ok = global.HubVybava.hotovoPovinne(data);
+        pozn.textContent = ok
+          ? 'Všechno potřebné je připravené. Volitelné věci můžeš doinstalovat teď, nebo kdykoli později v Nastavení → Počítač.'
+          : 'Bez věcí označených „potřeba“ se chat s Claudem neotevře. Můžeš pokračovat a doinstalovat je později v Nastavení → Počítač.';
+        pozn.className = 'onb-note' + (ok ? '' : ' warn');
+      },
+    });
+    box.append(p, pozn);
   }
 
   /* Přihlášení na server. „Dál" se změní na „Otevřít můj prostor" a pustí,
@@ -469,7 +460,10 @@
     btn.disabled = true;
     const at = step;
     try {
-      if (steps()[step] === 'projekty') {
+      if (steps()[step] === 'pocitac') {
+        // Mohl přibýt git, Claude nebo Obsidian — další kroky čtou stav.
+        try { state = await io.api('state'); } catch (_) { /* zůstane starý */ }
+      } else if (steps()[step] === 'projekty') {
         await io.api('config', {project_dirs: chosen.dirs});
       } else if (steps()[step] === 'pamet' && chosen.vault) {
         // Existující složku jen napojíme; create by jinak přepsal rozcestník.

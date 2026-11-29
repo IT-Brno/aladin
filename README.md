@@ -225,8 +225,14 @@ sudo apt install gir1.2-webkit2-4.1     # nebo prostě chromium
 ### Stáhnout a spustit (doporučeno)
 
 Jeden soubor pro tvůj systém — Python ani nic dalšího předem není potřeba.
-Po spuštění se otevře okno, instalace v něm proběhne sama (průběh je vidět)
-a pak naváže průvodce.
+Instalačka nainstaluje **jen appku** (chvilka, bez otázek) a otevře ji.
+Všechno ostatní — Claude Code, na Windows Git, Node.js, prohlížeč pro Clauda,
+Obsidian, GitHub CLI — nabídne průvodce v kroku **Co počítač potřebuje**:
+u každé věci stav a tlačítko *Nainstalovat*, a když to samo nejde, příkaz
+ke zkopírování s návodem, kam ho vložit. Totéž je kdykoli v **Nastavení →
+Počítač** (`hub/vybava.py`, `hub/static/vybava.js`).
+
+**Návod pro lidi krok za krokem: [INSTALACE.md](INSTALACE.md).**
 
 | Systém | Soubor |
 |---|---|
@@ -240,8 +246,9 @@ se systém ohradí:
 
 - **Windows:** modré okno „Systém Windows ochránil váš počítač" → *Další
   informace* → *Přesto spustit*. Instaluje se jen pro tebe, bez práv správce
-  (do `%LOCALAPPDATA%\ClaudeCodeHub`). Git, Claude Code a Obsidian
-  doinstaluje přes winget sám; u Gitu Windows jednou požádá o povolení.
+  (do `%LOCALAPPDATA%\ClaudeCodeHub`). Git, Claude Code a další věci se
+  doinstalují v průvodci (přes winget, u Gitu Windows jednou požádá
+  o povolení).
 - **macOS:** otevři `.dmg`, přetáhni *Claude Code Hub* do *Aplikací* a spusť.
   Když macOS napíše, že appku nejde ověřit: *Nastavení systému → Soukromí
   a zabezpečení* → dole *Přesto otevřít* (jen napoprvé).
@@ -348,6 +355,7 @@ zazálohuje a vlastního hooku na stejnou událost se nedotkne. Rozbitý JSON ne
 |---|---|
 | `--yes` / `-Yes` | bez otázek — doinstaluje, co jde, přihlášení a bypass přeskočí |
 | `--minimal` | jen hub: nic nedoinstalovává, do `settings.json` nesahá |
+| `--app --core` / `-App -Core` | to, co pouští instalačka ke stažení (od 2.154.0): appka, hooky a nastavení bez otázek, ale **žádné cizí programy** — ty nabídne appka v kroku Počítač |
 
 Když něco nehraje:
 

@@ -48,6 +48,8 @@
     // Místo na disku serveru a oznámení lidem (gateway/uloziste.py, oznameni.py; uloziste.js).
     ['uloziste',   'Úložiště',  'i-disk',     () => HubUloziste.uloziste({...io, zavrit: close}), 'server'],
     ['oznameni',   'Oznámení lidem', 'i-bell', () => HubUloziste.oznameni(io), 'admin'],
+    // Co počítač potřebuje (Git, Claude Code, Node…) a doinstalování (vybava.js).
+    ['pocitac',    'Počítač',   'i-disk',     () => global.HubVybava.sekce({...io, state}), 'pc'],
     ['aktualizace','Aktualizace', 'i-up',     () => aktualizace()],
     ['logy',       'Logy',      'i-status',   () => logy(), 'dev'],
     ['ostatni',    'Ostatní',   'i-gear',     () => ostatni()],
@@ -57,7 +59,7 @@
   // Skupiny v panelu vlevo (pořadí sekcí zůstává, mění se jen nadpisy).
   const SKUPINY = {vzhled: 'Předvolby', projekty: 'Předvolby', agenti: 'Předvolby', pamet: 'Předvolby',
                    ucet: 'Předvolby', firmy: 'Předvolby', whatsapp: 'Předvolby', hlas: 'Předvolby', upozorneni: 'Předvolby', naplanovane: 'Přizpůsobit',
-                   panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma',
+                   panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma',
                    aktualizace: 'Platforma', logy: 'Platforma', ostatni: 'Platforma'};
 
   function el(tag, cls, text) {
@@ -150,7 +152,7 @@
     const u = (state && state.config && state.config.gateway_user) || null;
     const admin = !!(u && u.role === 'admin');
     return SECTIONS.filter(([, , , , flag]) => (flag !== 'dev' || dev) && (flag !== 'admin' || admin)
-                                              && (flag !== 'server' || !!u));
+                                              && (flag !== 'server' || !!u) && (flag !== 'pc' || !u));
   }
 
   // Pro pokročilé (config.dev_mode) — jinak jednoduchý režim bez techniky.

@@ -2104,6 +2104,17 @@ class Handler(BaseHTTPRequestHandler):
             if core.on_gateway():
                 return self._json({"error": "Prostor na serveru restartuje server sám."}, 400)
             return self._json(restart.relaunch(HUB))
+        if name == "vybava":
+            # Co počítač potřebuje a doinstalování (hub/vybava.py) — krok Počítač
+            # v průvodci a v Nastavení. V prostoru na serveru nedává smysl.
+            from . import vybava
+            if core.on_gateway():
+                return self._json({"error": "Jen v appce na počítači."}, 400)
+            akce = payload.get("akce") if isinstance(payload, dict) else ""
+            if akce == "instaluj":
+                out = vybava.instaluj(str(payload.get("id") or ""))
+                return self._json(out, 400 if out.get("error") else 200)
+            return self._json(vybava.stav())
         if name == "naplanovane":
             # Naplánované úlohy (hub/naplanovane.py): bez těla seznam, s `akce` změna.
             from . import naplanovane

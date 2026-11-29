@@ -29,7 +29,7 @@
           <span class="onb-mark"></span>
           <div>
             <div class="onb-title">Instalace Aladina</div>
-            <div class="onb-sub">Chvilku to potrvá — všechno se nastaví samo.</div>
+            <div class="onb-sub">Instaluju jen appku, chvilku to potrvá. Co dalšího počítač potřebuje, nastavíš hned potom.</div>
           </div>
         </div>
         <div class="onb-body">
@@ -56,6 +56,7 @@
     const retry = root.querySelector('.setup-retry');
     let timer = null;
     let shown = '';
+    let autoGo = null;
 
     function say(text, kind) {
       stateBox.className = 'setup-state ' + (kind || '');
@@ -87,11 +88,14 @@
         go.textContent = 'Instaluju…';
         retry.hidden = true;
       } else if (st.done && st.ok) {
-        say('✓ Hotovo. Aladin je nainstalovaný.', 'ok');
+        say('✓ Hotovo. Aladin je nainstalovaný — otevírám ho…', 'ok');
         go.disabled = false;
         go.textContent = 'Otevřít Aladina';
         retry.hidden = true;
         go.focus();
+        // Od 2.154.0 se tu instaluje jen appka a nic dalšího se nečte —
+        // rovnou dál do průvodce, ať se nemusí klikat.
+        if (!autoGo) { autoGo = setTimeout(() => go.click(), 1200); }
       } else if (st.done) {
         say(st.error || 'Instalace se nepovedla.', 'err');
         details.open = true;

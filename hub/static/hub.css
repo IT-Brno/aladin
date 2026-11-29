@@ -6064,3 +6064,42 @@ html .chat-wa.druh-prohlizec { --druh: var(--prohlizec); }
 .napl-text { resize: vertical; font-family: inherit; line-height: 1.45; }
 .napl-dny { display: flex; gap: 6px; flex-wrap: wrap; }
 .napl-den { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+
+/* ── Výbava počítače (vybava.js): krok Počítač v průvodci a v Nastavení ── */
+.vyb { display: flex; flex-direction: column; gap: 10px; }
+.vyb-seznam { display: flex; flex-direction: column; gap: 8px; }
+.vyb-polozka { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; background: var(--bg-card); }
+.vyb-polozka.chybi { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); }
+.vyb-hlava { display: flex; align-items: flex-start; gap: 10px; }
+.vyb-ikona { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; background: var(--border); color: var(--fg-bright); margin-top: 1px; }
+.vyb-polozka.ok .vyb-ikona { background: var(--green); color: #fff; }
+.vyb-polozka.chybi .vyb-ikona { background: var(--red); color: #fff; }
+.vyb-texty { flex: 1; min-width: 0; }
+.vyb-nazev { font-weight: 600; color: var(--fg-bright); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vyb-stitek { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
+.vyb-stitek.dim { background: var(--border); color: var(--dim); }
+.vyb-proc { font-size: 12px; color: var(--dim); margin-top: 2px; line-height: 1.45; overflow-wrap: anywhere; }
+.vyb-tlacitka { flex: none; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.vyb-ceka { font-size: 11px; color: var(--dim); }
+.vyb-stav { font-size: 12px; margin: 8px 0 0 32px; }
+.vyb-stav.busy { color: var(--amber); }
+.vyb-stav.ok { color: var(--green); }
+.vyb-stav.err { color: var(--red); }
+.vyb-log { margin: 6px 0 0 32px; font-size: 11px; }
+.vyb-log pre { max-height: 160px; overflow: auto; white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 6px; margin: 6px 0 0; }
+.vyb-navod { margin: 10px 0 0 32px; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.vyb-navod-t { font-size: 12px; font-weight: 600; margin-bottom: 8px; }
+.vyb-prikaz { display: flex; gap: 8px; align-items: center; }
+.vyb-prikaz code { flex: 1; min-width: 0; font-size: 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg-card); white-space: pre-wrap; word-break: break-all; user-select: all; }
+.vyb-kroky { margin: 10px 0 0; padding-left: 20px; font-size: 12px; line-height: 1.55; color: var(--fg); }
+.vyb-pozn { font-size: 12px; color: var(--dim); margin-top: 10px; }
+.vyb-odkaz { color: var(--amber); }
+.vyb-lista { display: flex; justify-content: flex-end; }
+.onb-note.warn { opacity: 1; color: var(--amber); }
+@media (max-width: 560px) {
+  .vyb-hlava { flex-wrap: wrap; }
+  .vyb-tlacitka { width: 100%; justify-content: flex-start; padding-left: 32px; }
+  .vyb-stav, .vyb-log, .vyb-navod { margin-left: 0; }
+}
