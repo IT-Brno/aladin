@@ -232,7 +232,7 @@ u každé věci stav a tlačítko *Nainstalovat*, a když to samo nejde, příka
 ke zkopírování s návodem, kam ho vložit. Totéž je kdykoli v **Nastavení →
 Počítač** (`hub/vybava.py`, `hub/static/vybava.js`).
 
-**Návod pro lidi krok za krokem: [INSTALACE.md](INSTALACE.md).**
+**Návod pro lidi krok za krokem: [INSTALACE.md](INSTALACE.md).** Web se stažením, rozšířeními a doplňky: https://aladin.brnenskaburzoazie.cz
 
 | Systém | Soubor |
 |---|---|

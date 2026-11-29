@@ -1,6 +1,7 @@
 # Jak nainstalovat Aladina
 
 Návod pro každého, i bez znalosti příkazové řádky. Celé to zabere pár minut.
+Všechno ke stažení na jednom místě: **https://aladin.brnenskaburzoazie.cz**.
 
 ## 1. Stáhni instalačku pro svůj systém
 
@@ -38,7 +39,10 @@ Aplikace tě provede pár kroky:
 1. **Kde chceš pracovat:** *Na tomto počítači*, nebo *Na serveru*. Server
    vyber, když ti někdo dal adresu serveru a přihlašovací údaje. Na počítači
    pak nic dalšího instalovat nemusíš, rovnou se přihlásíš.
-2. **Co počítač potřebuje:** seznam věcí, bez kterých Aladin nepojede, nebo
+2. **Co chceš používat:** psaní s Claudem je vždycky, přidat můžeš práci
+   s webem, poznámky a paměť nebo programování. Podle toho se nabídne jen to,
+   co k tomu patří.
+3. **Co počítač potřebuje:** seznam věcí, bez kterých Aladin nepojede, nebo
    které se hodí.
    - **✓ zelená:** je připravené.
    - **! červená, „potřeba“:** bez tohohle se chat s Claudem neotevře.
@@ -48,8 +52,9 @@ Aplikace tě provede pár kroky:
 
    Instalace běží na pozadí a je vidět, jak dlouho trvá. Stahování může
    zabrat pár minut, okno nech otevřené.
-3. **Vzhled** (a ve vývojářském režimu i projekty, poznámky a záloha).
-4. **Hotovo.** Napiš Claudovi první zprávu. Při první zprávě se přihlásíš
+4. **Propojení se službami:** Google, Freelo, Clockify… připoj, co používáš.
+5. **Vzhled** (a podle výběru i projekty, poznámky a záloha).
+6. **Hotovo.** Napiš Claudovi první zprávu. Při první zprávě se přihlásíš
    ke svému účtu Claude.
 
 ## Když se něco samo nenainstaluje
@@ -87,6 +92,7 @@ jiný a pak klikneš na **Zkontrolovat znovu**.
 
 ## Později
 
+Každý krok průvodce jde přeskočit (**Přeskočit krok**, nebo **Přeskočit vše**).
 Seznam najdeš kdykoli v **Nastavení → Počítač**. Když na úvodní obrazovce
 uvidíš hlášku, že něco chybí, klikni u ní na **Doinstalovat** a dostaneš se
 na stejné místo.
