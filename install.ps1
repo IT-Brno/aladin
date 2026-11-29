@@ -58,7 +58,7 @@ $chybi = @('claude-hub.py', 'hub', 'tools', 'hooks') | Where-Object { -not (Test
 if ($chybi) {
     Write-Warn "Zdroj instalace v $Src je neúplný (chybí: $($chybi -join ', '))."
     Write-Warn 'Zavři Aladina (i ikonku u hodin → Ukončit appku) a spusť instalačku znovu:'
-    Write-Warn 'https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-Setup.exe'
+    Write-Warn 'https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-windows-x64.exe'
     exit 1
 }
 

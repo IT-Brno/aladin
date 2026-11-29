@@ -236,10 +236,11 @@ Počítač** (`hub/vybava.py`, `hub/static/vybava.js`).
 
 | Systém | Soubor |
 |---|---|
-| **Windows** 10/11 | [Aladin-Setup.exe](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-Setup.exe) |
-| **macOS** Apple Silicon (M1–M4) | [Aladin-mac-apple-silicon.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-apple-silicon.dmg) |
-| **macOS** Intel | [Aladin-mac-intel.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-intel.dmg) |
-| **Linux** (x86_64) | [Aladin-x86_64.AppImage](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-x86_64.AppImage) |
+| **Windows** 10/11 | [Aladin-windows-x64.exe](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-windows-x64.exe) |
+| **macOS** Apple Silicon (M1–M4) | [Aladin-mac-arm64.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-arm64.dmg) |
+| **macOS** Intel | [Aladin-mac-x64.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-x64.dmg) |
+| **Linux** (x86_64) | [Aladin-linux-x64.AppImage](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-linux-x64.AppImage) |
+| **Android** | [Aladin-android.apk](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-android.apk) |
 
 Instalačky nejsou podepsané certifikátem Microsoftu ani Applu, takže poprvé
 se systém ohradí:
@@ -253,7 +254,7 @@ se systém ohradí:
   Když macOS napíše, že appku nejde ověřit: *Nastavení systému → Soukromí
   a zabezpečení* → dole *Přesto otevřít* (jen napoprvé).
 - **Linux:** soubor označ jako spustitelný (vlastnosti souboru → *Povolit
-  spouštění*, nebo `chmod +x Aladin-x86_64.AppImage`) a spusť.
+  spouštění*, nebo `chmod +x Aladin-linux-x64.AppImage`) a spusť.
   Po instalaci je hub i v nabídce aplikací.
 
 Další aktualizace už jdou z appky (Nastavení → Aktualizace), instalačku znovu
@@ -502,9 +503,9 @@ neodešle samo, dopíšeš, co s tím má Claude udělat.
 
 PWA na plochu stačí, ale kdo chce skutečnou instalačku, najde v
 [`mobile/android/`](mobile/android) tenký obal (WebView + čtečka QR).
-Sestaví se v GitHub Actions (**Actions → Android APK → Run workflow**), hotové
-APK je pak ke stažení jako artefakt. Lokálně stačí Android SDK a `gradle
-assembleRelease`.
+Je v každém vydání jako [Aladin-android.apk](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-android.apk)
+(sestaví ho `.github/workflows/instalacky.yml`). Lokálně stačí Android SDK a
+`gradle assembleRelease`.
 
 Na iPhonu žádná .ipa nebude — bez placeného účtu Apple Developer se aplikace do
 telefonu nedostane a PWA na ploše umí přesně totéž.

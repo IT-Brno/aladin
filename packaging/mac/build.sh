@@ -20,8 +20,8 @@ trap 'rm -rf "$WORK"' EXIT
 # MAC_ARCH=x86_64 postaví verzi pro Intel i na Apple Silicon (Python je jen
 # soubory, nic se nepřekládá).
 case "${MAC_ARCH:-$(uname -m)}" in
-    arm64)  TRIPLE=aarch64-apple-darwin; LABEL=apple-silicon ;;
-    x86_64) TRIPLE=x86_64-apple-darwin;  LABEL=intel ;;
+    arm64)  TRIPLE=aarch64-apple-darwin; LABEL=arm64 ;;
+    x86_64) TRIPLE=x86_64-apple-darwin;  LABEL=x64 ;;
     *) echo "neznámá architektura ${MAC_ARCH:-$(uname -m)}"; exit 1 ;;
 esac
 

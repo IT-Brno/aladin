@@ -44,6 +44,8 @@ chmod +x "$TOOL"
 
 mkdir -p "$OUT"
 # Na CI není FUSE — nástroj se rozbalí a pustí bez připojení.
+# Jména vydání jsou Aladin-<systém>-<procesor>: x86_64 → x64, aarch64 → arm64.
+case "$ARCH" in x86_64) LABEL=x64 ;; aarch64) LABEL=arm64 ;; *) LABEL="$ARCH" ;; esac
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" \
-    "$OUT/Aladin-$ARCH.AppImage"
-echo "hotovo: $OUT/Aladin-$ARCH.AppImage"
+    "$OUT/Aladin-linux-$LABEL.AppImage"
+echo "hotovo: $OUT/Aladin-linux-$LABEL.AppImage"

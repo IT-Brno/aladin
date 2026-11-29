@@ -7,17 +7,18 @@ Všechno ke stažení na jednom místě: **https://aladin.brnenskaburzoazie.cz**
 
 | Systém | Soubor |
 |---|---|
-| **Windows** 10/11 | [Aladin-Setup.exe](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-Setup.exe) |
-| **Mac** s čipem M1–M4 | [Aladin-mac-apple-silicon.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-apple-silicon.dmg) |
-| **Mac** s procesorem Intel | [Aladin-mac-intel.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-intel.dmg) |
-| **Linux** | [Aladin-x86_64.AppImage](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-x86_64.AppImage) |
+| **Windows** 10/11 | [Aladin-windows-x64.exe](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-windows-x64.exe) |
+| **Mac** s čipem M1–M4 | [Aladin-mac-arm64.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-arm64.dmg) |
+| **Mac** s procesorem Intel | [Aladin-mac-x64.dmg](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-mac-x64.dmg) |
+| **Linux** | [Aladin-linux-x64.AppImage](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-linux-x64.AppImage) |
+| **Android** | [Aladin-android.apk](https://github.com/IT-Brno/aladin/releases/latest/download/Aladin-android.apk) |
 
 Nevíš, jaký máš Mac? Klikni vlevo nahoře na  → **O tomto Macu**. U řádku
 *Čip* je „Apple M…“ (tedy Apple Silicon), u řádku *Procesor* je „Intel“.
 
 ## 2. Spusť ji
 
-**Windows:** dvakrát klikni na `Aladin-Setup.exe`. Když se objeví modré okno
+**Windows:** dvakrát klikni na `Aladin-windows-x64.exe`. Když se objeví modré okno
 „Systém Windows ochránil váš počítač“, klikni na **Další informace** →
 **Přesto spustit**. Instalačka nechce heslo správce.
 

@@ -27,7 +27,7 @@ jobs:
       - name: Zkouška — spouštěč v AppImage naběhne
         run: |
           chmod +x dist/*.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 dist/Aladin-x86_64.AppImage --doctor > doctor.txt 2>&1 || true
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 60 dist/Aladin-linux-x64.AppImage --doctor > doctor.txt 2>&1 || true
           cat doctor.txt
           grep -q "platforma" doctor.txt
       - uses: actions/upload-artifact@v4
@@ -66,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Aladin-Setup.exe
+          path: dist/Aladin-windows-x64.exe
           if-no-files-found: error
 
   mac:
@@ -97,9 +97,10 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
-  # Samostatná appka (desktop/, Electron) pod pevnými jmény — hub si ji po
-  # aktualizaci stáhne sám z posledního vydání (hub/appka.py) a otevírá okno
-  # v ní místo Chromu. okno.json nese její verzi, podle ní se stahuje znovu.
+  # Samostatná appka (desktop/, Electron) pod pevnými jmény — hub si ji sám
+  # stáhne z interního vydání „okno“ (hub/appka.py) a otevírá okno v ní místo
+  # Chromu. okno.json nese její verzi, podle ní se stahuje znovu. Do vydání
+  # pro lidi nepatří — tam jsou jen instalačky.
   okno:
     strategy:
       fail-fast: false
@@ -125,15 +126,15 @@ jobs:
           case "$RUNNER_OS" in
             Linux)
               npx electron-builder --linux tar.gz --x64 --publish never
-              cp dist/*-linux-x64.tar.gz ../dist/Aladin-Okno-linux-x64.tar.gz
+              cp dist/*-linux-x64.tar.gz ../dist/Aladin-okno-linux-x64.tar.gz
               node -p "JSON.stringify({version: require('./package.json').version})" > ../dist/okno.json ;;
             Windows)
               npx electron-builder --win zip --x64 --publish never
-              cp dist/*-win-x64.zip ../dist/Aladin-Okno-win-x64.zip ;;
+              cp dist/*-win-x64.zip ../dist/Aladin-okno-windows-x64.zip ;;
             macOS)
               npx electron-builder --mac zip --arm64 --x64 --publish never
-              cp dist/*-mac-arm64.zip ../dist/Aladin-Okno-mac-arm64.zip
-              cp dist/*-mac-x64.zip ../dist/Aladin-Okno-mac-x64.zip ;;
+              cp dist/*-mac-arm64.zip ../dist/Aladin-okno-mac-arm64.zip
+              cp dist/*-mac-x64.zip ../dist/Aladin-okno-mac-x64.zip ;;
           esac
           ls -la ../dist
       - uses: actions/upload-artifact@v4
@@ -142,9 +143,33 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # Aplikace pro Android (mobile/android) — ve vydání vedle instalaček pro počítač.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: APK
+        working-directory: mobile/android
+        run: |
+          gradle --no-daemon assembleRelease
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/release/*.apk ../../dist/Aladin-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/Aladin-android.apk
+          if-no-files-found: error
+
   vydani:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, mac, okno]
+    needs: [linux, windows, mac, okno, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -156,11 +181,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          # Stará jména příloh (Claude-Code-Hub-…) zůstávají vedle nových Aladin-…: starší hub si podle nich
-          # stahuje aktualizace appky a staré odkazy ke stažení dál fungují.
-          for f in dist/Aladin-*; do cp "$f" "dist/Claude-Code-Hub-${f#dist/Aladin-}"; done
-          ls -la dist
+          # Do vydání pro lidi jen instalačky: Aladin-<systém>-<procesor>.
+          # Okno appky (Aladin-okno-…, okno.json) jde do interního vydání „okno“,
+          # odkud si ho hub stahuje sám (hub/appka.py).
+          mkdir -p vydani okno
+          mv dist/Aladin-okno-* dist/okno.json okno/
+          mv dist/Aladin-windows-x64.exe dist/Aladin-mac-arm64.dmg dist/Aladin-mac-x64.dmg \
+             dist/Aladin-linux-x64.AppImage dist/Aladin-android.apk vydani/
+          ls -la vydani okno
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
-              --notes "Stáhni instalačku pro svůj systém, spusť ji a dál vše proběhne v okně. Návod: README → Instalace."
-          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Aladin ${TAG#v}" \
+              --notes "Stáhni instalačku pro svůj systém: Windows (Aladin-windows-x64.exe), Mac s čipem M1–M4 (Aladin-mac-arm64.dmg), Mac s Intelem (Aladin-mac-x64.dmg), Linux (Aladin-linux-x64.AppImage) nebo Android (Aladin-android.apk). Návod: README → Instalace."
+          gh release upload "$TAG" vydani/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view okno --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create okno --repo "$GITHUB_REPOSITORY" --prerelease --target main \
+              --title "Okno Aladina (interní)" \
+              --notes "Okno appky, které si Aladin stahuje a aktualizuje sám. Ke stažení pro lidi jsou instalačky v posledním vydání."
+          gh release upload okno okno/* --repo "$GITHUB_REPOSITORY" --clobber

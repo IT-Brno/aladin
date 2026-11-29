@@ -32,6 +32,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: claude-hub-apk
+          name: Aladin-android
           path: mobile/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error

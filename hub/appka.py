@@ -28,10 +28,11 @@ import zipfile
 from . import core
 
 DIR = os.path.join(core.CLAUDE_DIR, "appka")
-# Odkud se bere. Pevná jména příloh v posledním vydání; zkoušky (desktop.yml)
-# sem dají místní složku se sestavenou appkou.
+# Odkud se bere: interní vydání „okno“ (.github/workflows/instalacky.yml) —
+# do vydání pro lidi patří jen instalačky. Zkoušky (desktop.yml) sem dají
+# místní složku se sestavenou appkou.
 ZDROJ = os.environ.get("HUB_APPKA_ZDROJ") or \
-    f"https://github.com/{core.REPO}/releases/latest/download"
+    f"https://github.com/{core.REPO}/releases/download/okno"
 
 _LOCK = threading.Lock()
 SELHALA = False          # appka v tomhle běhu nenaběhla → okna zase v Chromu
@@ -41,11 +42,11 @@ def balik():
     """Jméno přílohy vydání pro tenhle stroj, nebo '' (appka pro něj není)."""
     stroj = platform.machine().lower()
     if core.IS_WINDOWS:
-        return "Aladin-Okno-win-x64.zip" if stroj in ("amd64", "x86_64") else ""
+        return "Aladin-okno-windows-x64.zip" if stroj in ("amd64", "x86_64") else ""
     if core.IS_MAC:
-        return "Aladin-Okno-mac-%s.zip" % ("arm64" if stroj == "arm64" else "x64")
+        return "Aladin-okno-mac-%s.zip" % ("arm64" if stroj == "arm64" else "x64")
     if sys.platform.startswith("linux") and stroj in ("x86_64", "amd64"):
-        return "Aladin-Okno-linux-x64.tar.gz"
+        return "Aladin-okno-linux-x64.tar.gz"
     return ""
 
 
