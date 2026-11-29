@@ -262,6 +262,10 @@ class Session:
         self.posledni = time.time()
         self._vystup_at = 0.0
         self._vstup_at = 0.0
+        # Kdy Claude Code po startu ukázal pole pro zprávu (❯ + patička) —
+        # od té chvíle bere vstup, není třeba čekat pevnou dobu (fronta.py).
+        self._pripraven_at = 0.0
+        self._pripraven_okno = ""
         # Vstup, který přišel do uspaného (nebo právě se probouzejícího) tabu;
         # doručí se, až Claude naběhne. None = píše se rovnou.
         self._fronta = None
@@ -303,6 +307,21 @@ class Session:
                     pass
             threading.Thread(target=odpovez, daemon=True).start()
 
+    # Patička pole pro zprávu v Claude Code (podle režimu povolení); dialog
+    # důvěry ani přihlášení ji nemá, takže se s ní nesplete.
+    _PATICKA = ("for shortcuts", "permissions on", "accept edits on", "plan mode on",
+                "shift+tab")
+
+    def _hlidej_pripravenost(self, text):
+        """Pozná, že Claude Code dokreslil pole pro zprávu. Jednou po startu."""
+        if self.kind != "project" and not self.kind.startswith("slash:"):
+            return
+        okno = (self._pripraven_okno + self._ANSI.sub("", text)).lower()[-4000:]
+        self._pripraven_okno = okno
+        if "❯" in okno and any(m in okno for m in self._PATICKA):
+            self._pripraven_at = time.time()
+            self._pripraven_okno = ""
+
     def _pump(self):
         while True:
             data = self.pty.read()
@@ -317,6 +336,8 @@ class Session:
                     del self.buffer[:len(self.buffer) - SCROLLBACK]
                 text = self._decoder.decode(data)
                 self._potvrd_duveru(text)
+                if not self._pripraven_at and text:
+                    self._hlidej_pripravenost(text)
                 if text:
                     self._ceka.append(text)
                     # Dávka: první kus jde hned, další do 16 ms se slepí. Čtečka
@@ -452,6 +473,8 @@ class Session:
             self.uspany = False
             self.started = self.posledni = time.time()
             self._vystup_at = 0.0
+            self._pripraven_at = 0.0
+            self._pripraven_okno = ""
             self.resume = (env or {}).get("HUB_AGENT_RESUME", "") or self.resume
             self.chat_id = (env or {}).get("HUB_SESSION_ID", "") or self.resume
             self.buffer = bytearray()
@@ -535,7 +558,10 @@ class Session:
             v = self._vystup_at
             if v and time.time() - v >= ticho:
                 break
-            time.sleep(0.2)
+            p = self._pripraven_at          # pole pro zprávu už je — netřeba čekat na ticho
+            if p and time.time() - p >= 0.4:
+                break
+            time.sleep(0.1)
         while True:
             with self._lock:
                 if not self._fronta:

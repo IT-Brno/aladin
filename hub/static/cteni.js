@@ -3109,6 +3109,10 @@
     });
     const data = zdroj(io, () => 'id=' + encodeURIComponent(tab.id || ''));
     let timer = null, prazdnych = 0, zivy = true, ceka = false;
+    // Dotaz hned po výstupu terminálu (ping): krátké zpoždění, ať se slepí
+    // kousky jednoho výpisu, a nejvýš jeden dotaz za PING_MIN.
+    let pingTimer = null, posledniTik = 0;
+    const PING_ZPOZDENI = 120, PING_MIN = 450;
 
     /* Agenti si píšou vlastní přepisy — dokud některý běží, doptává se
        čtení i na ně (co zrovna dělá, kolik nástrojů, kolik tokenů). */
@@ -3160,6 +3164,7 @@
     async function tik() {
       if (ceka || !zivy) return;
       ceka = true;
+      posledniTik = Date.now();
       try {
         const {blocks, konec} = await data.dalsi();
         if (!zivy) return;
@@ -3210,8 +3215,25 @@
       stazeno: (info) => { proud.stazeno(info); if (uDna) scroll.scrollTop = scroll.scrollHeight; },
       // Je v konverzaci už něco? (automatika modelu podle toho pozná navázání)
       prazdny: () => proud.prazdny(),
+      // Terminál tabu něco vypsal (hub.js, zpráva „out“): Claude píše nebo
+      // skončil, takže se přepis nejspíš změnil — zeptat se hned, ne až za
+      // POLL / POLL_KLID. Nejvýš jednou za PING_MIN ms, ať spinner nezahltí server.
+      ping() {
+        if (!zivy || !tab.id || document.hidden) return;
+        if (io.aktivni && !io.aktivni()) return;
+        if (pingTimer) return;
+        const za = Math.max(PING_ZPOZDENI, PING_MIN - (Date.now() - posledniTik));
+        pingTimer = setTimeout(() => {
+          pingTimer = null;
+          if (!zivy || ceka) return;
+          prazdnych = 0;                       // něco se děje — zase rychle
+          clearTimeout(timer);
+          tik();
+        }, za);
+      },
       release() {
         zivy = false;
+        clearTimeout(pingTimer);
         clearTimeout(timer);
         clearTimeout(agTimer);
         clearTimeout(bgTimer);

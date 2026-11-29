@@ -31,9 +31,12 @@ from . import core, cteni
 SOUBOR = os.path.join(core.CLAUDE_DIR, "hub-fronta.json")
 MAX_ZPRAVA = 20000
 MAX_VE_FRONTE = 50
-ROZJEZD_S = 10.0             # po startu Claude Code chvíli nic nebere
-KLID_S = 1.5                 # výstup musí ztichnout
-VSTUP_KLID_S = 2.0           # a okno nesmí právě psát do terminálu (/model, /effort, odpověď v dialogu)
+ROZJEZD_S = 10.0             # po startu Claude Code chvíli nic nebere — strop, když se pole nepozná
+ROZJEZD_PO_POLI_S = 0.5      # od chvíle, kdy Claude Code ukázal pole pro zprávu (Session._pripraven_at)
+KLID_S = 0.6                 # výstup musí ztichnout (za práce točí spinner, tak to stačí)
+VSTUP_KLID_S = 1.0           # a okno nesmí právě psát do terminálu (/model, /effort, odpověď v dialogu)
+PRACUJE_MTIME_S = 1.0        # přepis se právě teď mění → ještě se dopisuje
+KROK_S = 0.25                # jak často se fronta dívá, když v ní něco čeká
 POTVRZENI_S = 20.0           # tak dlouho se čeká na přepis, než se zkusí Enter
 ZASEKLE_S = 150.0            # tak dlouho bez změny v přepisu = Claude se zdá zaseklý
 PO_ENTERU_S = 25.0           # a tak dlouho po Enteru, než je zpráva „nedošla"
@@ -276,6 +279,29 @@ def _v_prepisu(cesta, p):
     klic = _norm(p["text"])[:48]
     if not klic:
         return False
+    # Fronta se dívá několikrát za vteřinu: nezměněný přepis už jednou
+    # „ne“ řekl, číst ho znovu (až 600 kB) nemá smysl.
+    try:
+        st = os.stat(cesta)
+        otisk = (cesta, st.st_size, st.st_mtime_ns, p["text"])
+    except OSError:
+        return False
+    if _NENI_V_PREPISU.get(p["id"]) == otisk:
+        return False
+    nalezeno = _v_prepisu_cti(cesta, p, klic)
+    if nalezeno:
+        _NENI_V_PREPISU.pop(p["id"], None)
+    else:
+        if len(_NENI_V_PREPISU) > 200:
+            _NENI_V_PREPISU.clear()
+        _NENI_V_PREPISU[p["id"]] = otisk
+    return nalezeno
+
+
+_NENI_V_PREPISU = {}
+
+
+def _v_prepisu_cti(cesta, p, klic):
     try:
         with open(cesta, "rb") as fh:
             fh.seek(0, 2)
@@ -338,7 +364,9 @@ def _pracuje(cesta):
     from . import mcp_tools
     try:
         age = time.time() - os.path.getmtime(cesta)
-        if age < mcp_tools._PRACUJE_MTIME_S:
+        # Jen chvilka: rozepsaný tah pozná konec přepisu níž (stop_reason).
+        # Dřív 5 s (mcp_tools) — o tolik se zpráva po každé odpovědi zdržela.
+        if age < PRACUJE_MTIME_S:
             return True
         if age > mcp_tools._PRACUJE_STARE_S:
             return False
@@ -382,11 +410,21 @@ def _okno_pise(s):
     return time.time() - (getattr(s, "_vstup_at", 0.0) or 0.0) < VSTUP_KLID_S
 
 
+def _rozjeto(s):
+    """Claude Code po startu už bere vstup: ukázal pole pro zprávu, nebo
+    uplynul strop ROZJEZD_S (kdyby se pole poznat nepodařilo)."""
+    ted = time.time()
+    p = getattr(s, "_pripraven_at", 0.0)
+    if p and ted - p >= ROZJEZD_PO_POLI_S:
+        return True
+    return ted - s.started >= ROZJEZD_S
+
+
 def _pripraven(s, cesta):
     if s.uspany:
         threading.Thread(target=s.probud, daemon=True).start()
         return False
-    if time.time() - s.started < ROZJEZD_S:
+    if not _rozjeto(s):
         return False
     v = getattr(s, "_vystup_at", 0.0)
     if not v or time.time() - v < KLID_S:
@@ -486,11 +524,11 @@ def _krok():
             cekaji_ted[p["chat"]] = True
             continue
         pripraven = _pripraven(s, cesta)
-        if not pripraven and not s.uspany and time.time() - s.started >= ROZJEZD_S \
+        if not pripraven and not s.uspany and _rozjeto(s) \
                 and getattr(s, "_fronta", None) is None and not p.get("ihned") \
                 and not _okno_pise(s) and _pracuje(cesta) and _lze_za_behu(s, cesta, p["text"]):
             pripraven = True                        # za běhu do fronty Claude Code
-        if not pripraven and not s.uspany and time.time() - s.started >= ROZJEZD_S \
+        if not pripraven and not s.uspany and _rozjeto(s) \
                 and getattr(s, "_fronta", None) is None:
             if p.get("ihned"):
                 # Člověk chce zprávu hned: práce se přeruší (jediné Esc — dvojité
@@ -534,10 +572,13 @@ def _krok():
 
 
 def hlidej():
-    """Vlákno na pozadí: každou vteřinu (nebo hned po nové zprávě) jeden krok."""
+    """Vlákno na pozadí: hned po nové zprávě jeden krok, a dokud něco čeká,
+    každou čtvrtvteřinu — zpráva tak odejde skoro hned, jak je Claude volný."""
     _nacti()
     while True:
-        _probud.wait(1.0)
+        with _lock:
+            ceka = bool(_polozky)
+        _probud.wait(KROK_S if ceka else 1.0)
         _probud.clear()
         try:
             with _lock:
@@ -546,7 +587,7 @@ def hlidej():
             _krok()
         except Exception as exc:
             core.log_error("fronta zpráv: krok selhal", exc)
-        time.sleep(0.2)
+        time.sleep(0.05)
 
 
 def spust():

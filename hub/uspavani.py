@@ -33,7 +33,7 @@ from . import core
 
 # Výchozí doba klidu v minutách: v prostoru na serveru / na počítači (0 = vypnuto).
 VYCHOZI_SERVER = 5
-VYCHOZI_POCITAC = 15
+VYCHOZI_POCITAC = 45        # na počítači je paměti víc a probouzení zdržuje (dřív 15)
 # Prostor nad tímhle podílem stropu (bez cache souborů) uspává dřív.
 TLAK = 0.7
 TLAK_MIN = 2

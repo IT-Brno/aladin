@@ -1039,7 +1039,7 @@
     const usp = el('select', 'set-input');
     const uspNyni = state.config && state.config.uspat_taby_min !== undefined && state.config.uspat_taby_min !== ''
       ? String(state.config.uspat_taby_min) : '';
-    for (const [v, t] of [['', 'Výchozí (po 15 minutách)'], ['5', 'Po 5 minutách'], ['15', 'Po 15 minutách'],
+    for (const [v, t] of [['', (state.config && state.config.gateway_user) ? 'Výchozí (po 5 minutách)' : 'Výchozí (po 45 minutách)'], ['5', 'Po 5 minutách'], ['15', 'Po 15 minutách'],
                           ['30', 'Po 30 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']]) {
       const o = el('option', null, t);
       o.value = v;

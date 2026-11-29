@@ -12,11 +12,11 @@ from hub import uspavani as U  # noqa: E402
 
 
 class Vychozi(unittest.TestCase):
-    def test_pocitac_15_minut(self):
+    def test_pocitac_45_minut(self):
         with mock.patch.dict(os.environ, {"HUB_USPAT_TABY_MIN": ""}), \
                 mock.patch.object(U.core, "CONFIG", {}), \
                 mock.patch.object(U.core, "on_gateway", return_value=False):
-            self.assertEqual(U.limit(), 15 * 60)
+            self.assertEqual(U.limit(), 45 * 60)
 
     def test_server_5_minut(self):
         with mock.patch.dict(os.environ, {"HUB_USPAT_TABY_MIN": ""}), \

@@ -5499,10 +5499,10 @@ function measure(tab) {
 
 /* Úspora paměti okna. Každý otevřený chat drží vykreslenou konverzaci
    (čtení) a terminál s historií — u sedmi dlouhých chatů ~1 GB v okně, i když
-   se kouká na jeden. Chat, na který se 5 minut nikdo nedíval, čtení zahodí
+   se kouká na jeden. Chat, na který se 15 minut nikdo nedíval, čtení zahodí
    a historii terminálu zkrátí; konverzace i Claude běží dál na serveru a po
    otevření se čtení za okamžik načte znovu. */
-const USPAT_OKNO_MS = 5 * 60 * 1000;
+const USPAT_OKNO_MS = 15 * 60 * 1000;   // dřív 5 min — návrat do chatu pak znovu načítal celou konverzaci
 const SCROLLBACK = 3000, SCROLLBACK_SKRYTY = 300;
 function uvolniSkryteTaby() {
   const ted = Date.now();
@@ -6488,6 +6488,8 @@ function handle(msg) {
       tab.term.write(recolor(tab, msg.d));
       const now = Date.now();
       tab.lastOut = now;
+      // Chat (čtení) se hned doptá na přepis — odpověď je vidět bez čekání na další dotaz.
+      if (tab.cteni && tab.cteni.ping) tab.cteni.ping();
       if (now - (tab.lastInput || 0) > 400) {
         (tab.outTimes = tab.outTimes || []).push(now);
         if (tab.outTimes.length > 12) tab.outTimes.shift();

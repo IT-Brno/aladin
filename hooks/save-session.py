@@ -12,6 +12,7 @@ import json
 import shutil
 import subprocess
 import datetime
+import time
 
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
@@ -58,28 +59,45 @@ def run(cmd, cwd=None, timeout=3):
         return ""
 
 
-def find_active_projects():
-    """Git repos in the configured project folders, with their current state."""
-    projects = []
-    for base in PROJECT_DIRS:
-        for d in sorted(os.listdir(base)):
-            path = os.path.join(base, d)
-            if not os.path.isdir(os.path.join(path, ".git")):
-                continue
-            status = run("git status --porcelain", cwd=path)
-            branch = run("git branch --show-current", cwd=path)
-            last_commit = run("git log -1 --format='%ar: %s'", cwd=path)
+def _project_state(base, d):
+    path = os.path.join(base, d)
+    if not os.path.isdir(os.path.join(path, ".git")):
+        return None
+    # One `git status --branch` instead of separate status + branch calls.
+    out = run("git status --porcelain --branch", cwd=path)
+    lines = out.split("\n") if out else []
+    branch = ""
+    if lines and lines[0].startswith("## "):
+        branch = lines.pop(0)[3:].split("...")[0].replace("No commits yet on ", "")
+    status = [l for l in lines if l.strip()]
+    last_commit = run("git log -1 --format='%ar: %s'", cwd=path)
+    if not (status or last_commit):
+        return None
+    return {
+        "name": d,
+        "path": path,
+        "branch": branch,
+        "dirty": bool(status),
+        "changed_files": len(status),
+        "last_commit": last_commit,
+    }
 
-            if status or last_commit:
-                projects.append({
-                    "name": d,
-                    "path": path,
-                    "branch": branch,
-                    "dirty": bool(status),
-                    "changed_files": len(status.split('\n')) if status else 0,
-                    "last_commit": last_commit,
-                })
-    return projects
+
+def find_active_projects():
+    """Git repos in the configured project folders, with their current state.
+
+    Checked in parallel: sequentially it was ~3 s for ~120 folders."""
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = []
+    for base in PROJECT_DIRS:
+        try:
+            names = sorted(os.listdir(base))
+        except OSError:
+            continue
+        jobs.extend((base, d) for d in names)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(lambda j: _project_state(*j), jobs))
+    return [p for p in results if p]
 
 
 def find_recent_files():
@@ -213,6 +231,60 @@ def sync_vault():
         pass                      # záloha se nepovedla — session tím nekončí hůř
 
 
-if __name__ == "__main__":
+CHILD_FLAG = "HUB_SAVE_SESSION_CHILD"
+STAMP_FILE = os.path.join(CLAUDE_DIR, ".save-session.last")
+# A Stop hook fires after every single answer; the overview of all projects
+# does not need refreshing more often than this.
+MIN_GAP_S = 120
+
+
+def _recently_ran():
+    try:
+        return time.time() - os.path.getmtime(STAMP_FILE) < MIN_GAP_S
+    except OSError:
+        return False
+
+
+def _detach():
+    """Run the real work in a detached child and return at once.
+
+    Claude Code waits for every Stop hook before the turn counts as finished,
+    so ~3 s of git calls here delayed every answer (and the next message)."""
+    import sys
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+              "stderr": subprocess.DEVNULL, "close_fds": True, "cwd": HOME,
+              "env": {**os.environ, CHILD_FLAG: "1"}}
+    if os.name == "nt":
+        kwargs["creationflags"] = (subprocess.DETACHED_PROCESS |
+                                   subprocess.CREATE_NEW_PROCESS_GROUP | _NO_WINDOW)
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], **kwargs)
+        return True
+    except Exception:
+        return False
+
+
+def work():
+    try:
+        os.makedirs(os.path.dirname(STAMP_FILE), exist_ok=True)
+        with open(STAMP_FILE, "w") as fh:
+            fh.write(str(time.time()))
+    except OSError:
+        pass
     main()
     sync_vault()
+
+
+if __name__ == "__main__":
+    import sys
+    if os.environ.get(CHILD_FLAG):
+        work()
+    else:
+        try:
+            sys.stdin.read()              # hook payload — not needed, just drain it
+        except Exception:
+            pass
+        if not _recently_ran() and not _detach():
+            work()                         # could not detach: do it inline as before
