@@ -25,6 +25,11 @@
   // stovky nástrojů za hodinu a při desítkách tabů pak stránka tuhne;
   // první načtení je stejně jen konec přepisu (hub/cteni.py, MAX_BLOCKS).
   const MAX_RADKU = 500;
+  const FMT = {
+    hm: new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit'}),
+    dm: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric'}),
+    cely: new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'medium'}),
+  };
 
   const ZNAK = {
     Read: '◉', Edit: '✎', Write: '✎', NotebookEdit: '✎',
@@ -1523,7 +1528,10 @@
       const dole = !sc || sc.scrollTop === 0 || sc.scrollHeight - sc.scrollTop - sc.clientHeight < U_DNA + 400;
       const t0 = performance.now();
       let i = 0;
-      while (i < davka.length && (davka.length - i <= 6 || performance.now() - t0 < 12)) pridej(davka[i++]);
+      // Prázdný proud (otevření chatu): první dávka větší, ať je konec konverzace
+      // vidět v jednom snímku; potom po ~12 ms, ať stránka dýchá.
+      const limit = mount.childElementCount < 8 ? 80 : 12;
+      while (i < davka.length && (davka.length - i <= 6 || performance.now() - t0 < limit)) pridej(davka[i++]);
       davka = davka.slice(i);
       naKonec();                          // nové bloky nad řádek práce a frontu
       if (dole && sc) sc.scrollTop = sc.scrollHeight;
@@ -1616,12 +1624,13 @@
       const t = Date.parse(ts || '');
       if (!t) return null;
       const d = new Date(t);
-      const hm = d.toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
+      // Formátovače jednou (FMT) — toLocale…String s volbami si pokaždé staví
+      // nový Intl.DateTimeFormat a u stovek zpráv to byla desetina vteřiny.
+      const hm = FMT.hm.format(d);
       const dnes = d.toDateString() === new Date().toDateString();
-      const kdy = el('time', 'cteni-kdy',
-        dnes ? hm : d.toLocaleDateString('cs-CZ', {day: 'numeric', month: 'numeric'}) + ' ' + hm);
+      const kdy = el('time', 'cteni-kdy', dnes ? hm : FMT.dm.format(d) + ' ' + hm);
       kdy.dateTime = d.toISOString();
-      kdy.title = d.toLocaleString('cs-CZ');
+      kdy.title = FMT.cely.format(d);
       return kdy;
     }
 
@@ -3109,6 +3118,50 @@
     });
     const data = zdroj(io, () => 'id=' + encodeURIComponent(tab.id || ''));
     let timer = null, prazdnych = 0, zivy = true, ceka = false;
+
+    /* Starší zprávy z prvního načtení (tik): vlastní proud nad hlavním, vykreslí
+       se, až k nim člověk doroluje. Obal kolem proudu je tu kvůli davkaKrok —
+       ten roluje svým rodičem ke dnu, a to se u historie nahoře nechce. */
+    const PRVNI_BLOKU = 40;
+    let prvniHotovo = false, starsiBloky = null, starsiHlidac = null;
+    const starsiPrah = el('button', 'cteni-starsi-btn');
+    starsiPrah.hidden = true;
+    function starsiPriprav() {
+      starsiPrah.textContent = `Starší zprávy (${starsiBloky.length})`;
+      starsiPrah.hidden = false;
+      starsiPrah.onclick = starsiZobraz;
+      scroll.insertBefore(starsiPrah, scroll.firstChild);
+      if ('IntersectionObserver' in global && !starsiHlidac) {
+        starsiHlidac = new IntersectionObserver((e) => {
+          if (e.some((x) => x.isIntersecting) && prvniDolu) starsiZobraz();
+        }, {root: scroll, rootMargin: '600px 0px 0px 0px'});
+        starsiHlidac.observe(starsiPrah);
+      }
+    }
+    // Hlídač se ozve i hned po vložení (práh je nahoře, dokud se nesroluje ke dnu) —
+    // historie se má načíst až na skutečné odrolování, ne hned po otevření.
+    let prvniDolu = false;
+    setTimeout(() => { prvniDolu = true; }, 600);
+    function starsiZobraz() {
+      if (!starsiBloky || !zivy) return;
+      const bloky = starsiBloky;
+      starsiBloky = null;
+      starsiPrah.hidden = true;
+      if (starsiHlidac) { starsiHlidac.disconnect(); starsiHlidac = null; }
+      const obal = el('div', 'cteni-starsi');
+      const box = el('div', 'cteni-flow');
+      obal.appendChild(box);
+      scroll.insertBefore(obal, mount);
+      const starsi = flow(box, io.imageUrl, {
+        historie: true, openLink: io.openLink, notice: io.notice, copy: io.copy,
+        sdileny: io.sdileny || null,
+        rozvetvit: io.rozvetvit ? (uuid) => io.rozvetvit({id: tab.id}, uuid) : null,
+        dulKlic: () => tab.id || '',
+      });
+      starsi.add(bloky);
+      starsiProudy.push(starsi);
+    }
+    const starsiProudy = [];
     // Dotaz hned po výstupu terminálu (ping): krátké zpoždění, ať se slepí
     // kousky jednoho výpisu, a nejvýš jeden dotaz za PING_MIN.
     let pingTimer = null, posledniTik = 0;
@@ -3166,11 +3219,21 @@
       ceka = true;
       posledniTik = Date.now();
       try {
-        const {blocks, konec} = await data.dalsi();
+        let {blocks, konec} = await data.dalsi();
         if (!zivy) return;
         if (blocks.length || konec) root.classList.add('nacteno');      // kostra pryč
         if (blocks.length) {
           const agentu = proud.agentu();
+          /* První otevření: server pošle až 400 bloků. Hned se vykreslí jen
+             konec (co člověk uvidí), starší až při rolování nahoru (starsiZobraz)
+             — jako WhatsApp. Dřív se kreslilo od nejstarší a poslední zpráva
+             byla vidět až za vteřinu. */
+          if (!prvniHotovo && blocks.length > PRVNI_BLOKU) {
+            starsiBloky = blocks.slice(0, -PRVNI_BLOKU);
+            blocks = blocks.slice(-PRVNI_BLOKU);
+            starsiPriprav();
+          }
+          prvniHotovo = true;
           proud.add(blocks);
           prazdno.hidden = true;
           prazdnych = 0;
@@ -3222,7 +3285,9 @@
         if (!zivy || !tab.id || document.hidden) return;
         if (io.aktivni && !io.aktivni()) return;
         if (pingTimer) return;
-        const za = Math.max(PING_ZPOZDENI, PING_MIN - (Date.now() - posledniTik));
+        // Úsporný režim (slabý počítač): ptát se zvolna, ať okno netahá procesor.
+        const min = document.documentElement.classList.contains('usporny') ? PING_MIN * 3 : PING_MIN;
+        const za = Math.max(PING_ZPOZDENI, min - (Date.now() - posledniTik));
         pingTimer = setTimeout(() => {
           pingTimer = null;
           if (!zivy || ceka) return;
@@ -3240,6 +3305,8 @@
         if (stavr) { try { stavr.release(); } catch (_) { /* nic */ } }
         proud.stav(null);
         proud.zavri();
+        for (const p of starsiProudy) { try { p.zavri(); } catch (_) { /* nic */ } }
+        if (starsiHlidac) starsiHlidac.disconnect();
         if (hriste) hriste.release();
         root.remove();
         tab.pane.classList.remove('cteni-on');

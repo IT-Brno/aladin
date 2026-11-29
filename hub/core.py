@@ -750,13 +750,91 @@ def ttl_cache(seconds):
     return dekorator
 
 
+_SWR = []                     # zahod() všech swr_cache (zahod_cache)
+
+
+def swr_cache(seconds, disk=None):
+    """Jako ttl_cache, ale prošlá hodnota se vrátí hned a čerstvá se spočítá
+    na pozadí (stale-while-revalidate). S `disk` se poslední výsledek drží i
+    v ~/.claude/<disk>, takže první načtení po startu appky nečeká na git
+    u všech projektů — okno má seznam okamžitě a za chvíli ho má čerstvý.
+    `obal.cerstve()` říká, jestli poslední vrácená hodnota byla čerstvá."""
+    def dekorator(fn):
+        lock = threading.Lock()
+        stav = {"t": None, "val": None, "bezi": False, "disk": False, "cerstve": True}
+        cesta = os.path.join(CLAUDE_DIR, disk) if disk else None
+
+        def spocitej():
+            val = fn()
+            with lock:
+                stav["t"], stav["val"] = time.monotonic(), val
+            if cesta:
+                try:
+                    tmp = cesta + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        json.dump(val, fh, ensure_ascii=False, separators=(",", ":"))
+                    os.replace(tmp, cesta)
+                except (OSError, TypeError, ValueError):
+                    pass
+            return val
+
+        def na_pozadi():
+            try:
+                spocitej()
+            except Exception as exc:
+                log_error(f"{fn.__name__}: obnova na pozadí", exc)
+            finally:
+                with lock:
+                    stav["bezi"] = False
+
+        def obal():
+            ted = time.monotonic()
+            with lock:
+                if stav["t"] is None and cesta and not stav["disk"]:
+                    stav["disk"] = True
+                    try:
+                        with open(cesta, encoding="utf-8") as fh:
+                            stav["val"] = json.load(fh)
+                        stav["t"] = float("-inf")      # z disku = prošlé, hned obnovit
+                    except (OSError, ValueError):
+                        pass
+                if stav["t"] is not None:
+                    if ted - stav["t"] < seconds:
+                        stav["cerstve"] = True
+                        return stav["val"]
+                    if not stav["bezi"]:
+                        stav["bezi"] = True
+                        threading.Thread(target=na_pozadi, daemon=True,
+                                         name=f"swr-{fn.__name__}").start()
+                    stav["cerstve"] = False
+                    return stav["val"]
+            val = spocitej()
+            with lock:
+                stav["cerstve"] = True
+            return val
+
+        def zahod():
+            with lock:
+                stav["t"], stav["val"] = None, None
+
+        obal.__name__ = fn.__name__
+        obal.__wrapped__ = fn
+        obal.cerstve = lambda: stav["cerstve"]
+        obal.zahod = zahod
+        _SWR.append(zahod)
+        return obal
+    return dekorator
+
+
 def zahod_cache():
     with _TTL_LOCK:
         _TTL_CACHE.clear()
+    for zahod in _SWR:
+        zahod()
 
 
+@swr_cache(8, disk="hub-projekty-cache.json")
 @_slouc
-@ttl_cache(8)
 def get_projects():
     projects, blocked = [], []
     for base in PROJECT_DIRS:
@@ -953,6 +1031,7 @@ def _note_title(path):
         return os.path.basename(path)[:-3]
 
 
+@swr_cache(10)
 @_slouc
 def get_memory():
     """(counts, recent) for the per-note memory vault; recent = newest 8 notes."""

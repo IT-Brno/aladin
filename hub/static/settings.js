@@ -1054,6 +1054,25 @@
     const uspR = el('label', 'onb-row');
     uspR.append(el('span', null, 'Uspat nečinný chat: '), usp);
     box.appendChild(uspR);
+    // Úsporný režim okna (hub.css html.usporny) — bez animací a rozmazání,
+    // pro slabší notebooky. Výchozí: sám podle procesoru a paměti.
+    const usporny = el('select', 'set-input');
+    const slaby = !!(window.HubUsporny && window.HubUsporny.slaby());
+    for (const [v, t] of [['', 'Sám podle počítače' + (slaby ? ' (teď zapnutý)' : ' (teď vypnutý)')],
+                          ['on', 'Zapnutý'], ['off', 'Vypnutý']]) {
+      const o = el('option', null, t);
+      o.value = v;
+      usporny.appendChild(o);
+    }
+    usporny.value = (state.config && state.config.usporny) || '';
+    usporny.onchange = () => {
+      if (state.config) state.config.usporny = usporny.value;
+      save({usporny: usporny.value});
+      if (window.HubUsporny) window.HubUsporny.nastav();
+    };
+    const uspornyR = el('label', 'onb-row');
+    uspornyR.append(el('span', null, 'Úsporný režim (bez animací, pro slabší počítač): '), usporny);
+    box.appendChild(uspornyR);
     // Napojení až při použití (hub/mcp_lina.py) — jen v appce na počítači.
     if (!(state.config && state.config.gateway_user)) {
       const lr = el('label', 'onb-row');

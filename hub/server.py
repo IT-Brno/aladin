@@ -1765,6 +1765,9 @@ class Handler(BaseHTTPRequestHandler):
             projects = part("projekty", core.get_projects, [])
             return self._json({
                 "projects": projects,
+                # Seznam z mezipaměti (core.swr_cache) — čerstvý se počítá na
+                # pozadí a okno si o něj za chvilku řekne znovu (hub.js reload).
+                "stale": not core.get_projects.cerstve(),
                 "memory": {"counts": counts, "recent": recent,
                            "enabled": core.HAS_BRAIN},
                 "skills": part("skilly", core.installed_skills, []),
@@ -1810,6 +1813,8 @@ class Handler(BaseHTTPRequestHandler):
                            "na_pozadi": bool(core.CONFIG.get("na_pozadi")),
                            "bez_spanku": bool(core.CONFIG.get("bez_spanku")),
                            "uspat_taby_min": core.CONFIG.get("uspat_taby_min", ""),
+                           # Úsporný režim okna pro slabší počítače: "" = sám podle procesoru (hub.js).
+                           "usporny": core.CONFIG.get("usporny") or "",
                            "mcp_lina": core.CONFIG.get("mcp_lina", True) is not False,
                            "tray": core.CONFIG.get("tray", True) is not False,
                            # Server, na kterém má appka účet, a jestli se má
@@ -2317,8 +2322,10 @@ class Handler(BaseHTTPRequestHandler):
                        "remote_keep_running", "dev_mode", "memory_autosave",
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
-                       "uspat_taby_min", "mcp_lina")
+                       "uspat_taby_min", "mcp_lina", "usporny")
             updates = {k: v for k, v in payload.items() if k in allowed}
+            if "usporny" in updates and updates["usporny"] not in ("", "on", "off"):
+                return self._json({"error": "Neplatný úsporný režim."}, 400)
             if "uspat_taby_min" in updates:
                 v = updates["uspat_taby_min"]
                 if v != "" and not (isinstance(v, (int, float)) and 0 <= v <= 24 * 60):

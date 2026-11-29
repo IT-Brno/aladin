@@ -6,6 +6,17 @@
      Androidu: bez něj klávesnice bublinu jen překryje místo aby ji vytlačila. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Aladin</title>
+<script>
+/* Stav appky (/api/state) se začne načítat hned — ne až po ~3 MB skriptů
+   níž (na slabém počítači vteřiny). hub.js reload si ho převezme. Jen
+   v appce na počítači; na serveru jde všechno přes bránu (brana.js). */
+(function () {
+  var h = location.hostname;
+  if (h !== '127.0.0.1' && h !== 'localhost') return;
+  var t = new URLSearchParams(location.search).get('t') || '';
+  try { window.__stavPredem = fetch('/api/state?t=' + encodeURIComponent(t)); } catch (_) { /* nic */ }
+})();
+</script>
 <!-- Okno hubu je na Windows prohlížeč v režimu --app a ikonu v panelu, v Alt+Tab
      i v záhlaví si bere z favicony stránky, ne ze zástupce, kterým se spustil.
      Bez ní tam svítí prázdný list. Soubory dělá tools/make-icons.py. -->

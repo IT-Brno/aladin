@@ -546,10 +546,17 @@
      dřív ležely přes ni a schovaly zrovna to pole, do kterého se píše.
      Měří se bublina aktivního tabu; ostatní panely jsou display:none, takže
      mají nulovou výšku a na pořadí volání nezáleží. */
+  // Jednou za snímek: offsetHeight vynutí přepočet rozvržení a při startu se
+  // 40 taby se sem chodilo z každé bubliny zvlášť (stovky ms).
+  let syncHeightRaf = 0;
   function syncHeight() {
-    const on = document.querySelector('.pane.active .composer');
-    document.documentElement.style.setProperty(
-      '--composer-h', (on ? on.offsetHeight : 0) + 'px');
+    if (syncHeightRaf) return;
+    syncHeightRaf = requestAnimationFrame(() => {
+      syncHeightRaf = 0;
+      const on = document.querySelector('.pane.active .composer');
+      document.documentElement.style.setProperty(
+        '--composer-h', (on ? on.offsetHeight : 0) + 'px');
+    });
   }
 
 
@@ -1460,11 +1467,12 @@
         .finally(() => { ctxBusy = false; });
     }
     // Přepis se dopisuje i bez překreslení terminálu — číslo proto hlídá i časovač.
-    // Tab, na který se nekouká, stačí po 30 s (automatické /compact počká chvilku déle).
-    let ctxKolo = 0;
+    // Tab, na který se nekouká, se neptá vůbec: číslo je vidět jen u otevřeného
+    // chatu a se 48 taby to byl dotaz na server (čtení přepisu) víc než jednou
+    // za vteřinu. Po přepnutí na tab se doptá hned při dalším tiknutí.
     const ctxHlidac = setInterval(() => {
       if (document.hidden || tab.exited) return;
-      if (io.aktivni && !io.aktivni() && ++ctxKolo % 5) return;
+      if (io.aktivni && !io.aktivni()) return;
       refreshContext();
     }, 6000);
     ctxBtn.onclick = (ev) => {

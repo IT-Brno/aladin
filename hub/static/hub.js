@@ -1945,20 +1945,27 @@ function druhChatu(c) {
 
 /* Čas jako v seznamu chatů ve WhatsAppu: dnes hodiny, včera „Včera“, tento
    týden den, starší datum. */
+// Formátovače jednou: toLocale…String s volbami si pokaždé staví nový
+// Intl.DateTimeFormat — u seznamu se stovkami chatů to bylo znát.
+const CHAT_FMT = {
+  hm: new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit'}),
+  den: new Intl.DateTimeFormat('cs-CZ', {weekday: 'long'}),
+  dmr: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric', year: '2-digit'}),
+  dm: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric'}),
+};
 function chatCas(t) {
   if (!t) return '';
   const now = new Date();
   const dnes = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
   const d = new Date(t * 1000);
-  if (t >= dnes) return d.toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
+  if (t >= dnes) return CHAT_FMT.hm.format(d);
   if (t >= dnes - 86400) return 'Včera';
   if (t >= dnes - 6 * 86400) {
-    const den = d.toLocaleDateString('cs-CZ', {weekday: 'long'});
+    const den = CHAT_FMT.den.format(d);
     return den.charAt(0).toUpperCase() + den.slice(1);
   }
   const loni = d.getFullYear() !== now.getFullYear();
-  return d.toLocaleDateString('cs-CZ', loni ? {day: 'numeric', month: 'numeric', year: '2-digit'}
-                                            : {day: 'numeric', month: 'numeric'});
+  return (loni ? CHAT_FMT.dmr : CHAT_FMT.dm).format(d);
 }
 
 /* Co se v chatu děje teď: Claude pracuje / čeká na tebe — místo náhledu. */
@@ -4115,6 +4122,10 @@ function renderMistoChips() {
   if (!STATE || !STATE.config) return;
   const m = mistoText();
   for (const btn of document.querySelectorAll('.composer-chip[data-act=misto]')) {
+    // Jen čip na obrazovce (úvod, otevřený tab) — ostatních 40 tabů ho
+    // dostane, až se na ně přepne (activate volá renderMistoChips znovu).
+    const pane = btn.closest('.pane');
+    if (pane && (!ACTIVE || pane !== ACTIVE.pane)) continue;
     btn.hidden = false;
     btn.innerHTML = icon(m.ico) + '<span class="val"></span>' +
       (m.tecka ? '<span class="misto-tecka"></span>' : '') + '<span class="misto-caret">▾</span>';
@@ -4126,10 +4137,17 @@ function renderMistoChips() {
     btn.onclick = mistoMenu;
   }
   // Pole na úvodu je jen v některých motivech; kde je, cedulky nahoře zmizí.
-  const wp = $('welcome-prompt');
-  const dole = !!wp && getComputedStyle(wp).display !== 'none';
-  document.documentElement.dataset.mistoDole = dole ? '1' : '';
+  // getComputedStyle vynutí přepočet stylů — jednou za snímek stačí.
+  if (!mistoDoleRaf) {
+    mistoDoleRaf = requestAnimationFrame(() => {
+      mistoDoleRaf = 0;
+      const wp = $('welcome-prompt');
+      const dole = !!wp && getComputedStyle(wp).display !== 'none';
+      document.documentElement.dataset.mistoDole = dole ? '1' : '';
+    });
+  }
 }
+let mistoDoleRaf = 0;
 window.HubMisto = {render: renderMistoChips};
 
 /* Prostor na kterémkoli uloženém serveru: nejdřív přepnout server (když není
@@ -5006,10 +5024,35 @@ function renderNewTabButtons() {
   }
 }
 
+/* Úsporný režim okna (hub.css, html.usporny): sám na slabém počítači
+   (2 jádra nebo do 4 GB paměti), nebo podle Nastavení → Ostatní. */
+function slabyPocitac() {
+  const jader = navigator.hardwareConcurrency || 8;
+  const pamet = navigator.deviceMemory || 8;
+  return jader <= 2 || pamet <= 4;
+}
+function nastavUsporny() {
+  const volba = (STATE && STATE.config && STATE.config.usporny) || '';
+  const on = volba === 'on' || (volba === '' && slabyPocitac());
+  document.documentElement.classList.toggle('usporny', on);
+}
+window.HubUsporny = {nastav: nastavUsporny, slaby: slabyPocitac};
+
+let reloadZnovu = null;
 async function reload() {
-  STATE = await api('state');
+  STATE = await (window.__stavPredem ? window.__stavPredem.then((r) => {
+    window.__stavPredem = null;
+    if (!r || !r.ok) throw new Error('předem');
+    return r.json();
+  }).catch(() => api('state')) : api('state'));
+  nastavUsporny();
   markAdvanced();
   renderProjects($('search').value);
+  // Projekty přišly z mezipaměti (hned po startu) — čerstvé se na serveru
+  // právě počítají, tak si o ně za chvilku říct (core.swr_cache).
+  if (STATE.stale && !reloadZnovu) {
+    reloadZnovu = setTimeout(() => { reloadZnovu = null; reload().catch(() => {}); }, 1200);
+  }
   if (!usageTimer && Date.now() - usageAt > 120000) loadUsage();
   if (!prenosTimer) { prenosTimer = setInterval(() => { if (!document.hidden) prenosPoll(); }, 12000); setTimeout(prenosPoll, 3000); }
   if (onServer() && !relaceTimer) {
@@ -5095,10 +5138,11 @@ function newAgentMenu(ev) {
 /* ── tabs ─────────────────────────────────────────────────────────────────── */
 // Běží obnova tabů po restartu: tab bez konverzace tu není nový chat, ale starý.
 let OBNOVA_TABU = false;
-function openTab({kind, path, title, agent, model, mode, resume, fork, vault, prompt, spici}) {
+function openTab({kind, path, title, agent, model, mode, resume, fork, vault, prompt, spici, background}) {
   // Nový chat (bez konverzace, mimo obnovu) začíná vždy prázdný — viz konceptKlice.
+  // `background`: obnova po restartu — tab se nepřepne a vykreslí se až při otevření.
   const tab = createTab({kind, path, title, agent, model, mode, resume, vault,
-                         novy: !resume && !OBNOVA_TABU});
+                         novy: !resume && !OBNOVA_TABU, background: !!background});
   const dims = measure(tab);
   send({t: 'open', ref: tab.ref, kind, path, title, agent: agent || '',
         model: model || '', resume: resume || '', fork: !!fork,
@@ -5148,8 +5192,19 @@ function zapniCteni(tab) {
     if (tab.effort && tab.cteni.hriste) tab.cteni.hriste.effort(tab.effort);
 }
 
-function createTab({kind, path, title, id, agent, model, background, bypass, mode, resume, vault, novy}) {
+function createTab({kind, path, title, id, agent, model, background, bypass, mode, resume, vault, novy, odlozit}) {
   const ref = ++refSeq;
+  /* Líný tab (obnova po startu, restartu, reloadu): v liště a seznamu chatů je
+     hned, ale terminál se vykreslí a konverzace načte až při prvním otevření
+     (activate → otevriTerminal, obnovCteni). Dřív start se 48 chaty postavil
+     48 terminálů a 48× stáhl a vykreslil celou konverzaci — okno 10 s tuhlo. */
+  const lazy = !!(background || odlozit);
+  // Chat s Claudem kreslí konverzaci (cteni.js) přes terminál — ten se pak
+  // nevykresluje, dokud ho není vidět (terminalAzBudeVidet): první vykreslení
+  // xterm.js měří každý znak a stálo při startu skoro vteřinu.
+  const maCteni = kind === 'project' && !!window.HubCteni &&
+    (agent || (STATE && STATE.default_agent) || 'claude') === 'claude';
+  const bezTerminalu = lazy || maCteni;
   const pane = document.createElement('div');
   pane.className = 'pane';
   $('panes').appendChild(pane);
@@ -5175,7 +5230,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
   term.loadAddon(fit);
   // Links open in the real browser, not inside the app window.
   term.loadAddon(new WebLinksAddon.WebLinksAddon((_ev, uri) => openLink(uri)));
-  term.open(termbox);
+  if (!bezTerminalu) term.open(termbox);   // jinak až v otevriTerminal
   // Šipka dolů, když je terminál odrolovaný nahoru. Ve čtení má vlastní (cteni.js).
   const dolu = document.createElement('button');
   dolu.className = 'dolu term-dolu';
@@ -5209,17 +5264,8 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
     if (tab.id) send({t: 'in', id: tab.id, d});
   };
   term.onData(toPty);
-  // Diacritics arrive from the GTK input method as composition events, which
-  // xterm.js mishandles badly enough to corrupt the line — see ime.js.
-  tab.releaseIME = HubIME.install(term);
-  // WebKitGTK nepustí stránku ke schránce, tak se na ni sahá přes náš server.
-  tab.releaseClipboard = HubClipboard.install(term, {
-    read: clipRead,
-    write: clipWrite,
-    attach: (path) => typePaths(tab, [path]),
-    notice: toast,
-    native: onServer,
-  });
+  tab.termOtevren = !bezTerminalu;
+  if (!bezTerminalu) napojTerminal(tab);
   wireFiles(tab);
   // Odkazy z výpisu jako tlačítka — rozlámanou adresu nejde kliknout (links.js).
   // Bez links.js (stará stránka z cache, napůl nahraný server) tab jede dál.
@@ -5232,7 +5278,8 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
      svůj přepis nepíšou, takže by nebylo z čeho číst. */
   if (kind === 'project' && window.HubCteni &&
       (agent || STATE.default_agent || 'claude') === 'claude') {
-    zapniCteni(tab);
+    if (lazy) tab.cteniPryc = true;      // konverzace se načte až při otevření (activate)
+    else zapniCteni(tab);
   }
   if (kind === 'project' || kind.startsWith('slash:')) {
     tab.composer = HubComposer.install(tab, {
@@ -5489,6 +5536,74 @@ function paintAgent(tab) {
     : '');
 }
 
+/* Napojení terminálu na stránku: IME pro diakritiku a schránka. Obojí potřebuje
+   otevřený terminál (term.element), u líného tabu proto až po otevriTerminal. */
+function napojTerminal(tab) {
+  const term = tab.term;
+  // Diacritics arrive from the GTK input method as composition events, which
+  // xterm.js mishandles badly enough to corrupt the line — see ime.js.
+  tab.releaseIME = HubIME.install(term);
+  // WebKitGTK nepustí stránku ke schránce, tak se na ni sahá přes náš server.
+  tab.releaseClipboard = HubClipboard.install(term, {
+    read: clipRead,
+    write: clipWrite,
+    attach: (path) => typePaths(tab, [path]),
+    notice: toast,
+    native: onServer,
+  });
+}
+
+/* Líný tab poprvé na obrazovce: vykreslit terminál (výpis, který mezitím
+   přišel, už v něm je — xterm ho drží i neotevřený). */
+function otevriTerminal(tab) {
+  if (!tab || tab.termOtevren) return;
+  tab.termOtevren = true;
+  if (tab.hlidacTerminalu) { tab.hlidacTerminalu.disconnect(); tab.hlidacTerminalu = null; }
+  tab.term.open(tab.termbox);
+  napojTerminal(tab);
+  if (tab === ACTIVE) refit(tab);
+}
+
+/* Je terminál tabu na obrazovce? Ve čtení leží pod konverzací (hub.css,
+   .cteni-on), vidět je jen u dotazu (.asking), v režimu terminálu (.terminal)
+   a v tabu bez čtení. */
+function terminalVidet(tab) {
+  const k = tab.pane.classList;
+  const podKonverzaci = k.contains('cteni-on') || tab.cteniPryc;
+  return !podKonverzaci || k.contains('asking') || k.contains('terminal');
+}
+
+/* Terminál pod konverzací se nevykresluje — první vykreslení xterm.js stojí
+   stovky ms (měří každý znak) a nikdo by ho neviděl. Otevře se, až se ukáže:
+   dotaz Clauda, přepnutí na terminál, konec čtení. */
+function terminalAzBudeVidet(tab) {
+  if (tab.termOtevren) return;
+  if (terminalVidet(tab)) { otevriTerminal(tab); return; }
+  if (tab.hlidacTerminalu) return;
+  tab.hlidacTerminalu = new MutationObserver(() => {
+    // Jen u tabu na obrazovce — skrytý (uvolněné čtení) se otevře až při návratu.
+    if (!tab.termOtevren && tab === ACTIVE && terminalVidet(tab)) otevriTerminal(tab);
+  });
+  tab.hlidacTerminalu.observe(tab.pane, {attributes: true, attributeFilter: ['class']});
+}
+
+/* Velikost buňky terminálu (písmo 13 px / 11 px na telefonu) — změří se
+   jednou na neviditelném řádku, ať jde rozměr spočítat bez otevřeného xterm. */
+let BUNKA = null;
+function bunkaTerminalu() {
+  if (BUNKA) return BUNKA;
+  const s = document.createElement('span');
+  s.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;line-height:normal;' +
+    'font-family:"Cascadia Mono","JetBrains Mono","DejaVu Sans Mono",Menlo,Consolas,monospace;font-size:' +
+    (window.matchMedia('(max-width: 820px)').matches ? 11 : 13) + 'px';
+  s.textContent = 'W'.repeat(50);
+  document.body.appendChild(s);
+  const r = s.getBoundingClientRect();
+  s.remove();
+  BUNKA = {w: (r.width / 50) || 7.8, h: Math.ceil(r.height) || 17};
+  return BUNKA;
+}
+
 function measure(tab) {
   try {
     const dims = tab.fit.proposeDimensions();
@@ -5529,6 +5644,9 @@ function activate(tab) {
   if (tab && TABS.includes(tab) && STATE && STATE.config && tabProstor(tab) !== prostor()) {
     setProstor(tabProstor(tab), true);
   }
+  // Líný tab: terminál se vykreslí, až bude vidět (createTab, `lazy`) —
+  // pod konverzací ne, tam stačí spočítaný rozměr (refit).
+  if (tab && !tab.termOtevren) terminalAzBudeVidet(tab);
   // Odložený tab (rychlý start, restore): připojí se, až na něj člověk klepne.
   if (tab && tab.odlozeno) { tab.odlozeno = false; if (tab.id) attachTab(tab); }
   if (ACTIVE && ACTIVE !== tab) ACTIVE.videnoAt = Date.now();   // odchází se z něj
@@ -5817,6 +5935,21 @@ window.hubFirmaChat = () => openFirmaTab();
 
 function refit(tab) {
   if (!tab || tab.pane.offsetWidth === 0) return;
+  // Nevykreslený terminál (líný tab pod konverzací): rozměr se spočítá
+  // z velikosti buňky, bez měření v xterm.js — Claude Code dostane správnou
+  // šířku, i když terminál nikdo nevidí.
+  if (!tab.termOtevren) {
+    const c = bunkaTerminalu();
+    const box = tab.termbox;
+    const cols = Math.max(20, Math.floor((box.clientWidth - 14) / c.w));
+    const rows = Math.max(5, Math.floor(box.clientHeight / c.h));
+    if (cols !== tab.term.cols || rows !== tab.term.rows) tab.term.resize(cols, rows);
+    if (!tab.id || (tab.sentCols === cols && tab.sentRows === rows)) return;
+    tab.sentCols = cols;
+    tab.sentRows = rows;
+    send({t: 'resize', id: tab.id, cols, rows});
+    return;
+  }
   /* Jiná šířka přeformátuje celý výpis (reflow) a Claude Code překreslí celé
      TUI — při tažení okna to byla desetina vteřiny za každý krok. Jako VS Code
      (TerminalResizeDebouncer): výška hned, šířka až po 100 ms klidu; krátký
@@ -6679,7 +6812,9 @@ async function restoreAfterRestart() {
     const prompt = t.resume ? (t.prompt || '') : '';
     const tab = openTab({kind: t.kind, path: t.path, title: t.title,
                          agent: t.agent, model: t.model, resume: t.resume, vault: t.vault || '',
-                         prompt, spici: t !== hlavni && !!t.resume && !prompt});
+                         prompt, spici: t !== hlavni && !!t.resume && !prompt,
+                         // Ostatní se jen založí — terminál a konverzace až po klepnutí.
+                         background: t !== hlavni});
     // Rozepsaná zpráva z doby před restartem (aktualizace prostoru).
     const at = drafts.findIndex((d) => d.path === (t.path || '') && d.title === (t.title || ''));
     if (at >= 0 && tab.composer && tab.composer.setDraft) {
