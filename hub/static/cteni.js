@@ -1090,7 +1090,7 @@
                                   odpovez = null, stahovani = null, znovu = null, jeOnline = null,
                                   pozastaveno = null, pozastavit = null, serverZnovu = null, serverIhned = null,
                                   serverSeznam = null, serverUprav = null, serverSmaz = null,
-                                  rozvetvit = null, odchozi = null, zahod = null} = {}) {
+                                  rozvetvit = null, odchozi = null, zahod = null, naZivo = null} = {}) {
     const st = stahovani || vychoziStahovani();
     /* Odkaz v Markdownu je <a> bez href (vault.js) — sám nikam nevede,
        otevřít ho musí hub. V okně appky by holý odkaz stejně nic neudělal. */
@@ -1546,6 +1546,160 @@
       mount.appendChild(fronta);
     }
 
+    /* ── náhled souboru u čtení, úpravy a zápisu ───────────────────────────
+       Soubor se stáhne (st.url, stejně jako „Stáhnout“) a ukáže s čísly řádků:
+       u čtení přečtený rozsah, u úpravy místo v souboru s okolím — odebrané
+       řádky červeně, nové zeleně — u zápisu obsah. Načítá se až při otevření. */
+    const NAHLED_RADKU = 400, NAHLED_OKOLI = 5, NAHLED_MAX_B = 3 * 1024 * 1024;
+    let zivyBox = null;
+    function cestaNahledu(b) {
+      if (b.name === 'Read' && b.cteno && b.cteno.cesta) return b.cteno.cesta;
+      if ((b.name === 'Edit' || b.name === 'MultiEdit' || b.name === 'Write') && b.soubor) return b.soubor;
+      return '';
+    }
+    function zivyNahled(box) {
+      if (zivyBox && zivyBox !== box && zivyBox.nahled && !zivyBox.nahled.rucne) {
+        zivyBox.nahled.hidden = true;
+        zivyBox.classList.remove('open');
+      }
+      zivyBox = box;
+      box.nahled.hidden = false;
+      box.classList.add('open');
+      box.nahled.nacti(true);
+    }
+    function radekKodu(cislo, text, druh) {
+      const r = el('div', 'cteni-soubor-r' + (druh ? ' ' + druh : ''));
+      r.append(el('span', 'cteni-soubor-c', cislo ? String(cislo) : ''),
+               el('span', 'cteni-soubor-z', druh === 'del' ? '−' : druh === 'add' ? '+' : ''),
+               el('span', 'cteni-soubor-t', text === '' ? ' ' : text));
+      return r;
+    }
+    function nahledSouboru(b, cesta, diff) {
+      const box = el('div', 'cteni-soubor');
+      const hlava = el('div', 'cteni-soubor-hlava');
+      // Konec cesty (složka/soubor), celá je v bublince.
+      const dily = String(cesta).split(/[\\/]/).filter(Boolean);
+      const kratka = el('span', 'cteni-soubor-cesta', (dily.length > 3 ? '…/' : '') + dily.slice(-3).join('/'));
+      kratka.title = cesta;
+      hlava.appendChild(kratka);
+      const info = el('span', 'cteni-soubor-info');
+      hlava.appendChild(info);
+      if (st.otevri) {
+        const ot = el('button', 'cteni-soubor-btn', 'Otevřít');
+        ot.title = 'Otevřít soubor v programu na počítači';
+        ot.onclick = (ev) => { ev.stopPropagation(); st.otevri(cesta); };
+        hlava.appendChild(ot);
+      }
+      if (/\.html?$/i.test(cesta) && b.name !== 'Read') {
+        // Upravená / zapsaná stránka: jak vypadá teď (načte se aktuální soubor).
+        const tl = el('button', 'cteni-soubor-btn', 'Náhled stránky');
+        let ukazka = null;
+        tl.onclick = (ev) => {
+          ev.stopPropagation();
+          if (ukazka) { ukazka.remove(); ukazka = null; tl.textContent = 'Náhled stránky'; return; }
+          ukazka = nahledHtml('', {cesta, st, nacti: true});
+          box.appendChild(ukazka);
+          tl.textContent = 'Skrýt náhled';
+        };
+        hlava.appendChild(tl);
+      }
+      const kod = el('div', 'cteni-soubor-kod');
+      kod.appendChild(el('div', 'cteni-soubor-msg', 'Načítám soubor…'));
+      box.append(hlava, kod);
+      let hotovo = false, pokusu = 0;
+
+      function zprava(text) {
+        kod.textContent = '';
+        kod.appendChild(el('div', 'cteni-soubor-msg', text));
+      }
+      function nadiff() {
+        // Úprava, kterou v souboru nejde najít (soubor se mezitím změnil): aspoň diff.
+        kod.textContent = '';
+        diff.hidden = false;
+        diff.classList.add('cteni-soubor-diff');
+        kod.appendChild(diff);
+      }
+      function ukazRozsah(radky, od, do_, oznac) {
+        kod.textContent = '';
+        const frag = document.createDocumentFragment();
+        let prvni = null;
+        for (let i = od; i <= do_ && i <= radky.length; i++) {
+          const r = radekKodu(i, radky[i - 1], oznac && oznac(i));
+          if (!prvni && oznac && oznac(i)) prvni = r;
+          frag.appendChild(r);
+        }
+        kod.appendChild(frag);
+        if (do_ < radky.length) kod.appendChild(el('div', 'cteni-soubor-msg', `… a dalších ${radky.length - do_} řádků`));
+        return prvni;
+      }
+      function vykresli(text) {
+        if (text.indexOf('\u0000') >= 0 && text.indexOf('\u0000') < 4000) { zprava('Binární soubor — náhled tu není.'); return true; }
+        const radky = text.split('\n');
+        if (radky.length && radky[radky.length - 1] === '') radky.pop();
+        let cil = null;
+        if (b.name === 'Read') {
+          const od = Math.max(1, (b.cteno && b.cteno.od) || 1);
+          const pocet = (b.cteno && b.cteno.pocet) || radky.length;
+          const do_ = Math.min(radky.length, od + pocet - 1);
+          info.textContent = `${radky.length} ř.` + (od > 1 || do_ < radky.length ? ` · četl ${od}–${do_}` : '');
+          const zac = Math.max(1, od - (od > 1 ? NAHLED_OKOLI : 0));
+          cil = ukazRozsah(radky, zac, Math.min(do_, zac + NAHLED_RADKU - 1), (i) => (i >= od && i <= do_ && (od > 1 || do_ < radky.length) ? 'cteno' : ''));
+        } else if (b.uprava && b.uprava.nove) {
+          const at = text.indexOf(b.uprava.nove);
+          if (at < 0) return false;                       // ještě neuloženo / mezitím změněno
+          const prvniR = text.slice(0, at).split('\n').length;
+          const noveR = b.uprava.nove.split('\n').length;
+          const stare = b.uprava.stare ? b.uprava.stare.split('\n') : [];
+          info.textContent = (noveR > 1 ? `ř. ${prvniR}–${prvniR + noveR - 1}` : `ř. ${prvniR}`) + ` z ${radky.length}`;
+          kod.textContent = '';
+          const frag = document.createDocumentFragment();
+          const zac = Math.max(1, prvniR - NAHLED_OKOLI);
+          const kon = Math.min(radky.length, prvniR + noveR - 1 + NAHLED_OKOLI);
+          for (let i = zac; i <= kon; i++) {
+            if (i === prvniR) {
+              for (const r of stare) frag.appendChild(radekKodu(0, r, 'del'));
+              cil = cil || frag.lastChild;
+            }
+            const nova = i >= prvniR && i < prvniR + noveR;
+            frag.appendChild(radekKodu(i, radky[i - 1], nova ? 'add' : ''));
+          }
+          kod.appendChild(frag);
+          cil = kod.querySelector('.del, .add');
+        } else if (b.uprava) {
+          return false;                                   // smazání bez nového textu — stačí diff
+        } else {
+          info.textContent = `${radky.length} ř.`;
+          ukazRozsah(radky, 1, Math.min(radky.length, NAHLED_RADKU));
+        }
+        if (cil) requestAnimationFrame(() => { kod.scrollTop = Math.max(0, cil.offsetTop - kod.clientHeight / 3); });
+        return true;
+      }
+      box.nacti = async (zive) => {
+        if (hotovo) return;
+        hotovo = true;
+        let text = null;
+        try {
+          const r = await fetch(st.url(cesta), {credentials: 'same-origin'});
+          if (r.ok) {
+            const blob = await r.blob();
+            text = blob.size > NAHLED_MAX_B ? '' : await blob.text();
+            if (blob.size > NAHLED_MAX_B) { zprava('Soubor je na náhled moc velký.'); return; }
+          }
+        } catch (_) { text = null; }
+        if (text !== null && vykresli(text)) return;
+        // Živě se úprava / zápis teprve ukládá — chvíli počkat a zkusit znovu.
+        if (zive && pokusu < 5) {
+          pokusu++;
+          hotovo = false;
+          setTimeout(() => box.nacti(true), 600 * pokusu);
+          return;
+        }
+        if (b.uprava || (b.name === 'Write' && diff.textContent)) nadiff();
+        else zprava(text === null ? 'Soubor se nepodařilo načíst — mohl se přesunout nebo smazat.' : 'Soubor je prázdný.');
+      };
+      return box;
+    }
+
     function udelejNastroj(b) {
       const box = el('div', 'cteni-tool');
       const head = el('button', 'cteni-head');
@@ -1568,13 +1722,31 @@
           detail.appendChild(ln);
         }
       } else detail.textContent = b.detail || '';
-      head.onclick = () => {
-        detail.hidden = !detail.hidden;
-        box.classList.toggle('open', !detail.hidden);
-      };
-      box.append(head, detail);
+      const souborNahledu = cestaNahledu(b);
+      if (souborNahledu) {
+        // Čtení, úprava a zápis souboru: místo holé cesty nebo diffu skutečný
+        // obsah s čísly řádků a zvýrazněným místem (nahledSouboru).
+        const nah = nahledSouboru(b, souborNahledu, detail);
+        nah.hidden = true;
+        head.onclick = () => {
+          nah.hidden = !nah.hidden;
+          nah.rucne = true;
+          box.classList.toggle('open', !nah.hidden);
+          if (!nah.hidden) nah.nacti();
+        };
+        box.append(head, detail, nah);
+        box.nahled = nah;
+        // Co Claude dělá právě teď, se rozbalí samo (předchozí živý se zavře).
+        if (naZivo && naZivo()) zivyNahled(box);
+      } else {
+        head.onclick = () => {
+          detail.hidden = !detail.hidden;
+          box.classList.toggle('open', !detail.hidden);
+        };
+        box.append(head, detail);
+      }
       // Zapsaný .html soubor: vedle kódu jde ukázat i jak vypadá.
-      if (b.name === 'Write' && /\.html?\b/i.test(b.title || '') && b.detail) {
+      if (b.name === 'Write' && /\.html?\b/i.test(b.title || '') && b.detail && !box.nahled) {
         const nahled = el('button', 'cteni-html-btn cteni-html-otevrit', 'Zobrazit náhled');
         let ukazka = null;
         nahled.onclick = () => {
@@ -2740,7 +2912,7 @@
         if (udalost && b.name === 'SendMessage') udalost({co: 'dopis', smer: 'ven'});
         // Každý nástroj: Claudík si ho přehodí jako emoji; Playwright navíc otevře
         // okno prohlížeče (prohlizec.js to pozná podle jména).
-        if (udalost && b.name) udalost({co: 'nastroj', name: b.name});
+        if (udalost && b.name) udalost({co: 'nastroj', name: b.name, title: b.title || ''});
         const box = udelejNastroj(b);
         if (jeGoogleNastroj(b.name)) box._google = {name: b.name, vstup: b.detail || ''};
         box.classList.add('ceka');
@@ -3100,12 +3272,14 @@
                   (!io.aktivni || io.aktivni()),
       naPrehled: () => { if (io.prehled) io.prehled(); },
       dulKlic: () => tab.id || '',
+      // Živě (ne historie při otevření): čtení / úprava souboru se rozbalí sama.
+      naZivo: () => nacteno && (!io.aktivni || io.aktivni()),
       /* Historie při otevření tabu se na hřišti nepřehrává: kdo tehdy ještě
          běžel, prostě tam stojí, a co doběhlo, se ani neukáže. */
       udalost: (e) => {
         // Prohlížeč v appce — jen živé nástroje, ne historie při otevření tabu.
         if (e.co === 'nastroj' && nacteno) {
-          document.dispatchEvent(new CustomEvent('hub-tool', {detail: {name: e.name, tab: tab.id || ''}}));
+          document.dispatchEvent(new CustomEvent('hub-tool', {detail: {name: e.name, title: e.title || '', tab: tab.id || ''}}));
           if (hriste) hriste.nastroj(e.name);
         }
         if (e.co === 'chyba' && nacteno && hriste) hriste.chyba();

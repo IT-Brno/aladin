@@ -386,7 +386,12 @@ def _popis(name, vstup):
     """
     v = vstup if isinstance(vstup, dict) else {}
     if name == "Read":
-        return "přečetl " + _jmeno(v.get("file_path")), "", str(v.get("file_path") or "")
+        od, pocet = v.get("offset"), v.get("limit")
+        meta = ""
+        if isinstance(od, int) or isinstance(pocet, int):
+            zac = od if isinstance(od, int) and od > 0 else 1
+            meta = f"ř. {zac}–{zac + pocet - 1}" if isinstance(pocet, int) and pocet > 0 else f"od ř. {zac}"
+        return "přečetl " + _jmeno(v.get("file_path")), meta, str(v.get("file_path") or "")
     if name in ("Edit", "NotebookEdit"):
         stare, nove = str(v.get("old_string") or ""), str(v.get("new_string") or "")
         meta = f"+{_radku(nove)} −{_radku(stare)}" if (stare or nove) else ""
@@ -418,12 +423,73 @@ def _popis(name, vstup):
         return "zapsal úkoly", f"{len(ukoly)}", json.dumps(ukoly, ensure_ascii=False, indent=2)
     if name == "AskUserQuestion":
         return "zeptal se", "", json.dumps(v.get("questions"), ensure_ascii=False, indent=2)
+    if str(name).startswith("mcp__playwright__"):
+        return _popis_prohlizece(str(name).split("__")[-1], v)
     if str(name).startswith("mcp__"):
         cast = str(name).split("__")
         server = cast[1] if len(cast) > 2 else ""
         nastroj = cast[-1]
         return f"{server}: {nastroj}", "", json.dumps(v, ensure_ascii=False, indent=2)
     return str(name or "nástroj"), "", json.dumps(v, ensure_ascii=False, indent=2)
+
+
+def _uvoz(text, n=60):
+    text = " ".join(str(text or "").split())
+    return "„" + (text[:n] + "…" if len(text) > n else text) + "“" if text else ""
+
+
+def _popis_prohlizece(nastroj, v):
+    """Nástroje vestavěného prohlížeče (Playwright MCP) jako věta — v chatu i jako
+    popisek u kurzoru v okně prohlížeče (static/prohlizec.js, nastrojPopis)."""
+    detail = json.dumps(v, ensure_ascii=False, indent=2)
+    prvek = _uvoz(v.get("element"))
+    if nastroj == "browser_navigate":
+        url = str(v.get("url") or "")
+        return "otevřel stránku " + re.sub(r"^https?://(www\.)?", "", url)[:80], "", url
+    if nastroj == "browser_navigate_back":
+        return "šel o stránku zpět", "", detail
+    if nastroj == "browser_click":
+        co = "dvakrát klikl na " if v.get("doubleClick") else "klikl na "
+        return co + (prvek or "prvek"), "", detail
+    if nastroj == "browser_hover":
+        return "najel myší na " + (prvek or "prvek"), "", detail
+    if nastroj == "browser_type":
+        return "napsal " + _uvoz(v.get("text"), 40) + (" do " + prvek if prvek else ""), "", detail
+    if nastroj == "browser_fill_form":
+        pole = v.get("fields") if isinstance(v.get("fields"), list) else []
+        jmena = ", ".join(str(f.get("name") or "") for f in pole[:3] if isinstance(f, dict))
+        return "vyplnil formulář" + (f" ({jmena})" if jmena else ""), f"{len(pole)} polí" if pole else "", detail
+    if nastroj == "browser_select_option":
+        hodnoty = v.get("values") if isinstance(v.get("values"), list) else []
+        return "vybral " + _uvoz(", ".join(map(str, hodnoty)), 40) + (" v " + prvek if prvek else ""), "", detail
+    if nastroj == "browser_press_key":
+        return "stiskl klávesu " + str(v.get("key") or ""), "", detail
+    if nastroj == "browser_drag":
+        return "přetáhl " + _uvoz(v.get("startElement")) + " na " + _uvoz(v.get("endElement")), "", detail
+    if nastroj == "browser_file_upload":
+        cesty = v.get("paths") if isinstance(v.get("paths"), list) else []
+        return "nahrál do stránky " + (", ".join(_jmeno(c) for c in cesty[:3]) or "soubor"), "", detail
+    if nastroj == "browser_take_screenshot":
+        return "vyfotil stránku", "", detail
+    if nastroj == "browser_snapshot":
+        return "prohlédl si stránku", "", detail
+    if nastroj == "browser_wait_for":
+        co = v.get("text") or v.get("textGone") or (f"{v.get('time')} s" if v.get("time") else "")
+        return "počkal na " + (_uvoz(co) if not str(co).endswith(" s") else co), "", detail
+    if nastroj == "browser_evaluate":
+        return "spustil skript na stránce", "", str(v.get("function") or detail)
+    if nastroj == "browser_tabs":
+        return {"new": "otevřel novou kartu", "close": "zavřel kartu", "select": "přepnul kartu"}.get(
+            str(v.get("action") or ""), "prošel karty"), "", detail
+    if nastroj == "browser_close":
+        return "zavřel stránku", "", detail
+    if nastroj == "browser_handle_dialog":
+        return ("potvrdil" if v.get("accept") else "zavřel") + " dialog stránky", "", detail
+    if nastroj == "browser_resize":
+        return f"změnil velikost okna na {v.get('width')}×{v.get('height')}", "", detail
+    if nastroj in ("browser_console_messages", "browser_network_requests"):
+        return "prohlédl " + ("konzoli" if "console" in nastroj else "síťové požadavky") + " stránky", "", detail
+    return "prohlížeč: " + nastroj.replace("browser_", "").replace("_", " "), "", detail
 
 
 def _text_vysledku(obsah):
@@ -625,6 +691,16 @@ def _bloky_zpravy(entry):
                             "title": nadpis, "meta": meta,
                             "detail": _zkrat(detail)}
                     blok.update(_do_prehledu(cast.get("name"), cast.get("input")))
+                    vstup = cast.get("input") if isinstance(cast.get("input"), dict) else {}
+                    if cast.get("name") == "Read" and vstup.get("file_path"):
+                        # Co a kde Claude četl — čtení ukáže obsah souboru (cteni.js, nahledSouboru).
+                        blok["cteno"] = {"cesta": str(vstup["file_path"])[:500],
+                                         "od": vstup.get("offset") if isinstance(vstup.get("offset"), int) else 0,
+                                         "pocet": vstup.get("limit") if isinstance(vstup.get("limit"), int) else 0}
+                    elif cast.get("name") in ("Edit", "MultiEdit") and vstup.get("file_path"):
+                        # Úprava v kontextu souboru: kde nový text v souboru stojí (cteni.js).
+                        blok["uprava"] = {"nove": _zkrat(vstup.get("new_string"), MAX_DETAIL),
+                                          "stare": _zkrat(vstup.get("old_string"), MAX_DETAIL)}
                     out.append(blok)
                 # thinking se nečte: ve čtení má být to, co Claude napsal,
                 # ne to, co si přitom myslel.

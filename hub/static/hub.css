@@ -6160,3 +6160,61 @@ html.usporny *, html.usporny *::before, html.usporny *::after {
   scroll-behavior: auto !important;
 }
 html.usporny .hriste { display: none !important; }
+
+/* ── Co Claude dělá v prohlížeči (prohlizec.js, ukazAkce) ─────────────────── */
+.br-akce { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.br-kurzor {
+  position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -2px 0 0 -3px;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), opacity .4s;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .5));
+}
+.br-kurzor.spi { opacity: .35; }
+.br-vlna {
+  position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  border: 3px solid #ff3b7f; background: rgba(255, 59, 127, .25);
+  animation: br-vlna .85s ease-out forwards;
+}
+.br-vlna.dvoj { border-color: #ffb020; background: rgba(255, 176, 32, .25); }
+@keyframes br-vlna { from { transform: scale(.6); opacity: 1; } to { transform: scale(4.2); opacity: 0; } }
+.br-akce-popis, .br-akce-psani, .br-akce-nav {
+  position: absolute; left: 0; top: 0; max-width: 260px; padding: 5px 10px; border-radius: 8px;
+  font: 600 12px/1.35 system-ui, sans-serif; color: #fff; background: rgba(13, 17, 23, .88);
+  border: 1px solid rgba(255, 255, 255, .18); box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.br-akce-psani { max-width: 280px; font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-weight: 500; }
+.br-akce-nav { left: 50%; top: 10px; transform: translateX(-50%); max-width: 70%; }
+.br-blesk { position: absolute; inset: 0; background: #fff; animation: br-blesk .35s ease-out forwards; }
+@keyframes br-blesk { from { opacity: .55; } to { opacity: 0; } }
+
+/* ── Náhled souboru u čtení / úpravy / zápisu (cteni.js, nahledSouboru) ───── */
+.cteni-soubor { margin: 6px 0 2px 22px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-card); }
+.cteni-soubor-hlava {
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 12px;
+  border-bottom: 1px solid var(--border); color: var(--dim);
+}
+.cteni-soubor-cesta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.cteni-soubor-info { flex: none; }
+.cteni-soubor-btn {
+  flex: none; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--border);
+  background: transparent; color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.cteni-soubor-btn:hover { background: var(--card-hover); color: var(--fg-bright); }
+.cteni-soubor-kod {
+  max-height: 340px; overflow: auto; padding: 4px 0;
+  font: 12px/1.5 "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  -webkit-user-select: text; user-select: text;
+}
+.cteni-soubor-r { display: flex; white-space: pre; min-width: max-content; }
+.cteni-soubor-c { flex: none; width: 46px; padding-right: 8px; text-align: right; color: var(--section); -webkit-user-select: none; user-select: none; }
+.cteni-soubor-z { flex: none; width: 14px; color: var(--dim); -webkit-user-select: none; user-select: none; }
+.cteni-soubor-t { padding-right: 12px; color: var(--fg); }
+.cteni-soubor-r.add { background: color-mix(in srgb, var(--green) 16%, transparent); }
+.cteni-soubor-r.add .cteni-soubor-z { color: var(--green); }
+.cteni-soubor-r.del { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.cteni-soubor-r.del .cteni-soubor-z { color: var(--red); }
+.cteni-soubor-r.del .cteni-soubor-t { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 50%, transparent); }
+.cteni-soubor-r.cteno { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.cteni-soubor-msg { padding: 8px 12px; color: var(--dim); font-family: system-ui, sans-serif; }
+.cteni-soubor-diff { margin: 0; max-height: none; }
+.cteni-soubor .cteni-html { margin: 8px; }

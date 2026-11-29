@@ -39,6 +39,114 @@ def slozka():
     return os.path.join(prohlizec.claude_dir(), "browser-sessions")
 
 
+class Akce:
+    """Co Claude v prohlížeči dělá (klik, psaní, přechod na adresu) → hub, který
+    to nakreslí přes obraz stránky v okně appky (static/prohlizec.js, br-akce).
+
+    Do stránky se nic nevkládá — Claudovy snímky obrazovky zůstanou čisté.
+    Posílá se ve vlastním vlákně v dávkách, Playwright nikdy nečeká. Adresu
+    hubu i s tokenem bere z ~/.claude/hub-bezi.json (hub/pozadi.py); když hub
+    neběží, akce se tiše zahodí."""
+
+    POHYB_S = 0.04            # pohyb myši nejvýš 25× za vteřinu
+
+    def __init__(self, znacka=""):
+        self.znacka = znacka
+        self._fronta = []
+        self._ev = threading.Event()
+        self._lock = threading.Lock()
+        self._url = None
+        self._url_at = 0.0
+        self._pohyb_at = 0.0
+        threading.Thread(target=self._posilej, name="cdp-akce", daemon=True).start()
+
+    def pridej(self, akce):
+        if akce.get("typ") == "pohyb":
+            ted = time.monotonic()
+            if ted - self._pohyb_at < self.POHYB_S:
+                return
+            self._pohyb_at = ted
+        akce["ts"] = int(time.time() * 1000)
+        with self._lock:
+            if len(self._fronta) > 200:
+                del self._fronta[:100]
+            self._fronta.append(akce)
+        self._ev.set()
+
+    def _adresa(self):
+        ted = time.monotonic()
+        if self._url is not None and ted - self._url_at < 30:
+            return self._url
+        self._url_at = ted
+        try:
+            with open(os.path.join(prohlizec.claude_dir(), "hub-bezi.json"), encoding="utf-8") as fh:
+                url = json.load(fh).get("url") or ""
+        except (OSError, ValueError):
+            url = ""
+        import urllib.parse
+        u = urllib.parse.urlsplit(url)
+        token = urllib.parse.parse_qs(u.query).get("t", [""])[0]
+        self._url = f"{u.scheme}://{u.netloc}/api/prohlizec-akce?t={urllib.parse.quote(token)}" \
+            if u.scheme in ("http", "https") and u.hostname in ("127.0.0.1", "localhost") and token else ""
+        return self._url
+
+    def _posilej(self):
+        import urllib.request
+        while True:
+            self._ev.wait()
+            self._ev.clear()
+            with self._lock:
+                davka, self._fronta = self._fronta, []
+            if not davka:
+                continue
+            url = self._adresa()
+            if not url:
+                continue
+            telo = json.dumps({"tab": self.znacka, "akce": davka}).encode("utf-8")
+            try:
+                req = urllib.request.Request(url, data=telo, method="POST",
+                                             headers={"Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=2).read()
+            except Exception:
+                self._url = None              # hub se mohl restartovat (nový port) — příště znovu
+            time.sleep(0.02)                  # pár ms na slepení další dávky
+
+
+_NAVIGACE = {"Page.navigate", "Page.reload", "Page.navigateToHistoryEntry"}
+
+
+def akce_z_prikazu(m):
+    """Příkaz Playwrightu → akce pro okno, nebo None."""
+    met = m.get("method") or ""
+    par = m.get("params") or {}
+    if met == "Input.dispatchMouseEvent":
+        typ = par.get("type")
+        xy = {"x": round(float(par.get("x") or 0), 1), "y": round(float(par.get("y") or 0), 1)}
+        if typ == "mousePressed":
+            return {"typ": "klik", **xy, "tlacitko": par.get("button") or "left",
+                    "pocet": int(par.get("clickCount") or 1)}
+        if typ == "mouseMoved":
+            return {"typ": "pohyb", **xy}
+        if typ == "mouseWheel":
+            return {"typ": "kolecko", **xy, "dy": round(float(par.get("deltaY") or 0))}
+        return None
+    if met == "Input.insertText":
+        return {"typ": "psani", "text": str(par.get("text") or "")[:200]}
+    if met == "Input.dispatchKeyEvent" and par.get("type") in ("keyDown", "rawKeyDown"):
+        text = par.get("text") or ""
+        if text and len(text) == 1 and text >= " ":
+            return {"typ": "psani", "text": text}
+        klic = str(par.get("key") or par.get("code") or "")
+        return {"typ": "klavesa", "klic": klic[:40]} if klic else None
+    if met in _NAVIGACE:
+        return {"typ": "jdi", "url": str(par.get("url") or "")[:500]}
+    if met == "Page.captureScreenshot":
+        return {"typ": "snimek"}
+    if met == "Input.dispatchDragEvent" and par.get("type") == "drop":
+        return {"typ": "pretazeni", "x": round(float(par.get("x") or 0), 1), "y": round(float(par.get("y") or 0), 1)}
+    return None
+
+
 class _Klient:
     """Serverová strana websocketu (spojení od Playwrightu)."""
 
@@ -234,9 +342,11 @@ class Evidence:
 class Spojeni:
     """Jedno spojení Playwrightu ↔ Chromium s filtrem cizích karet."""
 
-    def __init__(self, klient, evidence):
+    def __init__(self, klient, evidence, akce=None):
         self.k = klient
         self.ev = evidence
+        self.akce = akce
+        self._ramy = {}            # sessionId vloženého rámu (OOPIF) → targetId jeho karty
         self.ch = None
         self._lock = threading.Lock()
         self._vytvari = set()      # id požadavků Target.createTarget, na které se čeká
@@ -295,6 +405,22 @@ class Spojeni:
             if tid:
                 self.ev.pouzij(tid)
         self.ch.send(raw)
+        if self.akce is not None and m.get("sessionId"):
+            try:
+                a = akce_z_prikazu(m)
+            except (TypeError, ValueError):
+                a = None
+            if a:
+                sid = m["sessionId"]
+                tid = self._sesn.get(sid)
+                if not tid and sid in self._ramy:
+                    # Souřadnice uvnitř vloženého rámu (iframe v jiném procesu) —
+                    # poloha rámu na stránce se nezná, okno ukáže jen popisek.
+                    tid = self._ramy[sid]
+                    a["ram"] = True
+                if tid:
+                    a["karta"] = tid
+                    self.akce.pridej(a)
 
     def _sam(self, method, sid=None, **params):
         """Příkaz od proxy samotného (`sid` = poslat do session karty)."""
@@ -374,6 +500,12 @@ class Spojeni:
             if sid in self._drzene_ses:
                 self._drzene_ses[sid].append(raw)
                 return
+            if m.get("method") == "Target.attachedToTarget":
+                # Vložený rám v jiném procesu: jeho vstup patří ke kartě rodiče (Akce).
+                par = m.get("params") or {}
+                rodic = self._sesn.get(sid) or self._ramy.get(sid)
+                if rodic and par.get("sessionId"):
+                    self._ramy[par["sessionId"]] = rodic
             self.k.send(raw)        # karta už prošla filtrem (iframe, worker…)
             return
         mid = m.get("id")
@@ -437,6 +569,7 @@ class Proxy:
 
     def __init__(self, znacka="", chat=""):
         self.ev = Evidence(znacka, chat)
+        self.akce = Akce(znacka)
         self.token = secrets.token_hex(16)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.bind((prohlizec.HOST, 0))
@@ -484,7 +617,7 @@ class Proxy:
             conn.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                           f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
             conn.settimeout(None)
-            Spojeni(_Klient(conn, zbytek), self.ev).bez()
+            Spojeni(_Klient(conn, zbytek), self.ev, self.akce).bez()
         except OSError:
             try:
                 conn.close()

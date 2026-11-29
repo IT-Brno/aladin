@@ -420,6 +420,7 @@
       pohyb = null;
     };
     canvas.addEventListener('pointerdown', (ev) => {
+      clovekAt = Date.now();
       kb.focus();
       canvas.setPointerCapture(ev.pointerId);
       send({t: 'br', a: 'mouse', type: 'down', ...bod(ev), button: ev.button, clicks: ev.detail || 1, mod: mod(ev)});
@@ -472,6 +473,7 @@
        tam nejsou, text přijde přes `input` / složení. */
     const dotykova = (ev) => ev.key === 'Unidentified' || ev.keyCode === 229;
     kb.addEventListener('keydown', (ev) => {
+      clovekAt = Date.now();
       ev.stopPropagation();
       if (zkratka(ev)) return;
       if (ev.isComposing || ev.key === 'Process' || ev.key === 'Dead' || dotykova(ev)) return;
@@ -803,6 +805,8 @@
       // požádá se o něj hned naostro — jinak by zůstalo „Připojuji…“ navždy.
       otevrene = false;
       if (stav !== 'zavreno') otevriSpojeni();
+    } else if (msg.t === 'br-akce') {
+      ukazAkce(msg);
     } else if (msg.t === 'br-dialog') {
       dialog(msg);
     } else if (msg.t === 'br-copy') {
@@ -812,6 +816,138 @@
         stavEl.hidden = false;
         stavEl.textContent = msg.zprava || 'Prohlížeč není k dispozici.';
       }
+    }
+  }
+
+  /* ── co Claude dělá (hub/prohlizec_proxy.py → br-akce) ─────────────────────
+     Kurzor dojede na místo, kam Claude kliká, kolem kliknutí se rozběhne
+     kruh a u něj popisek (z nadpisu nástroje v chatu: „klikl na Přihlásit“).
+     Psaní se ukazuje v bublině, přechod na adresu a snímek obrazovky taky.
+     Kreslí se jen přes obraz v okně — do stránky se nic nevkládá. */
+  let akceEl = null, kurzorEl = null, popisEl = null, psaniEl = null, navEl = null;
+  let psaniText = '', psaniTimer = null, popisTimer = null, kurzorTimer = null, navTimer = null;
+  let nastrojPopis = {text: '', at: 0};
+  let clovekAt = 0;                  // kdy naposled sáhl do stránky člověk (nesledovat ho jinam)
+  const KURZOR_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 2l15 9.5-6.6 1.4L16 20l-2.8 1.3-3.6-7.2L4 18.5z" ' +
+    'fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+
+  function akceVrstva() {
+    if (akceEl || !scena) return;
+    akceEl = el('div', 'br-akce');
+    kurzorEl = el('div', 'br-kurzor');
+    kurzorEl.innerHTML = KURZOR_SVG;
+    kurzorEl.hidden = true;
+    popisEl = el('div', 'br-akce-popis');
+    popisEl.hidden = true;
+    psaniEl = el('div', 'br-akce-psani');
+    psaniEl.hidden = true;
+    navEl = el('div', 'br-akce-nav');
+    navEl.hidden = true;
+    akceEl.append(kurzorEl, popisEl, psaniEl, navEl);
+    scena.appendChild(akceEl);
+  }
+
+  // Bod na stránce (CSS px karty) → bod ve scéně okna.
+  function naScenu(x, y) {
+    // Bez obrazu (plátno ještě nemá rozměr) se počítá s celou scénou.
+    const w = canvas.clientWidth || scena.clientWidth, h = canvas.clientHeight || scena.clientHeight;
+    const l = canvas.clientWidth ? canvas.offsetLeft : 0, t = canvas.clientHeight ? canvas.offsetTop : 0;
+    return {x: l + x * w / (frame.w || 1), y: t + y * h / (frame.h || 1)};
+  }
+
+  function posunKurzor(a) {
+    const b = naScenu(a.x, a.y);
+    kurzorEl.hidden = false;
+    kurzorEl.classList.remove('spi');
+    kurzorEl.style.transform = `translate(${b.x}px, ${b.y}px)`;
+    clearTimeout(kurzorTimer);
+    kurzorTimer = setTimeout(() => kurzorEl.classList.add('spi'), 4000);
+    return b;
+  }
+
+  function vlna(b, dvoj) {
+    const v = el('div', 'br-vlna' + (dvoj ? ' dvoj' : ''));
+    v.style.left = b.x + 'px';
+    v.style.top = b.y + 'px';
+    akceEl.appendChild(v);
+    setTimeout(() => v.remove(), 900);
+  }
+
+  function popisek(text, b) {
+    if (!text) return;
+    popisEl.textContent = text;
+    popisEl.hidden = false;
+    const sirka = scena.clientWidth;
+    const x = b ? Math.min(Math.max(8, b.x + 18), sirka - 260) : 12;
+    const y = b ? Math.max(8, b.y + 22) : 12;
+    popisEl.style.transform = `translate(${x}px, ${y}px)`;
+    clearTimeout(popisTimer);
+    popisTimer = setTimeout(() => { popisEl.hidden = true; }, 2600);
+  }
+
+  function ukazPsani(text, klic) {
+    if (klic) {
+      const nazvy = {Enter: '⏎ Enter', Tab: '⇥ Tab', Backspace: '⌫', Escape: 'Esc', ArrowDown: '↓', ArrowUp: '↑',
+                     ArrowLeft: '←', ArrowRight: '→', Delete: 'Del'};
+      psaniText += ' [' + (nazvy[klic] || klic) + '] ';
+    } else psaniText += text;
+    if (psaniText.length > 120) psaniText = '…' + psaniText.slice(-118);
+    psaniEl.textContent = '⌨ ' + psaniText;
+    psaniEl.hidden = false;
+    const b = kurzorEl.hidden ? null : kurzorEl.style.transform.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/);
+    const x = b ? Math.min(Math.max(8, +b[1] + 14), scena.clientWidth - 280) : 12;
+    const y = b ? Math.max(8, +b[2] - 40) : scena.clientHeight - 48;
+    psaniEl.style.transform = `translate(${x}px, ${y}px)`;
+    clearTimeout(psaniTimer);
+    psaniTimer = setTimeout(() => { psaniEl.hidden = true; psaniText = ''; }, 2200);
+  }
+
+  function ukazNav(url) {
+    let kam = url;
+    try { const u = new URL(url); kam = u.host + (u.pathname !== '/' ? u.pathname : ''); } catch (_) { /* nic */ }
+    navEl.textContent = '→ ' + kam;
+    navEl.hidden = false;
+    clearTimeout(navTimer);
+    navTimer = setTimeout(() => { navEl.hidden = true; }, 2500);
+  }
+
+  function blesk() {
+    const f = el('div', 'br-blesk');
+    akceEl.appendChild(f);
+    setTimeout(() => f.remove(), 350);
+  }
+
+  function popisNastroje(vychozi) {
+    return Date.now() - nastrojPopis.at < 4000 && nastrojPopis.text ? nastrojPopis.text : vychozi;
+  }
+
+  function ukazAkce(msg) {
+    if (!root || !scena || !canvas) return;
+    akceVrstva();
+    for (const a of msg.akce || []) {
+      const tady = !a.karta || a.karta === info.active;
+      if (!tady) {
+        // Claude pracuje v jiné kartě téhož chatu — okno ho sleduje, pokud
+        // člověk zrovna sám nic nedělá.
+        const zna = (info.pages || []).some((p) => p.id === a.karta);
+        if (zna && Date.now() - clovekAt > 5000 && a.typ !== 'pohyb') send({t: 'br', a: 'tab', id: a.karta});
+        continue;
+      }
+      if (a.typ === 'pohyb' && !a.ram) posunKurzor(a);
+      else if (a.typ === 'klik') {
+        const b = a.ram ? null : posunKurzor(a);
+        if (b) vlna(b, a.pocet > 1);
+        const vychozi = (a.pocet > 1 ? 'Dvojklik' : a.tlacitko === 'right' ? 'Pravé tlačítko' : 'Klik') +
+          (a.ram ? ' uvnitř vloženého rámu' : '');
+        popisek(popisNastroje(vychozi), b);
+      } else if (a.typ === 'kolecko' && !a.ram) {
+        const b = posunKurzor(a);
+        popisek(a.dy > 0 ? '↓ Roluje dolů' : '↑ Roluje nahoru', b);
+      } else if (a.typ === 'psani') ukazPsani(a.text || '');
+      else if (a.typ === 'klavesa') ukazPsani('', a.klic);
+      else if (a.typ === 'jdi' && a.url) ukazNav(a.url);
+      else if (a.typ === 'snimek') blesk();
+      else if (a.typ === 'pretazeni' && !a.ram) { const b = posunKurzor(a); vlna(b); popisek(popisNastroje('Přetažení'), b); }
     }
   }
 
@@ -971,7 +1107,11 @@
       usadViditelnost();
     });
     document.addEventListener('hub-tool', (ev) => {
-      if (ev.detail && /^mcp__playwright__/.test(ev.detail.name || '')) potreba(ev.detail.tab || null);
+      if (ev.detail && /^mcp__playwright__/.test(ev.detail.name || '')) {
+        // Nadpis nástroje („klikl na Přihlásit“) je popisek k nejbližšímu kliknutí.
+        nastrojPopis = {text: ev.detail.title || '', at: Date.now()};
+        potreba(ev.detail.tab || null);
+      }
     });
     window.addEventListener('resize', () => {
       if (!geo || !root) return;

@@ -2180,6 +2180,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Jen v prostoru na serveru."}, 400)
             reason = "uspani" if (payload or {}).get("duvod") == "uspani" else "restart"
             return self._json({"tabs": restart.snapshot(HUB, reason)})
+        if name == "prohlizec-akce":
+            # Co Claude v prohlížeči dělá (hub/prohlizec_proxy.py, Akce) — okno
+            # appky to nakreslí přes obraz stránky (static/prohlizec.js).
+            payload = payload or {}
+            akce = payload.get("akce")
+            if not isinstance(akce, list):
+                return self._json({"error": "Chybí akce."}, 400)
+            ciste = []
+            for a in akce[:200]:
+                if not isinstance(a, dict) or not isinstance(a.get("typ"), str):
+                    continue
+                ciste.append({k: v for k, v in a.items()
+                              if k in ("typ", "x", "y", "dy", "text", "klic", "url", "karta",
+                                       "tlacitko", "pocet", "ram", "ts")
+                              and isinstance(v, (str, int, float, bool))})
+            if ciste:
+                HUB.broadcast({"t": "br-akce", "tab": str(payload.get("tab") or "")[:80], "akce": ciste})
+            return self._json({"ok": True})
         if name == "restore":
             # Co bylo otevřené před restartem, zavřením appky nebo uspáním
             # prostoru. Čte se jednou, pak je soubor pryč.
