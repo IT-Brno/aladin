@@ -23,16 +23,31 @@
  * v průvodci by znamenalo nastavit něco, k čemu se pak nedá vrátit. Zbydou
  * tedy tři kroky a hub naskočí na výchozích složkách; kdo je bude chtít jinak,
  * zapne si vývojářský režim a projde průvodce znovu. */
-  const STEPS_ZAKLAD = ['vitej', 'pocitac', 'vzhled', 'hotovo'];
-  const STEPS_VYVOJ = ['vitej', 'pocitac', 'vzhled', 'projekty', 'pamet', 'zaloha', 'hotovo'];
+  /* Od 2.155.0 si člověk na začátku vybere, co chce používat (krok Funkce),
+     a podle toho se skládají další kroky i to, co se nabídne k instalaci.
+     Základ je jen chat s Claudem — nic dalšího není povinné. */
+  const FUNKCE = [
+    ['chat', 'Psaní s Claudem', 'Ptáš se, Claude odpovídá, píše texty, čte soubory a dokumenty. Základ, je vždycky.', true],
+    ['prohlizec', 'Claude pracuje s webem', 'Sám otevře stránku, klikne, vyplní formulář nebo udělá snímek. Stáhne prohlížeč (~190 MB).'],
+    ['pamet', 'Poznámky a paměť', 'Claude si pamatuje, na čem jste pracovali, v poznámkách v Obsidianu.'],
+    ['vyvoj', 'Programování a projekty', 'Složky s projekty, terminál, GitHub a další nástroje pro vývojáře.'],
+  ];
   /* Na serveru je všechno nastavené v prostoru, tady se jen přihlásí. Vzhled
      a zbytek průvodce patří hubu na serveru, ne tomuhle počítači. */
   const STEPS_SERVER = ['vitej', 'server'];
 
   function steps() {
     if (chosen.place === 'server') return STEPS_SERVER;
-    return chosen.dev ? STEPS_VYVOJ : STEPS_ZAKLAD;
+    const f = chosen.funkce;
+    const s = ['vitej', 'funkce', 'pocitac', 'propojeni', 'vzhled'];
+    if (f.has('vyvoj')) s.push('projekty');
+    if (f.has('pamet') || f.has('vyvoj')) s.push('pamet');
+    if (f.has('vyvoj')) s.push('zaloha');
+    s.push('hotovo');
+    return s;
   }
+  // Kroky, které jdou přeskočit jednotlivě (nic se v nich neuloží).
+  const PRESKOCITELNE = new Set(['funkce', 'pocitac', 'propojeni', 'vzhled', 'projekty', 'pamet', 'zaloha']);
 
   /* ── kostra ─────────────────────────────────────────────────────────────── */
   function el(tag, cls, text) {
@@ -63,6 +78,9 @@
     if (!chosen.dirs.length) chosen.dirs = (state.suggest_dirs || []).slice();
     chosen.vault = state.config.brain_dir || '';
     chosen.dev = !!(state.config && state.config.dev_mode);
+    chosen.funkce = new Set(['chat']);
+    if (chosen.dev) chosen.funkce.add('vyvoj');
+    if (state.config && state.config.brain_dir) chosen.funkce.add('pamet');
     // Na hubu, který běží na serveru, se volba místa nenabízí — už tam jsi.
     chosen.onServer = !!(state.config && state.config.gateway_user) ||
       !HubServer.isAppWindow();
@@ -88,8 +106,9 @@
         </div>
         <div class="onb-body"></div>
         <div class="onb-foot">
-          <button class="btn ghost onb-skip">Přeskočit</button>
+          <button class="btn ghost onb-skip" title="Zavřít průvodce — všechno jde nastavit později v Nastavení">Přeskočit vše</button>
           <span class="spacer"></span>
+          <button class="btn ghost onb-skipstep">Přeskočit krok</button>
           <button class="btn ghost onb-back">Zpět</button>
           <button class="btn primary onb-next">Dál</button>
         </div>
@@ -97,6 +116,7 @@
     root.querySelector('.onb-mark').appendChild(mark(34));
     root.querySelector('.onb-skip').onclick = () => finish(true);
     root.querySelector('.onb-back').onclick = () => { if (step > 0) { step--; render(); } };
+    root.querySelector('.onb-skipstep').onclick = () => { step++; render(); };
     document.body.appendChild(root);
   }
 
@@ -112,11 +132,12 @@
     root.querySelector('.onb-back').style.visibility = step === 0 ? 'hidden' : '';
     root.querySelector('.onb-skip').style.visibility =
       step === steps().length - 1 ? 'hidden' : '';
+    root.querySelector('.onb-skipstep').hidden = !PRESKOCITELNE.has(steps()[step]);
     const next = root.querySelector('.onb-next');
     next.disabled = false;
     next.onclick = goNext;             // krok `server` si ho přebije svým
     next.textContent = step === steps().length - 1 ? 'Začít' : 'Dál';
-    ({vitej, pocitac, vzhled, projekty, pamet, zaloha, hotovo, server})[steps()[step]](box);
+    ({vitej, funkce, pocitac, propojeni, vzhled, projekty, pamet, zaloha, hotovo, server})[steps()[step]](box);
   }
 
   function head(title, sub) {
@@ -159,10 +180,46 @@
     // Věta se musí trefit do počtu kroků, které pak přijdou — jinak průvodce
     // slíbí nastavení projektů a paměti a hned skončí.
     const uvod = el('p', 'onb-lead');
-    uvod.textContent = chosen.dev
-        ? 'Každý projekt má vlastní okno s Claudem. Teď zkontrolujeme, co počítač potřebuje, a nastavíme vzhled, projekty a poznámky.'
-        : 'Vítej! Zkontrolujeme, co počítač potřebuje, vybereš vzhled a můžeš začít psát s Claudem.';
+    uvod.textContent = 'Vítej! Vybereš, co chceš používat, Aladin k tomu připraví počítač a propojí služby. ' +
+      'Každý krok jde přeskočit a nastavit později.';
     box.appendChild(uvod);
+  }
+
+  /* Co chce člověk používat. Základ (chat) je vždycky; ostatní přidá další
+     kroky a věci k instalaci. Vývoj zapne vývojářský režim. */
+  function funkce(box) {
+    head('Co chceš používat?', 'Vyber, co se ti hodí. Přidat nebo ubrat jde kdykoli v Nastavení.');
+    const list = el('div', 'onb-funkce');
+    for (const [id, nazev, popis, vzdy] of FUNKCE) {
+      const t = el('label', 'onb-fce' + (chosen.funkce.has(id) ? ' on' : ''));
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = chosen.funkce.has(id);
+      cb.disabled = !!vzdy;
+      cb.onchange = () => {
+        if (cb.checked) chosen.funkce.add(id); else chosen.funkce.delete(id);
+        chosen.dev = chosen.funkce.has('vyvoj');
+        t.classList.toggle('on', cb.checked);
+        render();                     // počet kroků (tečky nahoře) se mění
+      };
+      const col = el('span', 'onb-fce-t');
+      col.appendChild(el('b', null, nazev));
+      col.appendChild(el('small', null, popis));
+      t.append(cb, col);
+      list.appendChild(t);
+    }
+    box.appendChild(list);
+  }
+
+  /* Propojení se službami (Google, GitHub, Clockify…) — stejný seznam jako
+     v Nastavení → Napojení. Nic není povinné. */
+  function propojeni(box) {
+    head('Propojení se službami', 'Připoj, co používáš — Claude pak umí pracovat s tvými e-maily, kalendářem, úkoly…');
+    if (global.HubSettings && global.HubSettings.sluzbyPanel) {
+      box.appendChild(global.HubSettings.sluzbyPanel({...io, state}));
+    }
+    box.appendChild(el('div', 'onb-note',
+      'Nic z toho není potřeba. Další služby a pluginy najdeš kdykoli v Nastavení → Napojení a pluginy.'));
   }
 
   /* Co počítač potřebuje (vybava.js, hub/vybava.py). Dřív to všechno stáhla
@@ -174,6 +231,7 @@
     const pozn = el('div', 'onb-note');
     const p = global.HubVybava.panel(io, {
       dev: chosen.dev,
+      funkce: chosen.funkce,
       onChange: (data) => {
         const ok = global.HubVybava.hotovoPovinne(data);
         pozn.textContent = ok
@@ -434,8 +492,8 @@
   function hotovo(box) {
     head('Hotovo', 'Můžeme začít.');
     const list = el('ul', 'onb-check');
-    list.appendChild(el('li', 'ok',
-      'režim: ' + (chosen.dev ? 'pro programátory' : 'běžné používání')));
+    list.appendChild(el('li', 'ok', 'používáš: ' + FUNKCE.filter(([id]) => chosen.funkce.has(id))
+      .map(([, nazev]) => nazev.toLowerCase()).join(', ')));
     if (chosen.dev) {
       list.appendChild(el('li', 'ok', 'projekty: ' +
         (chosen.dirs.length ? chosen.dirs.join(', ') : '(žádné)')));

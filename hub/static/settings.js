@@ -4712,6 +4712,14 @@
     io.reload();
   }
 
-  global.HubSettings = {open, close};
+  /* Seznam služeb k připojení (Google, GitHub, Clockify…) i mimo Nastavení —
+     průvodce ho ukazuje v kroku Propojení (onboarding.js). Nastavení i průvodce
+     naráz otevřené nebývají, takže sdílené io/state nevadí. */
+  function sluzbyPanel(opts) {
+    if (!root) { io = opts; state = opts.state; }
+    return sluzby(null, (svc) => svc.id !== 'whatsapp');
+  }
+
+  global.HubSettings = {open, close, sluzbyPanel};
 
 })(window);

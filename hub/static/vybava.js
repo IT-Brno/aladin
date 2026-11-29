@@ -55,9 +55,14 @@
       if (data.job && data.job.running) timer = setTimeout(() => nacti(true), POLL);
     }
 
+    // Ke které funkci z průvodce (onboarding.js, krok Funkce) položka patří.
+    const KE_FUNKCI = {node: 'prohlizec', prohlizec: 'prohlizec', obsidian: 'pamet', gh: 'vyvoj', git: 'vyvoj'};
     function viditelne() {
-      // Bez vývojářského režimu jen to, co se týká každého — a vývojářské
-      // věci, které už tu jsou, nemá smysl ukazovat jako „chybí“.
+      if (opts.funkce) {
+        // V průvodci jen to povinné a to, co patří k vybraným funkcím.
+        return data.polozky.filter((p) => p.povinne || !KE_FUNKCI[p.id] || opts.funkce.has(KE_FUNKCI[p.id]));
+      }
+      // Bez vývojářského režimu jen to, co se týká každého.
       return data.polozky.filter((p) => !p.dev || opts.dev);
     }
 
