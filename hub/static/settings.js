@@ -1030,6 +1030,30 @@
     volba('bez_spanku', 'Nenechat počítač usnout, dokud appka běží',
       'I se zavřeným víkem, kde to systém dovolí. Spánek vyvolaný ručně (nabídka, tlačítko) ' +
       'žádná aplikace zakázat nemůže.');
+    // Uspávání nečinných chatů (hub/uspavani.py) — každý chat drží Clauda
+    // a jeho napojení, klidně přes 1 GB. Uspaný se po kliknutí za chvilku vrátí.
+    box.appendChild(el('div', 'set-title', 'Úspora paměti'));
+    box.appendChild(el('div', 'set-note',
+      'Chat, ve kterém Claude nic nedělá, se po čase uspí — uvolní paměť, konverzace zůstane. ' +
+      'Když ho otevřeš nebo do něj napíšeš, za pár vteřin pokračuje.'));
+    const usp = el('select', 'set-input');
+    const uspNyni = state.config && state.config.uspat_taby_min !== undefined && state.config.uspat_taby_min !== ''
+      ? String(state.config.uspat_taby_min) : '';
+    for (const [v, t] of [['', 'Výchozí (po 15 minutách)'], ['5', 'Po 5 minutách'], ['15', 'Po 15 minutách'],
+                          ['30', 'Po 30 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']]) {
+      const o = el('option', null, t);
+      o.value = v;
+      usp.appendChild(o);
+    }
+    usp.value = uspNyni;
+    usp.onchange = () => {
+      const v = usp.value === '' ? '' : Number(usp.value);
+      if (state.config) state.config.uspat_taby_min = v;
+      save({uspat_taby_min: v});
+    };
+    const uspR = el('label', 'onb-row');
+    uspR.append(el('span', null, 'Uspat nečinný chat: '), usp);
+    box.appendChild(uspR);
     const konec = el('button', 'btn ghost', 'Ukončit appku úplně');
     konec.title = 'Zavře i to, co běží na pozadí — chaty s Claudem se zastaví.';
     konec.onclick = async () => {

@@ -169,6 +169,16 @@ class _WindowsPty:
 
     def close(self):
         self._closed = True  # wakes the read loop within _IDLE
+        # Celý strom: tab je bash.exe a pod ním claude.exe s MCP servery.
+        # terminate() zabije jen bash a zbytek by dál držel paměť (zavřený
+        # nebo uspaný tab — hub/uspavani.py — by nic neuvolnil).
+        try:
+            pid = int(getattr(self.proc, "pid", 0) or 0)
+            if pid:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)],
+                               capture_output=True, timeout=10, creationflags=0x08000000)
+        except Exception:
+            pass
         try:
             self.proc.terminate(force=True)
         except Exception:

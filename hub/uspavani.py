@@ -17,17 +17,23 @@ Uspává se jen tab, u kterého to nic nerozbije:
   - dlouho do něj nikdo nepsal a nic nevypsal.
 
 Jak dlouho: `uspat_taby_min` v hub-config.json (nebo HUB_USPAT_TABY_MIN).
-Výchozí je 5 minut (dřív 10, původně 30) v prostoru na serveru a vypnuto na počítači. Když je
-prostor blízko stropu paměti, uspává se už po pár minutách klidu.
+Výchozí je 5 minut (dřív 10, původně 30) v prostoru na serveru a od 2.155.0
+15 minut i na počítači (dřív vypnuto: sedm otevřených chatů drželo ~8 GB, i když
+pracoval jeden). Když je prostor blízko stropu paměti, uspává se už po pár
+minutách klidu.
+
+Procesy tabu: na Linuxu z /proc (tab = vlastní relace), na Macu z `ps`
+a na Windows z Win32_Process — tam jako potomci procesu v tabu.
 """
 import os
+import subprocess
 import time
 
 from . import core
 
 # Výchozí doba klidu v minutách: v prostoru na serveru / na počítači (0 = vypnuto).
 VYCHOZI_SERVER = 5
-VYCHOZI_POCITAC = 0
+VYCHOZI_POCITAC = 15
 # Prostor nad tímhle podílem stropu (bez cache souborů) uspává dřív.
 TLAK = 0.7
 TLAK_MIN = 2
@@ -49,12 +55,80 @@ def limit():
 
 
 def podporovano():
-    """Proces v tabu se pozná jen přes /proc (Linux) — jinde se neuspává."""
-    return os.path.isdir("/proc/self") and not core.IS_WINDOWS
+    """Linux přes /proc, Mac přes `ps`, Windows přes Win32_Process."""
+    return True
+
+
+_PROC = os.path.isdir("/proc/self") and not core.IS_WINDOWS
+_TABULKA = {"t": 0.0, "data": {}}
+TABULKA_PLATI = 20          # vteřin — jeden průchod hlídače se ptá jednou
+
+
+def _tabulka():
+    """{pid: (ppid, jméno, rss_kB)} všech procesů — mimo Linux (bez /proc)."""
+    now = time.time()
+    if now - _TABULKA["t"] < TABULKA_PLATI:
+        return _TABULKA["data"]
+    data = {}
+    try:
+        if core.IS_WINDOWS:
+            cmd = ["powershell", "-NoProfile", "-Command",
+                   "Get-CimInstance Win32_Process | ForEach-Object { "
+                   "\"$($_.ProcessId) $($_.ParentProcessId) $([int64]($_.WorkingSetSize/1024)) $($_.Name)\" }"]
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                                 creationflags=0x08000000).stdout
+        else:
+            out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss=,comm="],
+                                 capture_output=True, text=True, timeout=15).stdout
+        for line in out.splitlines():
+            parts = line.split(None, 3)
+            if len(parts) < 4:
+                continue
+            try:
+                data[int(parts[0])] = (int(parts[1]), os.path.basename(parts[3].strip()), int(parts[2]))
+            except ValueError:
+                continue
+    except Exception as exc:
+        core.log_error("uspávání: seznam procesů", exc)
+    _TABULKA.update(t=now, data=data)
+    return data
+
+
+def _jmeno(comm):
+    """`claude`, `claude.exe`, `/Users/x/.local/bin/claude` → `claude`."""
+    name = os.path.basename(comm or "").lower()
+    return name[:-4] if name.endswith(".exe") else name
+
+
+def _zije(proc):
+    if proc is None:
+        return False
+    if hasattr(proc, "poll"):
+        return proc.poll() is None
+    try:
+        return bool(proc.isalive())          # pywinpty
+    except Exception:
+        return False
 
 
 def _procesy_relace(sid):
-    """[(pid, comm, rss_kB)] procesů v relaci `sid` (tab = vlastní relace)."""
+    """[(pid, comm, rss_kB)] procesů tabu, jehož proces má id `sid`.
+
+    Linux: tab je vlastní relace (setsid), stačí projít /proc. Jinde se
+    vezme strom potomků z tabulky procesů."""
+    if not _PROC:
+        data = _tabulka()
+        out, fronta, videno = [], [sid], set()
+        while fronta:
+            pid = fronta.pop()
+            if pid in videno:
+                continue
+            videno.add(pid)
+            if pid in data:
+                _, name, rss = data[pid]
+                out.append((pid, _jmeno(name), rss))
+            fronta.extend(p for p, (pp, _, _) in data.items() if pp == pid)
+        return out
     out = []
     try:
         pids = [p for p in os.listdir("/proc") if p.isdigit()]
@@ -78,9 +152,9 @@ def _procesy_relace(sid):
 def bezi_claude(session):
     """Běží v tabu doopravdy Claude Code? Po /exit z něj zbyde shell."""
     proc = getattr(session.pty, "proc", None)
-    if proc is None or proc.poll() is not None:
+    if not _zije(proc):
         return False
-    return any(comm == "claude" for _, comm, _ in _procesy_relace(proc.pid))
+    return any(_jmeno(comm) == "claude" for _, comm, _ in _procesy_relace(proc.pid))
 
 
 def pamet_tabu(session):
@@ -212,9 +286,9 @@ def rss_limit_mb():
 def rss_clauda(session):
     """Největší RSS (MB) procesu `claude` v tabu; 0 = nic neběží."""
     proc = getattr(session.pty, "proc", None)
-    if proc is None or proc.poll() is not None:
+    if not _zije(proc):
         return 0
-    return max((rss for _, comm, rss in _procesy_relace(proc.pid) if comm == "claude"),
+    return max((rss for _, comm, rss in _procesy_relace(proc.pid) if _jmeno(comm) == "claude"),
                default=0) // 1024
 
 

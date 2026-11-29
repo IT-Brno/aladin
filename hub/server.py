@@ -1783,6 +1783,7 @@ class Handler(BaseHTTPRequestHandler):
                            "auto_update": core.CONFIG.get("auto_update", True) is not False and not core.TEST_MODE,
                            "na_pozadi": bool(core.CONFIG.get("na_pozadi")),
                            "bez_spanku": bool(core.CONFIG.get("bez_spanku")),
+                           "uspat_taby_min": core.CONFIG.get("uspat_taby_min", ""),
                            "tray": core.CONFIG.get("tray", True) is not False,
                            # Server, na kterém má appka účet, a jestli se má
                            # otevírat rovnou tam. Token sem nepatří — stránka
@@ -2288,8 +2289,13 @@ class Handler(BaseHTTPRequestHandler):
                        "agents", "default_agent", "project_agents",
                        "remote_keep_running", "dev_mode", "memory_autosave",
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray",
-                       "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno")
+                       "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
+                       "uspat_taby_min")
             updates = {k: v for k, v in payload.items() if k in allowed}
+            if "uspat_taby_min" in updates:
+                v = updates["uspat_taby_min"]
+                if v != "" and not (isinstance(v, (int, float)) and 0 <= v <= 24 * 60):
+                    return self._json({"error": "Neplatná doba uspávání."}, 400)
             if "panel" in updates:
                 # Položky panelu vlevo (Nastavení → Přizpůsobit → Panel vlevo).
                 if not isinstance(updates["panel"], dict):
