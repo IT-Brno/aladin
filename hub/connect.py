@@ -269,7 +269,9 @@ def _slug(text, limit=30):
 
 
 def _user_servers():
-    return core._claude_json().get("mcpServers") or {}
+    # Napojení zabalená do zástupce (hub/mcp_lina.py) se porovnávají v původní podobě.
+    from . import mcp_lina
+    return {k: mcp_lina.puvodni(v) for k, v in (core._claude_json().get("mcpServers") or {}).items()}
 
 
 _recheck_waiting = threading.Event()

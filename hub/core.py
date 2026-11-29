@@ -4268,6 +4268,8 @@ def _mcp_target(entry):
         return ""
     if entry.get("url"):
         return entry["url"]
+    from . import mcp_lina
+    entry = mcp_lina.puvodni(entry)
     argv = [entry.get("command") or ""] + [str(a) for a in (entry.get("args") or [])]
     return " ".join(a for a in argv if a).strip()
 

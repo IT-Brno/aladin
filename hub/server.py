@@ -1784,6 +1784,7 @@ class Handler(BaseHTTPRequestHandler):
                            "na_pozadi": bool(core.CONFIG.get("na_pozadi")),
                            "bez_spanku": bool(core.CONFIG.get("bez_spanku")),
                            "uspat_taby_min": core.CONFIG.get("uspat_taby_min", ""),
+                           "mcp_lina": core.CONFIG.get("mcp_lina", True) is not False,
                            "tray": core.CONFIG.get("tray", True) is not False,
                            # Server, na kterém má appka účet, a jestli se má
                            # otevírat rovnou tam. Token sem nepatří — stránka
@@ -2290,7 +2291,7 @@ class Handler(BaseHTTPRequestHandler):
                        "remote_keep_running", "dev_mode", "memory_autosave",
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
-                       "uspat_taby_min")
+                       "uspat_taby_min", "mcp_lina")
             updates = {k: v for k, v in payload.items() if k in allowed}
             if "uspat_taby_min" in updates:
                 v = updates["uspat_taby_min"]
@@ -2326,6 +2327,9 @@ class Handler(BaseHTTPRequestHandler):
                 core.save_config(updates)
                 if "bez_spanku" in updates or "tray" in updates:
                     pozadi.sync()
+                if "mcp_lina" in updates:
+                    from . import mcp_lina
+                    threading.Thread(target=mcp_lina.srovnej, daemon=True).start()
             except Exception as exc:
                 return self._json({"error": f"Konfig nejde zapsat: {exc}"}, 500)
             return self._json({"ok": True, "brain_dir": core.BRAIN,
@@ -3089,6 +3093,9 @@ def start():
     # Naplánované úlohy: v nastavený čas nový tab s Claudem a zadáním (hub/naplanovane.py).
     from . import naplanovane
     naplanovane.start(HUB)
+    # Napojení se spouštějí až při použití (hub/mcp_lina.py, tools/mcp_lazy.py).
+    from . import mcp_lina
+    mcp_lina.start()
     # První /api/state chce doctor() (agenti v PATH) — ať je připravený, než
     # se okno rozjede, místo aby na něj čekalo první načtení stránky.
     threading.Thread(target=_zahrat_doctor, daemon=True).start()

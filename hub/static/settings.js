@@ -1054,6 +1054,20 @@
     const uspR = el('label', 'onb-row');
     uspR.append(el('span', null, 'Uspat nečinný chat: '), usp);
     box.appendChild(uspR);
+    // Napojení až při použití (hub/mcp_lina.py) — jen v appce na počítači.
+    if (!(state.config && state.config.gateway_user)) {
+      const lr = el('label', 'onb-row');
+      const lc = el('input');
+      lc.type = 'checkbox';
+      lc.checked = !(state.config && state.config.mcp_lina === false);
+      lc.onchange = () => { if (state.config) state.config.mcp_lina = lc.checked; save({mcp_lina: lc.checked}); };
+      const col = el('span', 'onb-col');
+      col.appendChild(el('span', null, 'Spouštět napojení až při použití'));
+      col.appendChild(el('small', null, 'Napojení (Google, Blender, prohlížeč…) se v chatu pustí, až je Claude opravdu ' +
+        'použije — ne v každém chatu hned. Šetří stovky MB na chat. Projeví se v nově otevřených chatech.'));
+      lr.append(lc, col);
+      box.appendChild(lr);
+    }
     const konec = el('button', 'btn ghost', 'Ukončit appku úplně');
     konec.title = 'Zavře i to, co běží na pozadí — chaty s Claudem se zastaví.';
     konec.onclick = async () => {
