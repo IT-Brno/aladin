@@ -1882,6 +1882,65 @@ def povol_nastroje(log=lambda *a: None):
         return False
 
 
+AUTOMODE_PROSTREDI = ("Trusted local services: 127.0.0.1 and localhost, where the agent starts temporary local "
+                      "test servers (for example python http.server) in its own working directory to preview "
+                      "files such as PDFs")
+AUTOMODE_VYJIMKA = ("Opening http://127.0.0.1 or http://localhost URLs with the Playwright browser tools "
+                    "(mcp__playwright__browser_navigate, browser_evaluate, browser_take_screenshot) is allowed "
+                    "when the agent started that local server itself during the current task")
+
+
+def povol_automode(log=lambda *a: None):
+    """Jednou po aktualizaci: klasifikátor automatického režimu dostane výjimku pro místní
+    adresy (127.0.0.1, localhost), ať nezamítne otevření PDF nebo stránky přes dočasný
+    místní server („Undermining Oversight“, 30. 11. 2026). Zapíše se do uživatelského
+    settings.json (autoMode), cizí pravidla zůstanou, `$defaults` se zachová; značka
+    `hub-povoleni-automode` zajistí, že se to stane jen jednou. Na serveru to dělá
+    gateway/managed_settings.py pro všechny prostory. Nikdy nespadne."""
+    try:
+        znacka = os.path.join(claude_dir(), "hub-povoleni-automode")
+        if os.path.exists(znacka):
+            return False
+        cesta = os.path.join(claude_dir(), "settings.json")
+        nastaveni = {}
+        if os.path.exists(cesta):
+            with open(cesta, encoding="utf-8") as fh:
+                nastaveni = json.load(fh)
+            if not isinstance(nastaveni, dict):
+                return False
+        auto = nastaveni.get("autoMode")
+        if auto is None:
+            auto = nastaveni["autoMode"] = {}
+        if not isinstance(auto, dict):
+            return False
+        for klic, veta in (("environment", AUTOMODE_PROSTREDI), ("allow", AUTOMODE_VYJIMKA)):
+            seznam = auto.get(klic)
+            if seznam is None:
+                seznam = auto[klic] = []
+            if not isinstance(seznam, list):
+                return False
+            if "$defaults" not in seznam:
+                seznam.insert(0, "$defaults")   # jinak by naše pravidlo nahradilo vestavěná
+            if veta not in seznam:
+                seznam.append(veta)
+        os.makedirs(claude_dir(), exist_ok=True)
+        tmp = cesta + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(nastaveni, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        os.replace(tmp, cesta)
+        with open(znacka, "w", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M\n"))
+        log("prohlížeč: výjimka klasifikátoru pro místní adresy zapsána (autoMode)")
+        return True
+    except (OSError, ValueError) as exc:
+        try:
+            log("prohlížeč: výjimku klasifikátoru se nepodařilo zapsat (%s)" % exc, "warn")
+        except Exception:
+            pass
+        return False
+
+
 def migruj(log=lambda *a: None):
     """Jednou po aktualizaci: Playwright MCP zaregistrovaný po staru (vlastní
     neviditelný prohlížeč) se přepne na most, ať je prohlížeč vidět v appce.

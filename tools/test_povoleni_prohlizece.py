@@ -67,5 +67,24 @@ class Povoleni(unittest.TestCase):
             self.assertIn("komentář", fh.read())
 
 
+class Automode(Povoleni):
+    def test_vyjimka_se_zapise_jednou_a_zachova_cizi(self):
+        with open(self.cesta, "w", encoding="utf-8") as fh:
+            json.dump({"foo": 1, "autoMode": {"allow": ["moje pravidlo"]}}, fh)
+        self.assertTrue(P.povol_automode())
+        d = json.load(open(self.cesta, encoding="utf-8"))
+        self.assertEqual(d["foo"], 1)
+        self.assertEqual(d["autoMode"]["allow"][:2], ["$defaults", "moje pravidlo"])
+        self.assertIn(P.AUTOMODE_VYJIMKA, d["autoMode"]["allow"])
+        self.assertIn(P.AUTOMODE_PROSTREDI, d["autoMode"]["environment"])
+        self.assertFalse(P.povol_automode())
+
+    def test_nectitelny_soubor_zustane(self):
+        with open(self.cesta, "w", encoding="utf-8") as fh:
+            fh.write("{rozbité")
+        self.assertFalse(P.povol_automode())
+        self.assertEqual(open(self.cesta, encoding="utf-8").read(), "{rozbité")
+
+
 if __name__ == "__main__":
     unittest.main()
