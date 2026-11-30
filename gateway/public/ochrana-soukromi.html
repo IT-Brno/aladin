@@ -25,7 +25,7 @@
 <body>
 <main>
   <h1>Zásady ochrany soukromí</h1>
-  <p class="lead">Aladin · platné od 15. 9. 2026, aktualizováno 30. 11. 2026 (živé sledování v rozšíření)</p>
+  <p class="lead">Aladin · platné od 15. 9. 2026, aktualizováno 30. 11. 2026 (živé sledování a nahrávání práce v rozšíření)</p>
 
   <h2>O jakou aplikaci jde</h2>
   <p>Aladin (dříve Claude Code Hub) je interní pracovní prostředí pro tým na serveru
@@ -93,10 +93,16 @@
     neposílá. Server tyto události drží jen v paměti, nejvýš 30 minut; trvale se uloží jen to,
     co si z nich asistent přečte do konverzace. Vypnutím přepínače nebo odhlášením se sledování
     hned zastaví.</li>
+    <li><b>Když uživatel zapne „Nahrávat práci“</b> (výchozí stav je vypnuto, nahrávání je vidět
+    červenou tečkou v panelu): rozšíření ukládá stejné události jako u živého sledování (kliknutí,
+    posun, označený text, odeslání formuláře, otevřené stránky, text napsaný do běžných polí, nejvýš
+    200 znaků), ale bez viditelného textu stránky, a to do pracovního prostoru uživatele na serveru
+    jako soubor po dnech. Soubory se po 30 dnech samy mažou. Slouží k tomu, aby asistent na žádost
+    uživatele udělal výtah, co dělal. Zastavit jde kdykoli tlačítkem v panelu.</li>
   </ul>
   <p>Data se ukládají do pracovního prostoru uživatele na tomto serveru (stránky jako soubory,
   které se po 14 dnech mažou) a zpracovává je asistent Claude (Anthropic) jako součást
-  konverzace. Mimo živé sledování rozšíření nesbírá historii prohlížení a na pozadí nic nečte.
+  konverzace. Mimo živé sledování a nahrávání práce rozšíření nesbírá historii prohlížení a na pozadí nic nečte.
   Neposílá nic třetím stranám kvůli reklamě a data neprodává. Obsah bankovních a platebních
   stránek se neposílá nikdy, živé sledování neběží ani v anonymních oknech. Hodnoty polí
   s hesly, čísly karet, PIN a jednorázovými kódy se neposílají nikdy (u nich jen to, že je
@@ -128,7 +134,11 @@
   text typed into ordinary form fields, up to 200 characters). Its content script is loaded on
   every page but records and sends nothing until live mode is on. The server keeps these events
   in memory only, for at most 30 minutes; only what the assistant reads into a conversation is
-  stored. Outside live mode it does not collect browsing history. It never sends banking or
+  stored. Optional work recording ("Nahrávat práci", off by default, shown by a red dot in the panel)
+  saves the same events, without the visible page text, as daily files in the user's own workspace on
+  the server, deleted automatically after 30 days, so the assistant can summarise the user's work on
+  request; it can be stopped at any time. Outside live mode and work recording it does not collect
+  browsing history. It never sends banking or
   payment pages, live mode does not run in private windows, it never sends the values of
   password, card, PIN or one-time-code fields, and it does not sell data or use it for
   advertising.</p>

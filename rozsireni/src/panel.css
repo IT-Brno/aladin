@@ -187,3 +187,12 @@ button { font: inherit; color: inherit; }
 .servery-menu .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .servery-menu small { opacity: .7; }
 .servery-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+
+/* Nahrávání práce */
+.ikona.nahravat { color: var(--dim); }
+.ikona.nahravat.on { color: #d93025; border-color: #d93025; }
+.nahravani { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 14px; color: var(--text, inherit);
+  border-bottom: 1px solid var(--border); background: var(--bg2); }
+.nahravani #nahravani-text { flex: 1; }
+.nahravani .rec { width: 9px; height: 9px; border-radius: 50%; background: #d93025; flex: none; }
+.nahravani .chip { padding: 3px 9px; font-size: 12px; }

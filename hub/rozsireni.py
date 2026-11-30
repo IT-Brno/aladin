@@ -14,6 +14,9 @@ Nástroje:
   stranka_poslat  — zpráva (+ stránka) do chatu; bez `chat` založí nový
   stranka_cteni   — co je v chatu nového (bloky jako ve čtení v okně)
   stranka_chaty   — nedávné chaty, ať jde v panelu pokračovat v jiném
+  stranka_zaznam  — nahrávání práce: dávka událostí (kliky, psaní, karty) se
+                    připíše do ~/.claude/hub-zaznam-prace/RRRR-MM-DD.jsonl;
+                    Claude z toho dělá výtah (`prohlizec_zaznam`)
 """
 import base64
 import json
@@ -33,6 +36,15 @@ SLOZKA = "hub-stranky"       # ~/.claude/hub-stranky/ — stránky poslané z ro
 DRZET_DNI = 14
 CHATY = "hub-prohlizec-chaty.json"   # ~/.claude/ — které chaty vznikly z rozšíření
 _ZAMEK = threading.Lock()
+
+# Nahrávání práce: na rozdíl od živého sledování (jen paměť brány, 30 min) se
+# ukládá do prostoru na disk, po dnech, a drží se ZAZNAM_DNI.
+ZAZNAM_SLOZKA = "hub-zaznam-prace"
+ZAZNAM_DNI = 30
+ZAZNAM_TYPY = frozenset({"klik", "psani", "odeslani", "posun", "vyber", "karta", "adresa", "zaostreni",
+                         "start", "konec"})
+ZAZNAM_DAVKA = 300
+ZAZNAM_DEN_MAX = 8 * 1024 * 1024     # víc za den se neukládá (ochrana disku)
 
 
 class ChybaRozsireni(Exception):
@@ -286,3 +298,62 @@ def chaty(args):
         out.append({"id": c["id"], "title": c.get("title") or "", "updated": c.get("updated") or 0,
                     "posledni": c.get("posledni") or "", "bezi": c["id"] in bezi})
     return {"chaty": out}
+
+
+def _zaznam_slozka():
+    path = os.path.join(core.CLAUDE_DIR, ZAZNAM_SLOZKA)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    hranice = time.time() - ZAZNAM_DNI * 86400
+    try:
+        for name in os.listdir(path):
+            full = os.path.join(path, name)
+            try:
+                if name.endswith(".jsonl") and os.path.getmtime(full) < hranice:
+                    os.remove(full)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return path
+
+
+def zaznam(args):
+    """{udalosti: [{t (ms), typ, co, url, title, karta}]} → připsat do záznamu práce.
+
+    Soubor na den (místní čas serveru), jeden JSON na řádek. Vrátí kolik se uložilo."""
+    udalosti = args.get("udalosti")
+    if not isinstance(udalosti, list):
+        raise ChybaRozsireni("Chybí události.")
+    now = time.time()
+    po_dnech = {}
+    for e in udalosti[:ZAZNAM_DAVKA]:
+        if not isinstance(e, dict) or e.get("typ") not in ZAZNAM_TYPY:
+            continue
+        try:
+            t = float(e.get("t") or now * 1000) / 1000.0
+        except (TypeError, ValueError):
+            t = now
+        t = min(t, now)
+        if now - t > 2 * 86400:          # zatoulaná stará dávka
+            continue
+        radek = {"t": round(t, 3), "typ": e["typ"], "co": _jednoradkovy(e.get("co"), 400),
+                 "url": _jednoradkovy(e.get("url"), 300), "title": _jednoradkovy(e.get("title"), 120)}
+        po_dnech.setdefault(time.strftime("%Y-%m-%d", time.localtime(t)), []).append(radek)
+    if not po_dnech:
+        return {"ulozeno": 0}
+    slozka = _zaznam_slozka()
+    n = 0
+    with _ZAMEK:
+        for den, radky in po_dnech.items():
+            cesta = os.path.join(slozka, den + ".jsonl")
+            try:
+                if os.path.getsize(cesta) > ZAZNAM_DEN_MAX:
+                    continue
+            except OSError:
+                pass
+            fd = os.open(cesta, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                for r in radky:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
+                    n += 1
+    return {"ulozeno": n, "slozka": slozka}

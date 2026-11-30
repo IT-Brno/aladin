@@ -61,13 +61,15 @@ const S = {
 };
 
 async function nacti() {
-  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'sleduj', 'prohlizecId', 'akce']);
+  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'sleduj', 'prohlizecId', 'akce', 'nahravam', 'nahravamOd']);
   S.ucty = d.ucty || {};
   S.aktivni = d.aktivni && S.ucty[d.aktivni] ? d.aktivni : (Object.keys(S.ucty)[0] || '');
   S.chaty = d.chaty || {};
   S.autoStranka = d.autoStranka !== false;
   S.nahlizet = d.nahlizet !== false;
   S.sleduj = d.sleduj === true;          // živé sledování je vždycky jen na výslovné zapnutí
+  S.nahravam = d.nahravam === true;      // nahrávání práce taky
+  S.nahravamOd = Number(d.nahravamOd) || 0;
   S.akce = ['ptat', 'vzdy', 'nikdy'].includes(d.akce) ? d.akce : 'ptat';
   S.prohlizecId = d.prohlizecId || '';
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(S.prohlizecId)) {
@@ -579,6 +581,7 @@ function vykresliUcty() {
   $('auto-stranka').checked = S.autoStranka;
   $('nahlizet').checked = S.nahlizet;
   $('sleduj').checked = S.sleduj;
+  $('nahravam').checked = S.nahravam;
   $('akce').value = S.akce;
 }
 
@@ -640,7 +643,8 @@ function zobraz(kam) {
   $('ucty').hidden = kam !== 'ucty';
   $('chat').hidden = kam !== 'chat';
   $('psani').hidden = kam !== 'chat';
-  for (const id of ['chat-volba', 'novy', 'otevrit']) $(id).hidden = kam !== 'chat';
+  for (const id of ['chat-volba', 'novy', 'otevrit', 'nahravat']) $(id).hidden = kam !== 'chat';
+  $('nahravani').hidden = true;
   $('seznam-chatu').hidden = true;
   if (kam === 'prihlaseni') vykresliServery();
   if (kam === 'ucty') vykresliUcty();
@@ -652,6 +656,7 @@ function zobraz(kam) {
     vykresli();
     obnovChip();
     mostOznam();
+    ukazNahravani();
     if (chatId()) { cist(); planuj(1500); }
     prevzitCekajici();
   }
@@ -700,6 +705,14 @@ function propoj() {
     }
     mostOznam(S.sleduj ? 'Aladin teď vidí živě, co děláš v prohlížeči' : 'Živé sledování je vypnuté');
   };
+  $('nahravam').onchange = (ev) => nastavNahravani(ev.target.checked);
+  $('nahravat').onclick = () => nastavNahravani(!S.nahravam);
+  $('nahravani-stop').onclick = () => nastavNahravani(false);
+  $('nahravani-vytah').onclick = vytahPrace;
+  B.storage.onChanged.addListener((z) => {
+    if (z.nahravam) { S.nahravam = z.nahravam.newValue === true; ukazNahravani(); }
+    if (z.nahravamOd) { S.nahravamOd = Number(z.nahravamOd.newValue) || 0; ukazNahravani(); }
+  });
   $('akce').onchange = async (ev) => { S.akce = ev.target.value; S.akceDo = 0; await uloz(); };
   addEventListener('pagehide', mostSbohem);
   $('server-form').onsubmit = (ev) => { ev.preventDefault(); prihlasit($('server-url').value); };
@@ -724,6 +737,50 @@ function propoj() {
 // text or HTML of a page and a screenshot (tools/pocitac_mcp.py prohlizec_* →
 // gateway/prohlizece.py). The panel long-polls the gateway for such requests and
 // answers them. Read-only; banks and payment pages are refused.
+// ── Nahrávání práce ─────────────────────────────────────────────────────────
+// Kliky, psaní a stránky se ukládají do prostoru (hub/rozsireni.py zaznam);
+// posílá je background.js, tady je jen zapnutí, lišta a tlačítko na výtah.
+const hodiny = (ms) => new Date(ms).toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
+
+function ukazNahravani() {
+  const on = S.nahravam && !!ucet();
+  $('nahravat').classList.toggle('on', on);
+  $('nahravat').title = on ? 'Nahrávám práci — kliknutím zastavíš' : 'Nahrávat práci (kliky, psaní, stránky) — Aladin z toho pak udělá výtah';
+  $('nahravani').hidden = !on || obrazovka !== 'chat';
+  $('nahravani-text').textContent = 'Nahrávám práci' + (S.nahravamOd ? ' od ' + hodiny(S.nahravamOd) : '');
+  if ($('nahravam')) $('nahravam').checked = S.nahravam;
+}
+
+async function nastavNahravani(zap) {
+  if (zap && !ucet()) return zobraz('prihlaseni');
+  if (zap === S.nahravam) return ukazNahravani();
+  const ted = Date.now();
+  // Značka začátku/konce do záznamu, ať jde výtah rozdělit po blocích.
+  try {
+    await nastroj('stranka_zaznam', {udalosti: [{t: ted, typ: zap ? 'start' : 'konec',
+      co: zap ? 'začal nahrávat práci' : 'ukončil nahrávání práce'}]});
+  } catch (err) {
+    if (err instanceof Odhlaseno) return odhlasenoZnovu(err);
+    if (zap) { chyba('Nahrávání nejde zapnout: ' + err.message + ' (Je server aktualizovaný?)'); ukazNahravani(); return; }
+  }
+  S.nahravam = zap;
+  if (zap) S.nahravamOd = ted;
+  await B.storage.local.set({nahravam: zap, nahravamOd: zap ? ted : S.nahravamOd});
+  ukazNahravani();
+  mostOznam(zap ? 'Nahrávám tvoji práci — výtah udělá Aladin na požádání' : 'Nahrávání práce je zastavené');
+}
+
+function vytahPrace() {
+  const od = S.nahravamOd ? hodiny(S.nahravamOd) : '';
+  const d = new Date(S.nahravamOd || Date.now());
+  const den = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  $('text').value = 'Udělej mi výtah z nahrané práce' + (od ? ' (' + den + ' od ' + od + ' do teď)' : ' (dnes)')
+    + ': co jsem dělal po časových blocích, na čem a kolik času to zhruba zabralo.';
+  S.bezStranky = true;
+  obnovChip();
+  odeslat();
+}
+
 const MOST = {bezi: false, base: '', posledni: ''};
 const spi = (ms) => new Promise((r) => setTimeout(r, ms));
 

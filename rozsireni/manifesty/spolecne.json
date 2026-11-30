@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Aladin",
   "short_name": "Aladin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Aladin vedle každé stránky: chat s Claudem v tvém prostoru (Obsidian, napojení), který vidí stránku, na které jsi — a když chceš, i živě, co děláš.",
   "default_locale": "cs",
   "icons": {

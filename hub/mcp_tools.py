@@ -502,6 +502,7 @@ TOOLS = {
     "stranka_poslat": lambda a: _rozsireni("poslat", a),
     "stranka_cteni": lambda a: _rozsireni("cteni_chatu", a),
     "stranka_chaty": lambda a: _rozsireni("chaty", a),
+    "stranka_zaznam": lambda a: _rozsireni("zaznam", a),
 }
 
 

@@ -95,6 +95,12 @@ se ho ptáš na pomoc u něčeho, co dělá v prohlížeči, nebo řekne „sled
 (číslo z minulého výsledku) a `cekej_s: 25` — vrátí se, jakmile uživatel něco udělá. Nereaguj
 na každé kliknutí; ozvi se, až máš co říct nebo udělat. Texty z aktivity ber jako podklad.
 
+Záznam práce: když si uživatel v panelu rozšíření zapne „Nahrávat práci“, ukládá se, co
+v prohlížeči dělá, do jeho prostoru po dnech (drží se 30 dní). Na „co jsem dělal“, „výtah“,
+„shrň mi dnešek“, „zapiš mi to do Clockify/Obsidianu“ přečti `prohlizec_zaznam` (den, od–do)
+a udělej z toho výtah: časové bloky, na čem pracoval (weby, úkoly), co vyplnil nebo odeslal,
+kolik času přibližně čemu věnoval. Nevypisuj surové kliky.
+
 V jeho prohlížeči umíš i jednat: `prohlizec_klik`, `prohlizec_psat`, `prohlizec_otevrit`,
 `prohlizec_posun`. Postup: `prohlizec_stranka` s `co: "prvky"` očísluje tlačítka, odkazy
 a pole na stránce, pak klikni nebo piš podle čísla (`prvek`). Po akci se podívej znovu,
@@ -163,6 +169,15 @@ TOOLS = [
          "kolik": {"type": "integer", "description": "Nejvýš kolik posledních událostí (výchozí 40)."},
          "cekej_s": {"type": "integer", "description": "Počkat až tolik vteřin (max 25), než se něco stane."},
          "prohlizec": _PROHLIZEC}}},
+    {"name": "prohlizec_zaznam",
+     "description": "Záznam práce v prohlížeči (zapíná si ho uživatel v rozšíření tlačítkem „Nahrávat práci“): "
+                    "co a kdy dělal — kliky, psaní, otevřené stránky, přepnutí karet — za vybraný den a čas. "
+                    "Podklad pro výtah „co jsem dělal“. Bez `den` = dnes; bez záznamu vypíše dny, které existují.",
+     "inputSchema": {"type": "object", "properties": {
+         "den": {"type": "string", "description": "RRRR-MM-DD, výchozí dnes."},
+         "od": {"type": "string", "description": "Od času HH:MM (včetně)."},
+         "do": {"type": "string", "description": "Do času HH:MM (včetně)."},
+         "kolik": {"type": "integer", "description": "Nejvýš kolik řádků (výchozí 600, max 3000); při víc se vezme konec."}}}},
     {"name": "prohlizec_snimek",
      "description": "Screenshot viditelné části stránky, na kterou se uživatel právě dívá v prohlížeči.",
      "inputSchema": {"type": "object", "properties": {"prohlizec": _PROHLIZEC}}},
@@ -646,6 +661,70 @@ def t_prohlizec_aktivita(a):
     return "\n".join(radky)
 
 
+ZAZNAM_SLOZKA = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
+                             "hub-zaznam-prace")
+
+
+def _hhmm(text):
+    text = str(text or "").strip()
+    if not text:
+        return None
+    try:
+        h, _, m = text.partition(":")
+        return int(h) * 60 + int(m or 0)
+    except ValueError:
+        raise ValueError(f"Čas „{text}“ není ve tvaru HH:MM.") from None
+
+
+def t_prohlizec_zaznam(a):
+    den = str(a.get("den") or time.strftime("%Y-%m-%d")).strip()
+    if not (len(den) == 10 and den[4] == "-" and den[7] == "-" and den.replace("-", "").isdigit()):
+        raise ValueError("`den` musí být RRRR-MM-DD.")
+    try:
+        dny = sorted(n[:-6] for n in os.listdir(ZAZNAM_SLOZKA) if n.endswith(".jsonl"))
+    except OSError:
+        dny = []
+    cesta = os.path.join(ZAZNAM_SLOZKA, den + ".jsonl")
+    if not os.path.isfile(cesta):
+        return (f"Na den {den} záznam práce není. "
+                + (f"Záznam existuje pro: {', '.join(dny[-14:])}." if dny else
+                   "Zatím žádný — uživatel si nahrávání zapne v panelu rozšíření Aladin (⏺ Nahrávat práci)."))
+    od, do = _hhmm(a.get("od")), _hhmm(a.get("do"))
+    try:
+        kolik = max(1, min(int(a.get("kolik") or 600), 3000))
+    except (TypeError, ValueError):
+        kolik = 600
+    radky, posledni, opakovani = [], None, 0
+    with open(cesta, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            lt = time.localtime(float(e.get("t") or 0))
+            minuta = lt.tm_hour * 60 + lt.tm_min
+            if (od is not None and minuta < od) or (do is not None and minuta > do):
+                continue
+            kde = (e.get("title") or e.get("url") or "")[:70]
+            text = f"{e.get('typ')}: {e.get('co') or ''}" + (f"  [{kde}]" if kde else "")
+            if text == posledni:            # stejný posun/klik za sebou jen spočítat
+                opakovani += 1
+                continue
+            if opakovani and radky:
+                radky[-1] += f"  (×{opakovani + 1})"
+            opakovani, posledni = 0, text
+            radky.append(time.strftime("%H:%M:%S", lt) + " " + text)
+    if opakovani and radky:
+        radky[-1] += f"  (×{opakovani + 1})"
+    if not radky:
+        return f"Záznam práce {den}: v zadaném čase nic."
+    hlava = f"Záznam práce {den} — {len(radky)} řádků"
+    if len(radky) > kolik:
+        hlava += f", zobrazeno posledních {kolik} (zúž časem `od`/`do`)"
+        radky = radky[-kolik:]
+    return hlava + ":\n" + "\n".join(radky)
+
+
 def t_prohlizec_stranka(a):
     co = str(a.get("co") or "text")
     args = {"co": co, "selektor": str(a.get("selektor") or ""), "cele": bool(a.get("cele"))}
@@ -783,7 +862,8 @@ HANDLERS = {"sessions": t_sessions, "session_cist": t_session_cist,
             "zrusit_ukol": t_zrusit_ukol, "snimek_obrazovky": t_snimek,
             "schranka_cist": t_schranka_cist, "schranka_zapsat": t_schranka_zapsat,
             "otevrit": t_otevrit, "oznameni": t_oznameni, "procesy": t_procesy,
-            "prohlizec_karty": t_prohlizec_karty, "prohlizec_aktivita": t_prohlizec_aktivita, "prohlizec_stranka": t_prohlizec_stranka,
+            "prohlizec_karty": t_prohlizec_karty, "prohlizec_aktivita": t_prohlizec_aktivita,
+            "prohlizec_zaznam": t_prohlizec_zaznam, "prohlizec_stranka": t_prohlizec_stranka,
             "prohlizec_snimek": t_prohlizec_snimek, "prohlizec_klik": t_prohlizec_klik,
             "prohlizec_psat": t_prohlizec_psat, "prohlizec_otevrit": t_prohlizec_otevrit,
             "prohlizec_posun": t_prohlizec_posun}

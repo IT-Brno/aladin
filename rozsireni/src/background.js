@@ -66,9 +66,12 @@ if (B.contextMenus) {
 // Content script (sledovac.js) posílá, co člověk na kartě dělá; tady se to
 // doplní o karty a adresy a po dávkách odešle serveru (/gw/prohlizec/aktivita),
 // odkud to čte Claude (`prohlizec_aktivita`). Jen když je v panelu zapnuté
-// „Aladin vidí živě, co dělám“; banky, platby a anonymní okna se vynechávají.
+// „Aladin vidí živě, co dělám“, nebo „Nahrávat práci“ (pak se události ukládají
+// do prostoru přes /gw/prostor/volani → stranka_zaznam); banky, platby
+// a anonymní okna se vynechávají.
 const CITLIVE = /(^|\.)(airbank|csob|kb|moneta|fio|rb|raiffeisen|unicredit|mbank|creditas|equa|revolut|wise|paypal|gopay|stripe|comgate|thepay|gpwebpay|adyen|paysafe|trustpay|twisto|skippay)\.|ibanking|internetbanking|bankovnictvi|3dsecure|3ds\./i;
-const SL = {fronta: [], vidim: {}, timer: 0, zapnuto: false, kdyKarta: 0};
+const SL = {fronta: [], vidim: {}, timer: 0, zapnuto: false, sleduj: false, nahravam: false, kdyKarta: 0, zaznam: []};
+const ZAZNAM_MAX = 3000;      // co se nepovedlo odeslat (offline), čeká na příště
 
 function slOk(tab) {
   if (!tab || tab.incognito || !/^https?:/i.test(tab.url || '')) return false;
@@ -76,9 +79,11 @@ function slOk(tab) {
 }
 
 async function slNastaveni() {
-  const d = await B.storage.local.get(['sleduj', 'ucty', 'aktivni', 'prohlizecId']);
+  const d = await B.storage.local.get(['sleduj', 'nahravam', 'ucty', 'aktivni', 'prohlizecId']);
   const base = d.aktivni && d.ucty && d.ucty[d.aktivni] ? d.aktivni : Object.keys(d.ucty || {})[0];
-  SL.zapnuto = d.sleduj === true && !!base;
+  SL.sleduj = d.sleduj === true && !!base;
+  SL.nahravam = d.nahravam === true && !!base;
+  SL.zapnuto = SL.sleduj || SL.nahravam;
   return {base, token: base ? d.ucty[base].token : '', id: d.prohlizecId || ''};
 }
 
@@ -93,13 +98,31 @@ async function slPosli() {
   const vidim = Object.values(SL.vidim);
   SL.vidim = {};
   const n = await slNastaveni();
-  if (!SL.zapnuto || !n.token || (!udalosti.length && !vidim.length)) return;
-  try {
-    const res = await fetch(n.base + '/gw/prohlizec/aktivita', {method: 'POST', credentials: 'omit',
-      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + n.token},
-      body: JSON.stringify({prohlizec: {id: n.id, name: 'prohlížeč'}, udalosti, vidim})});
-    if (res.status === 401) await B.storage.local.set({sleduj: false});   // odhlášený → sledování se vypne
-  } catch (_) { /* offline — příště */ }
+  if (!SL.zapnuto || !n.token) return;
+  const hlavicky = {'Content-Type': 'application/json', Authorization: 'Bearer ' + n.token};
+  if (SL.sleduj && (udalosti.length || vidim.length)) {
+    try {
+      const res = await fetch(n.base + '/gw/prohlizec/aktivita', {method: 'POST', credentials: 'omit', headers: hlavicky,
+        body: JSON.stringify({prohlizec: {id: n.id, name: 'prohlížeč'}, udalosti, vidim})});
+      if (res.status === 401) await B.storage.local.set({sleduj: false, nahravam: false});   // odhlášený → vypnout
+    } catch (_) { /* offline — příště */ }
+  }
+  // Nahrávání práce: události (bez textu obrazovky) se ukládají do prostoru na disk.
+  if (SL.nahravam) {
+    SL.zaznam.push(...udalosti);
+    if (SL.zaznam.length > ZAZNAM_MAX) SL.zaznam = SL.zaznam.slice(-ZAZNAM_MAX);
+    if (!SL.zaznam.length) return;
+    const davka = SL.zaznam.splice(0, 300);
+    try {
+      const res = await fetch(n.base + '/gw/prostor/volani', {method: 'POST', credentials: 'omit', headers: hlavicky,
+        body: JSON.stringify({tool: 'stranka_zaznam', args: {udalosti: davka}})});
+      if (res.status === 401) { await B.storage.local.set({sleduj: false, nahravam: false}); return; }
+      if (!res.ok) throw new Error(String(res.status));
+      if (SL.zaznam.length) slPlanuj();
+    } catch (_) {
+      SL.zaznam.unshift(...davka);           // offline — zkusí se s další dávkou
+    }
+  }
 }
 
 async function slPridej(typ, co, tab) {
@@ -126,5 +149,5 @@ if (B.tabs) {
     if (zmena.status === 'complete' && SL.zapnuto) slPridej('adresa', 'otevřel stránku „' + (t.title || '') + '“ (' + (t.url || '').slice(0, 200) + ')', t);
   });
 }
-B.storage.onChanged.addListener((z) => { if (z.sleduj || z.ucty || z.aktivni) slNastaveni(); });
+B.storage.onChanged.addListener((z) => { if (z.sleduj || z.nahravam || z.ucty || z.aktivni) slNastaveni(); });
 slNastaveni();

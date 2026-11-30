@@ -19,6 +19,9 @@ vedle každé webové stránky:
 • Volitelně „Aladin vidí živě, co dělám“: po zapnutí v panelu Aladin průběžně vidí,
   co na stránce děláš (kliky, psaní, posun), a může ti radit krok za krokem. Výchozí
   stav je vypnuto; hesla, karty a kódy se nikdy neposílají.
+• Volitelně „Nahrávat práci“ (tlačítko ⏺): kliky, psaní a otevřené stránky se ukládají
+  do tvého prostoru po dnech (30 dní) a Aladin z nich na požádání udělá výtah, co jsi dělal.
+  Výchozí stav je vypnuto, během nahrávání svítí v panelu červená tečka.
 • Pravé tlačítko na textu: „Zeptat se Aladina…“. Zkratka Alt+Shift+A.
 • Bankovní a platební stránky se nikdy nepřikládají.
 
@@ -38,8 +41,8 @@ napíše zprávu, a zobrazit odpověď v bočním panelu.
 - **scripting** + **přístup k webům (`<all_urls>`)** — přečíst text, název a označený
   text aktuální stránky v okamžiku, kdy uživatel odešle zprávu.
 - **content script `sledovac.js` na stránkách http/https** — volitelné živé sledování
-  („Aladin vidí živě, co dělám“, výchozí stav vypnuto). Dokud ho uživatel v panelu nezapne,
-  skript nic nezaznamenává ani neposílá; v anonymních oknech a na bankovních a platebních
+  („Aladin vidí živě, co dělám“) a volitelné nahrávání práce („Nahrávat práci“), obojí výchozí
+  stav vypnuto. Dokud uživatel jedno z nich v panelu nezapne, skript nic nezaznamenává ani neposílá; v anonymních oknech a na bankovních a platebních
   stránkách neběží vůbec.
 - **activeTab**, **tabs** — zjistit, která karta je aktivní (název a adresa do panelu),
   a udělat screenshot viditelné části, když o něj uživatel klikne.
@@ -53,6 +56,8 @@ napíše zprávu, a zobrazit odpověď v bočním panelu.
   text, odeslání formuláře, otevřené stránky, viditelný text a text napsaný do běžných polí,
   nejvýš 200 znaků). Hesla, karty, PIN a jednorázové kódy nikdy. Server to drží jen v paměti
   nejvýš 30 minut.
+- Jen se zapnutým nahráváním práce: tytéž události bez textu obrazovky se ukládají do prostoru
+  uživatele na serveru po dnech a po 30 dnech se mažou (podklad pro výtah „co jsem dělal“).
 - Neprodává se, nepoužívá se k reklamě ani k posuzování úvěruschopnosti.
 - Posílá se jen na server Aladina, který si uživatel vybral při přihlášení (a odtud
   modelu Claude od Anthropicu jako součást konverzace).
@@ -70,7 +75,9 @@ a zpracovává je asistent Claude (Anthropic) jako součást konverzace. Když u
 zapne „Aladin vidí živě, co dělám“ (výchozí stav vypnuto), rozšíření průběžně posílá,
 co na aktivní kartě dělá (kliknutí, posun, označený text, odeslání formuláře, otevřené
 stránky, viditelný text a text napsaný do běžných polí, nejvýš 200 znaků); server to drží
-jen v paměti nejvýš 30 minut. Mimo živé sledování rozšíření nesbírá historii prohlížení
+jen v paměti nejvýš 30 minut. Když uživatel zapne „Nahrávat práci“ (výchozí stav vypnuto),
+ukládají se tytéž události bez textu obrazovky do jeho prostoru na serveru po dnech a po 30
+dnech se mažou; slouží k výtahu práce na žádost uživatele. Mimo živé sledování a nahrávání rozšíření nesbírá historii prohlížení
 a nic neposílá bez akce uživatele. Nepřikládá bankovní a platební stránky, nikdy neposílá
 hesla, čísla karet, PIN ani jednorázové kódy a neposílá data třetím stranám za účelem reklamy. Odhlášením
 v nastavení rozšíření se smaže uložený token. Kontakt: správce serveru Aladina.

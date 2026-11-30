@@ -1,7 +1,8 @@
 /* Aladin — živé sledování stránky (content script).
  *
  * Běží na každé stránce, ale nedělá nic, dokud člověk v panelu nezapne „Aladin
- * vidí živě, co dělám“ (storage.local.sleduj). Pak posílá background skriptu
+ * vidí živě, co dělám“ (storage.local.sleduj) nebo „Nahrávat práci“
+ * (storage.local.nahravam). Pak posílá background skriptu
  * krátké věty o tom, co člověk dělá (klik, psaní, posun, označený text,
  * odeslání formuláře) a co má právě na obrazovce (viditelný text). Ten je po
  * dávkách předá serveru, ze kterého je čte Claude (`prohlizec_aktivita`).
@@ -161,6 +162,15 @@
   document.addEventListener('visibilitychange', () => { if (zapnuto && document.visibilityState === 'visible') { vidimZmena = true; planuj(true); } });
   addEventListener('focus', () => { if (zapnuto) { vidimZmena = true; planuj(true); } });
 
-  Promise.resolve(B.storage.local.get('sleduj')).then((d) => sleduj(!!d && d.sleduj === true)).catch(() => {});
-  B.storage.onChanged.addListener((z) => { if (z.sleduj) sleduj(z.sleduj.newValue === true); });
+  // Zapnuté je to, když běží živé sledování nebo nahrávání práce (storage.local.nahravam).
+  const stav = {sleduj: false, nahravam: false};
+  const prepocitej = () => { const z = stav.sleduj || stav.nahravam; if (z !== zapnuto) sleduj(z); };
+  Promise.resolve(B.storage.local.get(['sleduj', 'nahravam'])).then((d) => {
+    stav.sleduj = !!d && d.sleduj === true; stav.nahravam = !!d && d.nahravam === true; prepocitej();
+  }).catch(() => {});
+  B.storage.onChanged.addListener((z) => {
+    if (z.sleduj) stav.sleduj = z.sleduj.newValue === true;
+    if (z.nahravam) stav.nahravam = z.nahravam.newValue === true;
+    if (z.sleduj || z.nahravam) prepocitej();
+  });
 })();

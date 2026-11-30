@@ -12,6 +12,7 @@
   <button class="chat-volba" id="chat-volba" type="button" title="Vybrat chat">
     <span id="chat-nazev">Nový chat</span><span class="caret">▾</span>
   </button>
+  <button class="ikona nahravat" id="nahravat" type="button" title="Nahrávat práci (kliky, psaní, stránky) — Aladin z toho pak udělá výtah">⏺</button>
   <button class="ikona" id="novy" type="button" title="Nový chat">＋</button>
   <button class="ikona" id="otevrit" type="button" title="Otevřít v Aladinovi">↗</button>
   <button class="ikona" id="nastaveni" type="button" title="Účty a nastavení">⚙</button>
@@ -47,6 +48,8 @@
   <p class="pozn">Jen dokud je tenhle panel otevřený. Banky, platební brány a stránky prohlížeče nikdy.</p>
   <label class="prepinac"><input type="checkbox" id="sleduj"> Aladin vidí živě, co dělám (kliky, psaní, posun, karty a co je na obrazovce)</label>
   <p class="pozn">Claude pak ví, co děláš v prohlížeči, i když mu nic nepíšeš. Posílá se to do tvého prostoru na serveru a drží se jen posledních 30 minut; po vypnutí se smaže. Hesla, čísla karet a kódy se neposílají, banky, platební brány a anonymní okna se nesledují vůbec. Dokud to nezapneš, nic se nesleduje.</p>
+  <label class="prepinac"><input type="checkbox" id="nahravam"> Nahrávat práci (Aladin pak udělá výtah, co jsem dělal)</label>
+  <p class="pozn">Kliky, psaní, otevřené stránky a přepnutí karet se ukládají do tvého prostoru na serveru, po dnech, a drží se 30 dní. Text obrazovky se neukládá. Hesla, čísla karet a kódy nikdy, banky, platební brány a anonymní okna se nenahrávají. Zapnout jde i tlačítkem ⏺ nahoře.</p>
   <label class="pole">Klikání a psaní na stránkách
     <select id="akce">
       <option value="ptat">Zeptat se mě pokaždé</option>
@@ -60,6 +63,9 @@
 <!-- Chat -->
 <main class="chat" id="chat" hidden>
   <div class="zpravy" id="zpravy" aria-live="polite"></div>
+  <div class="nahravani" id="nahravani" hidden><span class="rec"></span><span id="nahravani-text">Nahrávám práci</span>
+    <button type="button" class="chip" id="nahravani-vytah" title="Aladin udělá výtah z nahrané práce">Výtah</button>
+    <button type="button" class="chip" id="nahravani-stop" title="Ukončit nahrávání">Zastavit</button></div>
   <div class="most" id="most" hidden title="Aladin se může podívat na tvoje karty, text a kód stránek a udělat screenshot — jen ke čtení, jen dokud je panel otevřený. Vypnout jde v nastavení (⚙)."><span class="oko">👁</span><span id="most-text"></span></div>
   <div class="prace" id="prace" hidden><span class="tecka"></span><span id="prace-text">Aladin pracuje…</span></div>
 </main>
