@@ -19,7 +19,7 @@ import secrets
 import threading
 import time
 
-CTENI = frozenset({"karty", "stranka", "snimek"})
+CTENI = frozenset({"karty", "stranka", "snimek", "aktivita"})
 # Akce na stránce: rozšíření se před každou zeptá člověka (nebo podle jeho nastavení).
 AKCE = frozenset({"klik", "psat", "otevrit", "posun"})
 OPS = CTENI | AKCE
@@ -29,6 +29,16 @@ FORGET_AFTER = 6 * 3600
 MAX_QUEUE = 16
 TIMEOUT = 45                # rozšíření odpovídá hned; déle = panel se mezitím zavřel
 TIMEOUT_AKCE = 160          # u akce čeká rozšíření až dvě minuty na souhlas člověka
+
+# Živé sledování: rozšíření posílá, co člověk dělá (klik, psaní, posun, karty) a co
+# má právě na obrazovce. Brána drží jen posledních pár minut v paměti (po restartu
+# se ztratí) a Claude si je čte nástrojem `prohlizec_aktivita`.
+AKTIVITA_MAX = 600              # událostí na člověka
+AKTIVITA_STARI = 30 * 60        # starší se zapomenou
+AKTIVITA_TYPY = frozenset({"klik", "psani", "odeslani", "posun", "vyber", "karta", "adresa", "zaostreni"})
+AKTIVITA_ONLINE = 90            # tolik vteřin po poslední události se sledování bere jako živé
+VIDIM_MAX = 12                  # karet s popisem „co vidí"
+CEKEJ_MAX = 25
 
 _ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 
@@ -62,6 +72,7 @@ class Broker:
     def __init__(self):
         self._cond = threading.Condition()
         self.items = {}          # (uid, id) -> Prohlizec
+        self._akt = {}           # uid -> {"udalosti": [...], "dalsi": int, "vidim": {karta: {...}}, "kdy": float, "prohlizec": str}
         self._waiting = {}       # id úkolu -> {"event", "result", "uid", "pid"}
 
     # ── strana prohlížeče ────────────────────────────────────────────────────
@@ -115,6 +126,88 @@ class Broker:
             slot["event"].set()
             return True
 
+    # ── živé sledování ───────────────────────────────────────────────────────
+    def aktivita_pridej(self, uid, pid, jmeno, udalosti, vidim):
+        """Dávka z rozšíření: [{t, typ, co, url, title, karta}] a popis toho, co je na kartě vidět."""
+        now = time.time()
+        with self._cond:
+            a = self._akt.setdefault(uid, {"udalosti": [], "dalsi": 1, "vidim": {}, "kdy": 0.0, "prohlizec": ""})
+            n = 0
+            for e in (udalosti if isinstance(udalosti, list) else [])[:200]:
+                if not isinstance(e, dict) or e.get("typ") not in AKTIVITA_TYPY:
+                    continue
+                try:
+                    t = float(e.get("t") or now * 1000) / 1000.0
+                except (TypeError, ValueError):
+                    t = now
+                a["udalosti"].append({"id": a["dalsi"], "t": min(t, now), "typ": e["typ"],
+                                      "co": _text(e.get("co"), 400), "url": _text(e.get("url"), 300),
+                                      "title": _text(e.get("title"), 120), "karta": _text(e.get("karta"), 12)})
+                a["dalsi"] += 1
+                n += 1
+            if len(a["udalosti"]) > AKTIVITA_MAX:
+                a["udalosti"] = a["udalosti"][-AKTIVITA_MAX:]
+            for v in (vidim if isinstance(vidim, list) else [])[:VIDIM_MAX]:
+                if isinstance(v, dict) and v.get("karta") not in (None, ""):
+                    a["vidim"][_text(v["karta"], 12)] = {
+                        "t": now, "url": _text(v.get("url"), 300), "title": _text(v.get("title"), 120),
+                        "text": _text(v.get("text"), 2500), "posun": _text(v.get("posun"), 40),
+                        "aktivni": bool(v.get("aktivni"))}
+                    n += 1
+            while len(a["vidim"]) > VIDIM_MAX:
+                a["vidim"].pop(next(iter(a["vidim"])))
+            if n:
+                a["kdy"] = now
+                a["prohlizec"] = _text(jmeno, 80) or a["prohlizec"] or "prohlížeč"
+                self._cond.notify_all()
+        return n
+
+    def aktivita_konec(self, uid):
+        """Člověk sledování vypnul — co se o něm nasbíralo, jde pryč."""
+        with self._cond:
+            return self._akt.pop(uid, None) is not None
+
+    def aktivita(self, uid, args):
+        """Co člověk dělá: události od `za` (id), případně počkat na novou, a co má na kartách vidět."""
+        args = args if isinstance(args, dict) else {}
+        try:
+            za = int(args.get("za") or 0)
+        except (TypeError, ValueError):
+            za = 0
+        try:
+            kolik = max(1, min(int(args.get("kolik") or 40), 200))
+        except (TypeError, ValueError):
+            kolik = 40
+        try:
+            cekej = max(0.0, min(float(args.get("cekej_s") or 0), CEKEJ_MAX))
+        except (TypeError, ValueError):
+            cekej = 0.0
+        deadline = time.time() + cekej
+        with self._cond:
+            while True:
+                a = self._akt.get(uid)
+                now = time.time()
+                if a:
+                    a["udalosti"] = [e for e in a["udalosti"] if now - e["t"] < AKTIVITA_STARI]
+                nove = [e for e in (a["udalosti"] if a else []) if e["id"] > za]
+                if nove or now >= deadline:
+                    break
+                self._cond.wait(min(deadline - now, 5.0))
+            if not a or not (a["udalosti"] or a["vidim"]):
+                return {"ok": False, "error": (
+                    "Z prohlížeče žádná aktivita nechodí. Uživatel musí mít v rozšíření Aladin zapnuté "
+                    "„Aladin vidí živě, co dělám“ (Nastavení rozšíření) a být přihlášený k tomuhle serveru.")}
+            now = time.time()
+            nove = nove[-kolik:]
+            vidim = [dict(v, karta=k, stari=int(now - v["t"])) for k, v in a["vidim"].items()
+                     if now - v["t"] < AKTIVITA_STARI]
+            vidim.sort(key=lambda v: (not v["aktivni"], v["stari"]))
+            return {"ok": True, "prohlizec": a["prohlizec"], "result": {
+                "udalosti": [dict(e, pred=int(now - e["t"])) for e in nove],
+                "za": a["udalosti"][-1]["id"] if a["udalosti"] else za,
+                "vidim": vidim, "ticho_s": int(now - a["kdy"]) if a["kdy"] else None,
+                "zive": bool(a["kdy"]) and now - a["kdy"] < AKTIVITA_ONLINE}}
+
     # ── strana prostoru ──────────────────────────────────────────────────────
     def list(self, uid):
         now = time.time()
@@ -127,6 +220,8 @@ class Broker:
         if op not in OPS:
             return {"ok": False, "error": f"Neznámý úkol pro prohlížeč {op!r}."}
         args = args if isinstance(args, dict) else {}
+        if op == "aktivita":                # z paměti brány, prohlížeč se neptá
+            return self.aktivita(uid, args)
         now = time.time()
         with self._cond:
             p, error = self._pick(uid, _text(target, 80), now)

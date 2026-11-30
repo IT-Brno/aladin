@@ -61,3 +61,70 @@ if (B.contextMenus) {
     B.storage.local.set({ceka});
   });
 }
+
+// ── Živé sledování ───────────────────────────────────────────────────────────
+// Content script (sledovac.js) posílá, co člověk na kartě dělá; tady se to
+// doplní o karty a adresy a po dávkách odešle serveru (/gw/prohlizec/aktivita),
+// odkud to čte Claude (`prohlizec_aktivita`). Jen když je v panelu zapnuté
+// „Aladin vidí živě, co dělám“; banky, platby a anonymní okna se vynechávají.
+const CITLIVE = /(^|\.)(airbank|csob|kb|moneta|fio|rb|raiffeisen|unicredit|mbank|creditas|equa|revolut|wise|paypal|gopay|stripe|comgate|thepay|gpwebpay|adyen|paysafe|trustpay|twisto|skippay)\.|ibanking|internetbanking|bankovnictvi|3dsecure|3ds\./i;
+const SL = {fronta: [], vidim: {}, timer: 0, zapnuto: false, kdyKarta: 0};
+
+function slOk(tab) {
+  if (!tab || tab.incognito || !/^https?:/i.test(tab.url || '')) return false;
+  try { return !CITLIVE.test(new URL(tab.url).hostname); } catch (_) { return false; }
+}
+
+async function slNastaveni() {
+  const d = await B.storage.local.get(['sleduj', 'ucty', 'aktivni', 'prohlizecId']);
+  const base = d.aktivni && d.ucty && d.ucty[d.aktivni] ? d.aktivni : Object.keys(d.ucty || {})[0];
+  SL.zapnuto = d.sleduj === true && !!base;
+  return {base, token: base ? d.ucty[base].token : '', id: d.prohlizecId || ''};
+}
+
+function slPlanuj() {
+  if (SL.timer) return;
+  SL.timer = setTimeout(slPosli, 1500);
+}
+
+async function slPosli() {
+  SL.timer = 0;
+  const udalosti = SL.fronta.splice(0, 200);
+  const vidim = Object.values(SL.vidim);
+  SL.vidim = {};
+  const n = await slNastaveni();
+  if (!SL.zapnuto || !n.token || (!udalosti.length && !vidim.length)) return;
+  try {
+    const res = await fetch(n.base + '/gw/prohlizec/aktivita', {method: 'POST', credentials: 'omit',
+      headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + n.token},
+      body: JSON.stringify({prohlizec: {id: n.id, name: 'prohlížeč'}, udalosti, vidim})});
+    if (res.status === 401) await B.storage.local.set({sleduj: false});   // odhlášený → sledování se vypne
+  } catch (_) { /* offline — příště */ }
+}
+
+async function slPridej(typ, co, tab) {
+  if (!SL.zapnuto || !slOk(tab)) return;
+  SL.fronta.push({t: Date.now(), typ, co, url: (tab.url || '').slice(0, 300), title: (tab.title || '').slice(0, 120), karta: tab.id});
+  slPlanuj();
+}
+
+B.runtime.onMessage.addListener((m, odesilatel) => {
+  if (!m || m.aladin !== 'sledovani' || !odesilatel || !odesilatel.tab) return;
+  const tab = odesilatel.tab;
+  if (!SL.zapnuto || !slOk(tab)) return;
+  for (const e of m.udalosti || []) SL.fronta.push(Object.assign({}, e, {karta: tab.id}));
+  if (m.vidim) SL.vidim[tab.id] = Object.assign({}, m.vidim, {karta: tab.id});
+  slPlanuj();
+});
+
+if (B.tabs) {
+  B.tabs.onActivated.addListener(async (i) => {
+    await slNastaveni();
+    try { const t = await B.tabs.get(i.tabId); slPridej('karta', 'přepnul na kartu „' + (t.title || t.url || '') + '“', t); } catch (_) { /* zavřená */ }
+  });
+  B.tabs.onUpdated.addListener((id, zmena, t) => {
+    if (zmena.status === 'complete' && SL.zapnuto) slPridej('adresa', 'otevřel stránku „' + (t.title || '') + '“ (' + (t.url || '').slice(0, 200) + ')', t);
+  });
+}
+B.storage.onChanged.addListener((z) => { if (z.sleduj || z.ucty || z.aktivni) slNastaveni(); });
+slNastaveni();

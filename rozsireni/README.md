@@ -23,6 +23,15 @@ a text stránky. Na kliknutí i screenshot.
   a `prohlizec_snimek`. Panel se ptá brány (`/gw/prohlizec/poll`, gateway/prohlizece.py)
   a odpovídá. Jen ke čtení; banky, platby a stránky prohlížeče nikdy. Vypíná se v ⚙.
 
+- **Aladin vidí živě, co děláš** (od 0.6.0, vypnuté, dokud ho člověk nezapne v ⚙): skript
+  na stránkách (`sledovac.js`) zaznamenává kliky, psaní do polí, posun, označený text, odeslání
+  formulářů a viditelný text stránky; `background.js` k tomu přidá přepínání karet a adresy a po
+  dávkách je posílá bráně (`/gw/prohlizec/aktivita`). Brána drží posledních 30 minut v paměti
+  a Claude je čte nástrojem `prohlizec_aktivita` (`za` = jen novinky, `cekej_s` = počkat na další
+  dění) — **i bez zprávy od člověka**; při „sleduj mě“ ho volá v cyklu. Nikdy: banky a platební
+  brány, anonymní okna, pole na heslo, čísla karet, jednorázové kódy (pošle se jen, že je
+  člověk vyplňuje). Vypnutí smaže data i na serveru.
+
 ## Sestavení
 
     ./build.sh            # → dist/aladin-chrome-edge.zip, aladin-opera.zip, aladin-firefox.zip, safari-zdroj/

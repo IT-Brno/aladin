@@ -1417,6 +1417,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"proud": False, "error": str(exc)})
                 return self._json({"proud": False, "error": "Předčítání není zapnuté — vyber hlas v Nastavení → Hlas."})
             try:
+                if name == "hlas-zeton":
+                    # Živý hovor: jednorázový token, s nímž se prohlížeč připojí k živému přepisu.
+                    return self._json({"token": eleven.zeton_zive()})
                 if name == "hlas-prepis":
                     # Nahrávka z prohlížeče (webm/ogg/mp4, starší okno WAV) → ElevenLabs.
                     data = base64.b64decode(str(payload.get("audio") or payload.get("wav") or ""),

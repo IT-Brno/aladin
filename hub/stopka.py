@@ -30,6 +30,9 @@ from . import core
 
 TTL = 60            # jak dlouho platí odpověď brány (dotaz chodí s každou zprávou)
 HOOK = "stopka_hook.py"
+# Před každou zprávou přidá Claudovi, co člověk právě dělá v prohlížeči (živé sledování
+# rozšíření Aladin, tools/prohlizec_hook.py) — jen když to má člověk zapnuté.
+HOOK_PROHLIZEC = "prohlizec_hook.py"
 
 _lock = threading.Lock()
 _cache = {"t": 0.0, "data": None}
@@ -95,13 +98,14 @@ def pri_startu():
     """V prostoru na serveru zapojí hook, který stopku hlídá i v terminálu."""
     if not core.on_gateway() or not os.environ.get("HUB_POCITAC_URL"):
         return
-    try:
-        _zapoj_hook()
-    except Exception as exc:
-        core.log_error("stopka: hook se nepodařilo zapojit", exc)
+    for hook in (HOOK, HOOK_PROHLIZEC):
+        try:
+            _zapoj_hook(hook)
+        except Exception as exc:
+            core.log_error(f"stopka: hook {hook} se nepodařilo zapojit", exc)
 
 
-def _zapoj_hook():
+def _zapoj_hook(HOOK=HOOK):
     """UserPromptSubmit do ~/.claude/settings.json — vedle hooků, které tam
     člověk má (nic nenahrazuje). Soubor, který nejde přečíst, se nechá být.
     Volá se při každém startu prostoru, takže smazaný hook se vrátí."""
@@ -146,4 +150,4 @@ def _zapoj_hook():
         json.dump(data, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
     os.replace(tmp, path)
-    core.log("stopka: hook pro limit spotřeby zapojen")
+    core.log(f"hook {HOOK} zapojen")

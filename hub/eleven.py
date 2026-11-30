@@ -327,6 +327,22 @@ def prepis(data):
     return str(out.get("text") or "").strip()
 
 
+def zeton_zive():
+    """Jednorázový token na živý přepis (WebSocket ElevenLabs, scribe_v2_realtime).
+
+    Prohlížeč se s ním připojí přímo k ElevenLabs a hlas posílá po kouscích
+    během mluvení — klíč člověka tak z hubu neodchází, token platí 15 minut
+    a po prvním připojení se spotřebuje."""
+    key = _key()
+    if not key:
+        raise RuntimeError("ElevenLabs není napojený — napoj ho v Nastavení → Hlas.")
+    code, data = _request(key, "POST", "/v1/single-use-token/realtime_scribe", body={})
+    token = str((data or {}).get("token") or "") if code == 200 else ""
+    if not token:
+        raise RuntimeError(explain(code, data if isinstance(data, dict) else {}))
+    return token
+
+
 # ── řeč proudem (předčítání bez čekání) ──────────────────────────────────────
 # Prohlížeč dostane jen krátké id (POST hlas-pripravit) a zvuk si stáhne jako
 # obyčejný <audio src> — přehrávat začne s prvními bajty, ještě než ElevenLabs

@@ -61,12 +61,13 @@ const S = {
 };
 
 async function nacti() {
-  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'prohlizecId', 'akce']);
+  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'sleduj', 'prohlizecId', 'akce']);
   S.ucty = d.ucty || {};
   S.aktivni = d.aktivni && S.ucty[d.aktivni] ? d.aktivni : (Object.keys(S.ucty)[0] || '');
   S.chaty = d.chaty || {};
   S.autoStranka = d.autoStranka !== false;
   S.nahlizet = d.nahlizet !== false;
+  S.sleduj = d.sleduj === true;          // živé sledování je vždycky jen na výslovné zapnutí
   S.akce = ['ptat', 'vzdy', 'nikdy'].includes(d.akce) ? d.akce : 'ptat';
   S.prohlizecId = d.prohlizecId || '';
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(S.prohlizecId)) {
@@ -78,7 +79,7 @@ async function nacti() {
 }
 function uloz() {
   return B.storage.local.set({ucty: S.ucty, aktivni: S.aktivni, chaty: S.chaty, autoStranka: S.autoStranka,
-                              nahlizet: S.nahlizet, akce: S.akce});
+                              nahlizet: S.nahlizet, sleduj: S.sleduj, akce: S.akce});
 }
 const ucet = () => S.ucty[S.aktivni] || null;
 const chatId = () => S.chaty[S.aktivni] || '';
@@ -577,6 +578,7 @@ function vykresliUcty() {
   box.replaceChildren(...uzly);
   $('auto-stranka').checked = S.autoStranka;
   $('nahlizet').checked = S.nahlizet;
+  $('sleduj').checked = S.sleduj;
   $('akce').value = S.akce;
 }
 
@@ -689,6 +691,15 @@ function propoj() {
   $('pridat-ucet').onclick = () => zobraz('prihlaseni');
   $('auto-stranka').onchange = async (ev) => { S.autoStranka = ev.target.checked; await uloz(); };
   $('nahlizet').onchange = async (ev) => { S.nahlizet = ev.target.checked; await uloz(); mostOznam(); };
+  $('sleduj').onchange = async (ev) => {
+    S.sleduj = ev.target.checked;
+    await uloz();
+    if (!S.sleduj) {                    // co se nasbíralo, jde pryč i ze serveru
+      const u = ucet();
+      if (u) { try { await gw(S.aktivni, '/gw/prohlizec/aktivita', {method: 'POST', token: u.token, body: {konec: true}}); } catch (_) { /* offline */ } }
+    }
+    mostOznam(S.sleduj ? 'Aladin teď vidí živě, co děláš v prohlížeči' : 'Živé sledování je vypnuté');
+  };
   $('akce').onchange = async (ev) => { S.akce = ev.target.value; S.akceDo = 0; await uloz(); };
   addEventListener('pagehide', mostSbohem);
   $('server-form').onsubmit = (ev) => { ev.preventDefault(); prihlasit($('server-url').value); };

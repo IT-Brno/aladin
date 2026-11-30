@@ -1172,6 +1172,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._prohlizec_poll(method)
             if route == "/gw/prohlizec/vysledek":
                 return self._prohlizec_reply(method)
+            if route == "/gw/prohlizec/aktivita":
+                return self._prohlizec_aktivita(method)
             if route == "/gw/prostor/volani":
                 return self._prostor_volani(method)
             if route == "/gw/pocitac/ukol":
@@ -3473,6 +3475,22 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         except OSError:
             broker.requeue(user["id"], info.get("id"), tasks)
             raise
+
+    def _prohlizec_aktivita(self, method):
+        """Živé sledování: rozšíření posílá, co člověk dělá a co vidí (gateway/prohlizece.py)."""
+        if method != "POST":
+            return self._json({"error": "Jen POST."}, 405)
+        user = self._bearer()
+        if not user:
+            return self._json({"error": "Neplatný token."}, 401)
+        form = self._read_form()
+        broker = self.server.prohlizece
+        if form.get("konec") is True:
+            return self._json({"ok": broker.aktivita_konec(user["id"])})
+        info = form.get("prohlizec") if isinstance(form.get("prohlizec"), dict) else {}
+        n = broker.aktivita_pridej(user["id"], str(info.get("id") or ""), info.get("name"),
+                                   form.get("udalosti"), form.get("vidim"))
+        return self._json({"ok": True, "prijato": n})
 
     def _prohlizec_reply(self, method):
         if method != "POST":

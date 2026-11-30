@@ -517,6 +517,7 @@
     clearInterval(h.hlidac);
     h.hlidac = null;
     if (h.rec) { try { h.rec.zrusit(); } catch (_) { /* nic */ } h.rec = null; }
+    if (h.zive) { const z = h.zive; h.zive = null; ziveKonec(z); }
     stopVse();
     hovorFaze('', '');
     document.removeEventListener('keydown', hovorEsc, true);
@@ -590,7 +591,7 @@
   /* Hlídač fáze „odpověď“: znovu poslouchat, až Claude doběhl a dočetlo se. */
   function hovorHlidej() {
     const h = hovorStav;
-    if (!h.on || h.faze !== 'odpoved') return;
+    if (!h.on || h.zive || h.faze !== 'odpoved') return;
     const pracuje = !!(h.opts.pracuje && h.opts.pracuje());
     if (pracuje) { h.pracovalo = true; return; }
     const ted = Date.now();
@@ -602,6 +603,221 @@
     if (ted - h.klidOd < 1200) return;
     h.klidOd = 0;
     hovorPoslouchej();
+  }
+
+
+  /* ── živý hovor ──────────────────────────────────────────────────────────
+     Mikrofon je zapnutý celou dobu a hlas jde po 100 ms kouscích rovnou do
+     živého přepisu ElevenLabs (scribe_v2_realtime, WebSocket). Text se píše
+     do pole za chodu a po krátké pauze (VAD) se pošle Claudovi — žádné
+     „nahrát → nahrát → odeslat“. Claude odpovídá a čte nahlas a mezitím se
+     dál poslouchá: když začneš mluvit do řeči, čtení se přeruší a zpráva
+     počká ve frontě, dokud Claude nedopracuje. Když živý přepis nejde
+     (starší tarif, firewall), hovor přejde na původní režim po větách. */
+  const ZIVE_WS = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
+  const ZIVE_TICHO_S = 0.8;            // pauza, po které se věta uzavře a pošle
+  const ZIVE_PRAH_PRERUSENI = 0.16;    // úroveň hlasu, která přeruší Claudovo čtení
+  const ZIVE_BEZ_RECI_S = 600;         // 10 min ticha a nečinný Claude → konec hovoru
+
+  async function ziveMikrofon(naPcm, naUroven) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+    const AC = global.AudioContext || global.webkitAudioContext;
+    const ctx = new AC();
+    if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+    const src = ctx.createMediaStreamSource(stream);
+    const krok = ctx.sampleRate / 16000;
+    let zbytek = new Float32Array(0);
+    let davka = new Int16Array(0);
+
+    // Float z mikrofonu (44,1/48 kHz) → 16 kHz Int16, po kouscích 100 ms.
+    const zpracuj = (chunk) => {
+      let sum = 0;
+      for (let i = 0; i < chunk.length; i += 4) sum += chunk[i] * chunk[i];
+      naUroven(Math.min(1, Math.sqrt(sum / Math.max(1, chunk.length / 4)) * 10), chunk.length / ctx.sampleRate * 1000);
+      const all = new Float32Array(zbytek.length + chunk.length);
+      all.set(zbytek); all.set(chunk, zbytek.length);
+      const n = Math.floor(all.length / krok);
+      const out = new Int16Array(n);
+      for (let i = 0; i < n; i++) {
+        const a = Math.floor(i * krok), b = Math.min(all.length, Math.max(a + 1, Math.floor((i + 1) * krok)));
+        let s = 0;
+        for (let j = a; j < b; j++) s += all[j];
+        out[i] = Math.max(-1, Math.min(1, s / (b - a))) * 32767;
+      }
+      zbytek = all.subarray(Math.floor(n * krok));
+      const nova = new Int16Array(davka.length + n);
+      nova.set(davka); nova.set(out, davka.length);
+      davka = nova;
+      while (davka.length >= 1600) {
+        naPcm(davka.slice(0, 1600));
+        davka = davka.slice(1600);
+      }
+    };
+
+    let uzel = null, ticho = null, url = null;
+    try {
+      const kod = 'class S extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];' +
+        'if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor("hlas-sber",S)';
+      url = URL.createObjectURL(new Blob([kod], {type: 'text/javascript'}));
+      await ctx.audioWorklet.addModule(url);
+      uzel = new AudioWorkletNode(ctx, 'hlas-sber');
+      uzel.port.onmessage = (ev) => zpracuj(ev.data);
+      src.connect(uzel);
+    } catch (_) {
+      // Starší prohlížeč bez AudioWorklet.
+      uzel = ctx.createScriptProcessor(4096, 1, 1);
+      uzel.onaudioprocess = (ev) => zpracuj(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      src.connect(uzel);
+      ticho = ctx.createGain();
+      ticho.gain.value = 0;
+      uzel.connect(ticho);
+      ticho.connect(ctx.destination);
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+    return {
+      zrusit: () => {
+        try { if (uzel) uzel.disconnect(); } catch (_) { /* už je */ }
+        try { src.disconnect(); } catch (_) { /* už je */ }
+        stream.getTracks().forEach((t) => t.stop());
+        ctx.close().catch(() => {});
+      },
+    };
+  }
+
+  async function ziveSpoj(z) {
+    const o = await io.api('hlas-zeton', {});
+    if (!o || !o.token) throw new Error((o && o.error) || 'Živý přepis není k dispozici.');
+    const q = new URLSearchParams({
+      model_id: 'scribe_v2_realtime', token: o.token, language_code: 'cs',
+      audio_format: 'pcm_16000', commit_strategy: 'vad',
+      vad_silence_threshold_secs: String(ZIVE_TICHO_S), keepalive_interval_ms: '5000'});
+    return new Promise((hotovo, selhalo) => {
+      const ws = new WebSocket(ZIVE_WS + '?' + q.toString());
+      let pripraveno = false;
+      const limit = setTimeout(() => { if (!pripraveno) { try { ws.close(); } catch (_) { /* nic */ } selhalo(new Error('Živý přepis neodpovídá.')); } }, 8000);
+      ws.onmessage = (ev) => {
+        let m;
+        try { m = JSON.parse(ev.data); } catch (_) { return; }
+        const typ = String(m.message_type || '');
+        if (typ === 'session_started') { pripraveno = true; clearTimeout(limit); hotovo(ws); return; }
+        if (/error/i.test(typ)) {
+          console.warn('hlas: živý přepis:', m);
+          if (!pripraveno) { clearTimeout(limit); selhalo(new Error(String(m.error || typ))); }
+          return;
+        }
+        ziveZprava(z, typ, m);
+      };
+      ws.onerror = () => { if (!pripraveno) { clearTimeout(limit); selhalo(new Error('Živý přepis se nepodařilo spojit.')); } };
+      ws.onclose = () => { clearTimeout(limit); if (!pripraveno) selhalo(new Error('Živý přepis se zavřel.')); else ziveZavreno(z, ws); };
+    });
+  }
+
+  function ziveKonec(z) {
+    z.konec = true;
+    clearInterval(z.hlidac);
+    try { z.mic && z.mic.zrusit(); } catch (_) { /* nic */ }
+    try { z.ws && z.ws.close(); } catch (_) { /* nic */ }
+    if (z.input) z.input.value = z.puvodniText || '';
+  }
+
+  /* Spojení spadlo za hovoru (token je jednorázový → nový, pak znovu). */
+  async function ziveZavreno(z, ws) {
+    const h = hovorStav;
+    if (z.konec || h.zive !== z || z.ws !== ws) return;
+    z.ws = null;
+    for (let i = 0; i < 3 && !z.konec && h.zive === z; i++) {
+      try {
+        z.ws = await ziveSpoj(z);
+        return;
+      } catch (_) { await new Promise((r) => setTimeout(r, 800 * (i + 1))); }
+    }
+    if (!z.konec && h.on) {
+      if (h.opts.notice) h.opts.notice('Živý hovor se přerušil (spojení s ElevenLabs). Spusť ho znovu.');
+      hovorKonec();
+    }
+  }
+
+  function ziveZprava(z, typ, m) {
+    const h = hovorStav;
+    if (z.konec || h.zive !== z) return;
+    const text = String(m.text || '').trim();
+    if (typ === 'partial_transcript') {
+      if (!text) return;
+      z.rec = Date.now();
+      // Mluví Claude a člověk mu skáče do řeči → čtení se přeruší.
+      if (z.preruseno === false && z.hlasite >= 250 && Date.now() - z.hlasiteOd < 1500) { z.preruseno = true; stopVse(); }
+      if (h.input) h.input.value = text;
+      return;
+    }
+    if (typ !== 'committed_transcript' && typ !== 'committed_transcript_with_timestamps') return;
+    if (h.input) h.input.value = '';
+    if (!text) return;
+    // Zbytek Claudova vlastního hlasu z reproduktorů (ozvěna) se neposílá.
+    if (z.hraje && z.preruseno !== true) return;
+    z.preruseno = null;
+    z.posledni = Date.now();
+    try { h.opts.odeslat(text); } catch (err) {
+      if (h.opts.notice) h.opts.notice(chyba('Zprávu se nepodařilo odeslat', err));
+    }
+  }
+
+  function ziveHlidej() {
+    const h = hovorStav;
+    const z = h.zive;
+    if (!h.on || !z) return;
+    const pracuje = !!(h.opts.pracuje && h.opts.pracuje());
+    const mluvi = !!(hraje || fronta.length);
+    if (mluvi && !z.hraje) { z.preruseno = false; z.hlasite = 0; }
+    if (!mluvi && z.hraje) z.preruseno = null;
+    z.hraje = mluvi;
+    const f = (pracuje || mluvi) ? 'odpoved' : 'posloucha';
+    if (f !== h.faze) {
+      hovorFaze(f, f === 'odpoved' ? 'Hovor: Claude odpovídá — můžeš mluvit do řeči (Esc ukončí)'
+                                    : 'Hovor: mluv kdykoli, Claude poslouchá (Esc ukončí)');
+    }
+    if (pracuje || mluvi) z.posledni = Date.now();
+    if (Date.now() - z.posledni > ZIVE_BEZ_RECI_S * 1000) {
+      hovorKonec();
+      if (h.opts.notice) h.opts.notice('Hovor jsem ukončil — dlouho nikdo nemluvil.');
+    }
+  }
+
+  /* Rozjede živý hovor. Vrací false, když nejde (pak se použije hovor po větách). */
+  async function hovorZive() {
+    const h = hovorStav;
+    const z = {ws: null, mic: null, input: h.input, puvodniText: h.input.value, konec: false,
+               hraje: false, preruseno: null, hlasite: 0, hlasiteOd: 0, posledni: Date.now(), rec: 0, hlidac: null};
+    try {
+      z.ws = await ziveSpoj(z);
+      z.mic = await ziveMikrofon((pcm) => {
+        const ws = z.ws;
+        if (!ws || ws.readyState !== 1) return;
+        let bin = '';
+        const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        ws.send(JSON.stringify({message_type: 'input_audio_chunk', audio_base_64: btoa(bin),
+                                commit: false, sample_rate: 16000}));
+      }, (u, ms) => {
+        if (h.btn) h.btn.style.setProperty('--uroven', u.toFixed(2));
+        if (u > ZIVE_PRAH_PRERUSENI) { z.hlasite += ms; z.hlasiteOd = Date.now(); }
+      });
+    } catch (err) {
+      ziveKonec(z);
+      if (err && err.name === 'NotAllowedError') {
+        hovorKonec();
+        if (h.opts.notice) h.opts.notice('Mikrofon není povolený — povol ho prohlížeči pro tuhle stránku.');
+        return true;                    // chyba mikrofonu se nezkouší obejít druhým režimem
+      }
+      console.warn('hlas: živý hovor nejde, přecházím na hovor po větách:', err);
+      return false;
+    }
+    if (!h.on) { ziveKonec(z); return true; }
+    h.zive = z;
+    z.hlidac = setInterval(ziveHlidej, 250);
+    hovorFaze('posloucha', 'Hovor: mluv kdykoli, Claude poslouchá (Esc ukončí)');
+    return true;
   }
 
   /* Tlačítko se sluchátky vedle mikrofonu. opts: {odeslat(text), pracuje(), notice}. */
@@ -621,7 +837,9 @@
       stopVse();
       document.addEventListener('keydown', hovorEsc, true);
       h.hlidac = setInterval(hovorHlidej, 300);
-      hovorPoslouchej();
+      h.zive = null;
+      hovorFaze('prepis', 'Hovor: připojuju…');
+      hovorZive().then((ok) => { if (!ok && h.on && h.btn === btn) hovorPoslouchej(); });
     });
   }
 
