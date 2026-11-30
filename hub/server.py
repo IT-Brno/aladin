@@ -3133,6 +3133,7 @@ def start():
     prohlizec.CHATY = lambda: {sid: (getattr(s, "chat_id", "") or "") for sid, s in HUB.sessions.items()
                                if not getattr(s, "exited", False)}
     threading.Thread(target=prohlizec.migruj, args=(core.log,), daemon=True).start()
+    threading.Thread(target=prohlizec.povol_nastroje, args=(core.log,), daemon=True).start()
     # Co se stáhne ve vestavěném prohlížeči, jde do ~/Stažené a okna to nabídnou.
     stazene.spust(HUB.broadcast)
     fronta.spust()

@@ -1829,6 +1829,59 @@ def registrace():
     return "most" if "playwright_bridge" in text else "jine"
 
 
+POVOLENI = "mcp__playwright"       # všechny nástroje napojení `playwright` (vestavěný prohlížeč Aladina)
+
+
+def povol_nastroje(log=lambda *a: None):
+    """Jednou po aktualizaci: nástroje vestavěného prohlížeče (otevřít stránku nebo
+    PDF, kliknout, napsat…) se Claudovi povolí natrvalo, ať se v každém chatu
+    neptá znovu a znovu („Povolit mi otevření PDF v prohlížeči?“).
+
+    Zapíše se do uživatelského settings.json (permissions.allow), ostatní
+    nastavení zůstanou, jak jsou. Značka `hub-povoleni-prohlizec` zajistí, že se
+    to stane jen jednou — kdo si povolení pak sám odebere, tomu se nevrací.
+    Nečitelný settings.json (např. s komentáři) se nechá být. Nikdy nespadne."""
+    try:
+        znacka = os.path.join(claude_dir(), "hub-povoleni-prohlizec")
+        if os.path.exists(znacka):
+            return False
+        cesta = os.path.join(claude_dir(), "settings.json")
+        nastaveni = {}
+        if os.path.exists(cesta):
+            with open(cesta, encoding="utf-8") as fh:
+                nastaveni = json.load(fh)
+            if not isinstance(nastaveni, dict):
+                return False
+        povoleni = nastaveni.get("permissions")
+        if povoleni is None:
+            povoleni = nastaveni["permissions"] = {}
+        if not isinstance(povoleni, dict):
+            return False
+        allow = povoleni.get("allow")
+        if allow is None:
+            allow = povoleni["allow"] = []
+        if not isinstance(allow, list):
+            return False
+        if not any(isinstance(x, str) and (x == POVOLENI or x.startswith(POVOLENI + "__")) for x in allow):
+            allow.append(POVOLENI)
+            os.makedirs(claude_dir(), exist_ok=True)
+            tmp = cesta + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(nastaveni, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+            os.replace(tmp, cesta)
+            log("prohlížeč: nástroje povoleny v settings.json (permissions.allow: %s)" % POVOLENI)
+        with open(znacka, "w", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M\n"))
+        return True
+    except (OSError, ValueError) as exc:
+        try:
+            log("prohlížeč: povolení nástrojů se nepodařilo zapsat (%s)" % exc, "warn")
+        except Exception:
+            pass
+        return False
+
+
 def migruj(log=lambda *a: None):
     """Jednou po aktualizaci: Playwright MCP zaregistrovaný po staru (vlastní
     neviditelný prohlížeč) se přepne na most, ať je prohlížeč vidět v appce.
