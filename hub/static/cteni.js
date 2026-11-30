@@ -1541,10 +1541,18 @@
     }
 
     function naKonec() {
-      if (prace) mount.appendChild(prace);
-      mount.appendChild(pozadi);
-      mount.appendChild(ulohy);
-      mount.appendChild(fronta);
+      /* Přesunout jen tehdy, když řádky nejsou na konci v tomhle pořadí. appendChild
+         prvku, který už tam je, ho vyjme a vloží znovu — a to se při práci Clauda
+         dělo 4× za vteřinu: každé vložení zneplatnilo styly celé konverzace
+         (změřeno: ~25 % jádra v okně Electronu). */
+      const poradi = prace ? [prace, pozadi, ulohy, fronta] : [pozadi, ulohy, fronta];
+      const konec = mount.children;
+      let ok = konec.length >= poradi.length;
+      for (let i = 0; ok && i < poradi.length; i++) {
+        ok = konec[konec.length - poradi.length + i] === poradi[i];
+      }
+      if (ok) return;
+      for (const el of poradi) mount.appendChild(el);
     }
 
     /* ── náhled souboru u čtení, úpravy a zápisu ───────────────────────────

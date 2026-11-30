@@ -5277,7 +5277,10 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
   pane.appendChild(dolu);
   const hlidejDno = () => {
     const b = term.buffer.active;
-    dolu.hidden = b.baseY - b.viewportY < term.rows / 2;
+    // Jen při změně: i zápis stejné hodnoty atributu `hidden` zneplatní styly
+    // a při výpisu Claude Code (~20× za vteřinu) to bylo okno zbytečně zatěžovalo.
+    const skryt = b.baseY - b.viewportY < term.rows / 2;
+    if (dolu.hidden !== skryt) dolu.hidden = skryt;
   };
   term.onScroll(hlidejDno);
   term.onWriteParsed(hlidejDno);   // výpis přibývá, i když se kouká výš
