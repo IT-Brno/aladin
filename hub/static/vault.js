@@ -645,6 +645,12 @@
 
   function setMode(next) {
     if (!box || mode === next) return;
+    if (next === 'edit' && root.HubEditor && !root.HubEditor.create && root.HubLazy) {
+      // Editor se při startu nenačítá (index.html, HubLazy) — načte se teď a pak se přepne.
+      setState('načítám editor…');
+      return root.HubLazy.editor().then(() => setMode(next))
+        .catch(() => io.toast('Editor se nenačetl — zkus obnovit stránku.'));
+    }
     if (next === 'edit' && !canEdit()) return io.toast('Editor se nenačetl — zkus obnovit stránku.');
     mode = next;
     for (const b of box.querySelectorAll('.vault-mode')) b.classList.toggle('on', b.dataset.mode === mode);

@@ -5024,6 +5024,28 @@ function renderNewTabButtons() {
   }
 }
 
+/* Líné načtení skriptů, které při startu nejsou potřeba (index.html,
+   type="application/x-lazy"): načtou se po řadě a jen jednou. Adresu s verzí
+   (?v=) bere z tagu, takže zůstává v mezipaměti prohlížeče natrvalo. */
+window.HubLazy = (function () {
+  const hotovo = {};
+  function nacti(skupina) {
+    if (hotovo[skupina]) return hotovo[skupina];
+    const tagy = [...document.querySelectorAll(`script[data-lazy="${skupina}"]`)];
+    hotovo[skupina] = tagy.reduce((p, tag) => p.then(() => new Promise((ok, chyba) => {
+      const s = document.createElement('script');
+      s.src = tag.src;
+      s.onload = ok;
+      s.onerror = () => chyba(new Error('skript se nenačetl: ' + tag.src));
+      document.head.appendChild(s);
+    })), Promise.resolve()).catch((e) => { delete hotovo[skupina]; throw e; });
+    return hotovo[skupina];
+  }
+  return {editor: () => nacti('editor')};
+})();
+// Do načtení editoru stačí vědět, že existuje: tlačítka „nová poznámka“ a „upravit“ se ukážou hned.
+window.HubEditor = window.HubEditor || {available: true, lazy: true};
+
 /* Úsporný režim okna (hub.css, html.usporny): sám na slabém počítači
    (2 jádra nebo do 4 GB paměti), nebo podle Nastavení → Ostatní. */
 function slabyPocitac() {

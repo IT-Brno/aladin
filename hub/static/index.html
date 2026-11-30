@@ -417,8 +417,11 @@
 <script src="/oznameni.js"></script>
 <script src="/pluginy.js"></script>
 <script src="/stats.js"></script>
-<script src="/vendor/codemirror.js"></script>
-<script src="/editor.js"></script>
+<!-- Editor poznámek (576 kB) se při startu nenačítá: neznámý typ skriptu prohlížeč
+     ani nestáhne, ani nespustí, ale server mu dál doplní verzi (?v=) do adresy.
+     Načte ho HubLazy.editor() při prvním otevření editoru (hub.js, vault.js). -->
+<script type="application/x-lazy" data-lazy="editor" src="/vendor/codemirror.js"></script>
+<script type="application/x-lazy" data-lazy="editor" src="/editor.js"></script>
 <script src="/graph.js"></script>
 <script src="/vault.js"></script>
 <script src="/claudici.js"></script>
