@@ -752,6 +752,17 @@ EOF
     ln -sf "$site" /etc/nginx/sites-enabled/claude-hub
 }
 
+# Společné nastavení Claude Code pro všechny prostory: nástroje prohlížeče povolené
+# a výjimka klasifikátoru automatického režimu pro místní adresy (gateway/managed_settings.py).
+setup_centralni_nastaveni() {
+    step "Společné nastavení Claude Code"
+    if python3 "$REPO_DIR/gateway/managed_settings.py" >>"${LOG:-/dev/null}" 2>&1; then
+        ok "/etc/claude-code/managed-settings.json"
+    else
+        warn "společné nastavení se nepodařilo zapsat (soubor ponechán beze změny)"
+    fi
+}
+
 setup_nginx() {
     step "nginx a HTTPS ($DOMAIN)"
     # shellcheck disable=SC2016  # proměnné nginx, ne shellu — musí zůstat doslova
@@ -1054,6 +1065,7 @@ main() {
     setup_ucty
     setup_zaloha
     setup_zdravi
+    setup_centralni_nastaveni
     setup_nginx
     create_admin
     summary
