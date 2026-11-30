@@ -3293,6 +3293,9 @@ def watch_autosave():
                                "projects": entry.get("projects") or []})
             elif entry.get("status") == "error":
                 core.log(f"paměť se neuložila: {entry.get('detail')}", "warn")
+                if str(entry.get("detail") or "").startswith("login: "):
+                    # Přihlášení Claude vypršelo — ať to člověk ví, ne jen log.
+                    HUB.broadcast({"t": "memory-login"})
 
 
 # ── the phone listener ───────────────────────────────────────────────────────

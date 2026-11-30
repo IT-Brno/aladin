@@ -6752,6 +6752,12 @@ function handle(msg) {
     if (!STATE.guest) toast(`${msg.name} vstoupil(a) do tvého prostoru (${msg.role}).`);
   } else if (msg.t === 'memory-saved') {
     memorySaved(msg);
+  } else if (msg.t === 'memory-login') {
+    // Paměť se neukládá, dokud se Claude znovu nepřihlásí (hooks/memory-autosave.py).
+    if (!window.__memoryLoginRekl) {
+      window.__memoryLoginRekl = true;
+      toast('Paměť se neukládá: přihlášení Claude vypršelo. V terminálu spusť „claude auth login“.');
+    }
   } else if (msg.t === 'prenos-prijat') {
     prenosKarta({titulek: 'Chat ze serveru je tady', text: `„${msg.title}“ — pokračuj v něm na počítači.`,
       tlacitka: [{label: 'Otevřít', primary: true, run: () => otevriPrenesenyChat(msg.chat)}, {label: 'Později', run: async () => {}}]});

@@ -628,6 +628,22 @@ def child_settings():
     return path
 
 
+# Přihlášení Claude vypršelo (`loginEnded`): `claude -p` pak selže pokaždé a
+# dřív se to zkoušelo každou minutu pro každý chat. Po prvním takovém selhání se
+# na pár hodin nezkouší nic; člověk se to dozví z Aladina (hub/server.py) a po
+# novém přihlášení (`claude auth login`) se pokračuje samo.
+LOGIN_PAUZA_S = 3 * 3600
+_LOGIN_CHYBA = ("failed to authenticate", "login reached its time limit", "claude auth login",
+                "not logged in", "please run /login")
+
+
+def login_pauza():
+    try:
+        return time.time() - os.path.getmtime(os.path.join(STATE_DIR, "login-chyba")) < LOGIN_PAUZA_S
+    except OSError:
+        return False
+
+
 def ask_claude(prompt, mem, cfg):
     exe = find_claude()
     if not exe:
@@ -658,7 +674,14 @@ def ask_claude(prompt, mem, cfg):
     result = str(out.get("result") or "")
     cost = float(out.get("total_cost_usd") or 0)
     if out.get("is_error"):
+        if any(m in result.lower() for m in _LOGIN_CHYBA):
+            touch(os.path.join(STATE_DIR, "login-chyba"))
+            return False, "login: " + clip(result, 280), [], cost
         return False, clip(result or "chyba", 300), [], cost
+    try:
+        os.remove(os.path.join(STATE_DIR, "login-chyba"))     # zase to jde
+    except OSError:
+        pass
     files = []
     for line in reversed(result.strip().splitlines()):
         if line.strip().startswith("HUB-AUTOSAVE:"):
@@ -687,6 +710,8 @@ def run(sid, reason="uložení"):
         offset = int(saved.get("offset", 0))
         if size <= max(offset, int(saved.get("checked", 0))):
             return
+        if login_pauza():
+            return                    # přihlášení vypršelo — zkusí se až za pár hodin
         digest = build_digest(transcript, offset, mem)
         if not digest:
             return
@@ -708,6 +733,8 @@ def run(sid, reason="uložení"):
             digest=digest["text"] or "(prázdné)")
         started = time.time()
         ok, detail, files, cost = ask_claude(prompt, mem, cfg)
+        if not ok and detail.startswith("login: "):
+            return                    # nic se neposunulo; po novém přihlášení se uloží vše
         saved["checked"] = digest["end"]
         if ok:
             saved["offset"] = digest["end"]
