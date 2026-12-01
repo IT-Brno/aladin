@@ -2608,11 +2608,15 @@ async function rozvetvitChat(zdroj, uuid, zavrit) {
    jinde — jinak by se po zavření a rychlém znovuotevření nabízela „kopie“
    a seznam měl konverzaci dvakrát. */
 const ZAVRENE_CHATY = new Map();
+try {   // přežije restart hubu: po něm by jinak každý čerstvý chat vypadal jako „běží jinde“
+  for (const [k, v] of JSON.parse(localStorage.getItem('hub.zavrene_chaty') || '[]')) ZAVRENE_CHATY.set(k, v);
+} catch (e) {}
 const PO_ZAVRENI_MS = 20000;         // tak dlouho po zavření Claude Code ještě dopisuje
 function zapamatujZavreny(tab) {
   const id = tab && (tab.chat || tab.resume);
   if (id) ZAVRENE_CHATY.set(id, Date.now());
   if (ZAVRENE_CHATY.size > 200) ZAVRENE_CHATY.delete(ZAVRENE_CHATY.keys().next().value);
+  try { localStorage.setItem('hub.zavrene_chaty', JSON.stringify([...ZAVRENE_CHATY])); } catch (e) {}
 }
 function psanoPoNasemZavreni(c) {
   const zavreno = ZAVRENE_CHATY.get(c.id);

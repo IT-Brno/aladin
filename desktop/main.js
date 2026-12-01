@@ -411,8 +411,11 @@ function sestavMenu() {
     { label: 'Zobrazení', submenu: [
       { role: 'reload', label: 'Znovu načíst' }, { role: 'forceReload', label: 'Načíst znovu bez mezipaměti' },
       { role: 'toggleDevTools', label: 'Nástroje pro vývojáře' }, { type: 'separator' },
-      { role: 'resetZoom', label: 'Skutečná velikost' }, { role: 'zoomIn', label: 'Přiblížit' },
-      { role: 'zoomOut', label: 'Oddálit' }, { type: 'separator' },
+      // Přiblížení jde po částech okna (zoom.js): klávesy dostane stránka, ne okno.
+      { label: 'Skutečná velikost', accelerator: 'CommandOrControl+0', registerAccelerator: false, click: (_i, win) => { if (win) win.webContents.executeJavaScript('window.HubZoom && HubZoom.menu(0)').catch(() => {}); } },
+      { label: 'Přiblížit', accelerator: 'CommandOrControl+Plus', registerAccelerator: false, click: (_i, win) => { if (win) win.webContents.executeJavaScript('window.HubZoom && HubZoom.menu(1)').catch(() => {}); } },
+      { label: 'Oddálit', accelerator: 'CommandOrControl+-', registerAccelerator: false, click: (_i, win) => { if (win) win.webContents.executeJavaScript('window.HubZoom && HubZoom.menu(-1)').catch(() => {}); } },
+      { type: 'separator' },
       { role: 'togglefullscreen', label: 'Celá obrazovka' },
     ] },
     // Na Macu systémové menu Okno; jinde vlastní položky, ať jde nakreslit v liště hubu.

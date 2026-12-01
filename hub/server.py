@@ -36,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import (account, automodel, chats, hledani, clockify, connect, core, cteni, jev, motivy, pocitac, predplatne,
                fronta, pozadi, prenos, prenos_hub, prohlizec, pty_backend, qr, remote, restart, setup, stats, stazene,
-               stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto)
+               stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto, zaloha)
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -2456,6 +2456,34 @@ class Handler(BaseHTTPRequestHandler):
                     progress=lambda m: core.job_step("stats", m)))
                 return self._json({"running": True, "step": "počítám…"})
             return self._json({"running": False, **(cached.get("result") or {})})
+        if name == "zaloha":
+            # Záloha a přenos nastavení (zaloha.py): přehled, export do složky Stažené, import ze zipu.
+            akce = str((payload or {}).get("akce") or "prehled")
+            try:
+                if akce == "prehled":
+                    return self._json({"ok": True, "casti": zaloha.prehled()})
+                if akce == "export":
+                    return self._json(zaloha.exportuj(payload.get("casti"), payload.get("ui"), bool(payload.get("klice"))))
+                if akce == "import":
+                    cesta = str(payload.get("cesta") or "")
+                    if payload.get("data"):        # malý soubor vybraný v okně (base64)
+                        import base64, tempfile
+                        raw = base64.b64decode(str(payload["data"]), validate=False)
+                        if len(raw) > core.MAX_UPLOAD:
+                            return self._json({"error": "Soubor je moc velký na nahrání přes okno — zadej cestu k němu."}, 413)
+                        with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+                            tf.write(raw)
+                        try:
+                            return self._json(zaloha.importuj(tf.name, payload.get("casti")))
+                        finally:
+                            try:
+                                os.unlink(tf.name)
+                            except OSError:
+                                pass
+                    return self._json(zaloha.importuj(cesta, payload.get("casti")))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+            return self._json({"error": "Neznámá akce."}, 400)
         if name == "prenos-stav":
             # Chaty, které sem přišly z druhé strany a čekají na otevření.
             return self._json({"cekajici": prenos.cekajici(core.CLAUDE_DIR),

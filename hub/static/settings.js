@@ -36,6 +36,8 @@
     // WhatsApp firmy: číslo bota, skupiny, blokace a ověření vlastního čísla (gateway/wa_provoz.py).
     ['whatsapp',   'WhatsApp',  'i-bell',     () => whatsapp(), 'server'],
     ['hlas',       'Hlas',      'i-mic',      () => hlas()],
+    // Export a import nastavení, skillů, napojení a konverzací do jednoho zipu (zaloha.py).
+    ['zaloha',     'Záloha a přenos', 'i-save', () => zaloha()],
     // Upozornění z chatů: hotovo, otázka, chyba — v aplikaci i systémová (upozorneni.js).
     ['upozorneni', 'Oznámení',  'i-bell',     () => upozorneni()],
     // Opakované úlohy pro Clauda — v nastavený čas nový chat se zadáním (naplanovane.js).
@@ -916,6 +918,112 @@
   global.HubVzhled = {nacti: vzhledNacti};
   vzhledNacti();
 
+  /* Záloha a přenos: vybereš, co chceš, a vznikne jeden zip ve složce Stažené.
+     Import vrátí totéž na jiném zařízení; nic nemaže a přepsané soubory schová. */
+  function zaloha() {
+    const box = section('Záloha a přenos',
+      'Vyexportuj nastavení, skilly, napojení a konverzace do jednoho souboru a na jiném zařízení je zase vrať. Přihlášení k serveru se nepřenáší — po importu se přihlásíš znovu.');
+    const rows = el('div', 'set-rows');
+    const CASTI = [
+      ['nastaveni', 'Nastavení', 'Vzhled, panely, tlačítka, přiblížení, nastavení Claude Code a CLAUDE.md.'],
+      ['skilly', 'Skilly a příkazy', 'Složky skills a commands.'],
+      ['napojeni', 'Napojení (MCP)', 'Seznam napojení. Klíče se bez zaškrtnutí níž nepřenášejí.'],
+      ['konverzace', 'Konverzace', 'Všechny chaty s Claudem. Může to být stovky MB.'],
+    ];
+    const zaskrt = {};
+    const info = el('div', 'set-row-desc');
+    for (const [id, nazev, popis] of CASTI) {
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = id !== 'konverzace';
+      zaskrt[id] = cb;
+      rows.appendChild(radek(nazev, popis + ' ', cb));
+    }
+    const klice = el('input');
+    klice.type = 'checkbox';
+    rows.appendChild(radek('Včetně klíčů a hlaviček napojení',
+      'Záloha pak obsahuje hesla k službám. Ulož ji bezpečně a nikomu ji neposílej.', klice));
+    io.api('zaloha', {akce: 'prehled'}).then((d) => {
+      const c = (d && d.casti) || {};
+      const mb = (n) => (n >= 1048576 ? Math.round(n / 104857.6) / 10 + ' MB' : Math.round(n / 1024) + ' kB');
+      const kus = (k, t) => c[k] && c[k].soubory ? `${t}: ${c[k].soubory}${c[k].bajty ? ' (' + mb(c[k].bajty) + ')' : ''}` : '';
+      info.textContent = [kus('skilly', 'soubory skillů'), kus('napojeni', 'napojení'), kus('konverzace', 'soubory konverzací')]
+        .filter(Boolean).join(' · ');
+    }).catch(() => {});
+    box.appendChild(rows);
+    box.appendChild(info);
+
+    const vysl = el('div', 'set-note');
+    const btnExp = el('button', 'btn primary', 'Exportovat do zipu');
+    btnExp.type = 'button';
+    btnExp.onclick = async () => {
+      const casti = Object.keys(zaskrt).filter((k) => zaskrt[k].checked);
+      if (!casti.length) { vysl.textContent = 'Vyber aspoň jednu část.'; return; }
+      const ui = {};
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('hub')) ui[k] = localStorage.getItem(k);
+        }
+      } catch (_) { /* soukromé okno */ }
+      btnExp.disabled = true;
+      vysl.textContent = 'Balím…';
+      try {
+        const r = await io.api('zaloha', {akce: 'export', casti, ui, klice: klice.checked});
+        if (r.error) throw new Error(r.error);
+        vysl.textContent = `Hotovo: ${r.cesta} (${Math.round(r.velikost / 1048576 * 10) / 10} MB, ${r.soubory} souborů).`;
+      } catch (err) { vysl.textContent = 'Nepovedlo se: ' + err.message; }
+      btnExp.disabled = false;
+    };
+
+    const soubor = el('input');
+    soubor.type = 'file';
+    soubor.accept = '.zip';
+    soubor.hidden = true;
+    const cesta = el('input', 'set-input');
+    cesta.type = 'text';
+    cesta.placeholder = 'Cesta k zipu, např. ~/Downloads/aladin-zaloha-….zip';
+    const btnImp = el('button', 'btn', 'Importovat');
+    btnImp.type = 'button';
+    const btnVyber = el('button', 'btn', 'Vybrat soubor…');
+    btnVyber.type = 'button';
+    btnVyber.onclick = () => soubor.click();
+    const hotovo = (r) => {
+      const v = r.vraceno || {};
+      const jm = {nastaveni: 'nastavení', skilly: 'skillů', napojeni: 'napojení', konverzace: 'konverzací'};
+      vysl.textContent = 'Vráceno: ' + (Object.keys(v).map((k) => `${v[k]} ${jm[k]}`).join(', ') || 'nic') +
+        (r.poznamky && r.poznamky.length ? '. ' + r.poznamky.join(' ') : '') + ' Načítám znovu…';
+      try {
+        for (const [k, val] of Object.entries(r.ui || {})) if (String(k).startsWith('hub')) localStorage.setItem(k, val);
+      } catch (_) { /* soukromé okno */ }
+      setTimeout(() => location.reload(), 2500);
+    };
+    const importuj = async (payload) => {
+      btnImp.disabled = true;
+      vysl.textContent = 'Vracím…';
+      try {
+        const r = await io.api('zaloha', {akce: 'import', ...payload});
+        if (r.error) throw new Error(r.error);
+        hotovo(r);
+      } catch (err) { vysl.textContent = 'Nepovedlo se: ' + err.message; }
+      btnImp.disabled = false;
+    };
+    btnImp.onclick = () => { if (cesta.value.trim()) importuj({cesta: cesta.value.trim()}); else vysl.textContent = 'Napiš cestu k zipu nebo klepni na „Vybrat soubor“.'; };
+    soubor.onchange = () => {
+      const f = soubor.files && soubor.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = () => importuj({data: String(rd.result).split(',')[1] || ''});
+      rd.readAsDataURL(f);
+    };
+    const radExp = el('div', 'set-row');
+    radExp.appendChild(btnExp);
+    const radImp = el('div', 'set-row');
+    radImp.append(cesta, btnImp, btnVyber, soubor);
+    box.append(radExp, el('div', 'set-note', 'Import vrací jen to, co v zipu je. Konverzace, které tu už jsou, se nepřepisují. Přepsané soubory se schovají do ~/.claude/backups.'), radImp, vysl);
+    return box;
+  }
+
   function vzhled() {
     const box = section('Vzhled');
     const rows = el('div', 'set-rows');
@@ -969,6 +1077,16 @@
       vyber([['s', 'Menší'], ['', 'Střední'], ['l', 'Větší'], ['xl', 'Největší']], dnes('velikost', ''), (v) => vzhledNastav('velikost', v))));
     rows.appendChild(radek('Šířka konverzace', null,
       vyber([['narrow', 'Úzká'], ['', 'Výchozí'], ['wide', 'Široká']], dnes('sirka', ''), (v) => vzhledNastav('sirka', v))));
+    // Přiblížení po částech okna: Ctrl + kolečko nad danou částí (zoom.js).
+    if (window.HubZoom) {
+      const vs = [];
+      for (let z = 60; z <= 200; z += 10) vs.push([String(z / 100), z + ' %']);
+      for (const [k, c] of Object.entries(HubZoom.CASTI)) {
+        const sel = vyber(vs, String(Math.round(HubZoom.hodnota(k) * 10) / 10), (v) => HubZoom.nastav(k, parseFloat(v), false));
+        rows.appendChild(radek('Přiblížení: ' + c.nazev.toLowerCase(),
+          k === 'levy' ? 'Ctrl + kolečko myši nad panelem s chaty (nebo Ctrl + a Ctrl −, Ctrl 0 = výchozí). Pamatuje si to toto zařízení.' : null, sel));
+      }
+    }
     rows.appendChild(radek('Animace', 'Skřítci, plynulé přechody a pulzování.',
       vyber([['', 'Podle systému'], ['off', 'Vypnuté'], ['on', 'Zapnuté']], dnes('pohyb', ''), (v) => vzhledNastav('pohyb', v))));
 
