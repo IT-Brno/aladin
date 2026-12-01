@@ -685,6 +685,23 @@ class Hub:
                 running.setdefault(os.path.basename(transcript)[:-6], s.id)
         return running
 
+    def bezici_chat(self, resume, fork=False):
+        """Živý tab, který už vede konverzaci `resume` (nebo None).
+
+        Jen jistota — id, které tab dostal (--session-id, --resume, přestěhované
+        kopie), ne odhad podle nejnovějšího přepisu ve složce."""
+        if not resume or fork:
+            return None
+        for s in list(self.sessions.values()):
+            if s.exited or not (s.kind == "project" or s.kind.startswith("slash:")):
+                continue
+            if (s.agent or core.default_agent()) != "claude":
+                continue
+            if resume in [s.resume, getattr(s, "chat_id", ""), getattr(s, "uspany_chat", "")] \
+                    + list(getattr(s, "rodina", None) or []):
+                return s
+        return None
+
     def open(self, kind, path, title, cols, rows, agent="", model="", resume="", fork=False,
              vault="", prompt="", ukol="", spici=False, chce_misto=None):
         # Tab s úkolem ze serveru (hub/pocitac.py): otevřený kvůli úkolu, nebo
@@ -2882,6 +2899,22 @@ class Handler(BaseHTTPRequestHandler):
                 HUB.broadcast({"t": "host-vstup", "name": guest.get("name") or guest.get("email"),
                                "role": guest.get("label") or guest.get("role")}, skip=conn)
         elif kind == "open":
+            # Konverzace už běží v jiném tabu (obnova po restartu, druhé okno,
+            # dvojí klepnutí): druhý Claude nad týmž přepisem by dělal totéž
+            # podruhé. Okno dostane ten běžící tab, zpráva jde do jeho fronty.
+            uz = HUB.bezici_chat(str(msg.get("resume", "") or ""), msg.get("fork") is True)
+            if uz is not None:
+                prompt = str(msg.get("prompt", "") or "")[:20000]
+                if prompt.strip():
+                    try:
+                        fronta.pridej(str(msg.get("resume")), prompt, None)
+                    except ValueError as exc:
+                        core.log(f"fronta: {exc}", "warn")
+                core.log(f"tab {uz.id}: konverzace {str(msg.get('resume'))[:8]} už běží — druhý tab se nezakládá")
+                conn.send_json({"t": "opened", "ref": msg.get("ref"), "uz_bezi": True, **uz.info()})
+                if conn not in uz.conns:
+                    uz.attach(conn)
+                return
             try:
                 session = HUB.open(msg.get("kind", "project"), msg.get("path", ""),
                                    msg.get("title", "shell"),

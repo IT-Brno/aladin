@@ -6672,6 +6672,16 @@ function handle(msg) {
     if (tab && tab.cteni && tab.cteni.ping) tab.cteni.ping();
   } else if (msg.t === 'opened') {
     const tab = TABS.find(t => t.ref === msg.ref);
+    // Konverzace už běží v jiném tabu a server druhého Clauda nepustil
+    // (hub/server.py, bezici_chat): když ho tohle okno už má, nový tab zmizí.
+    const uz = tab && msg.uz_bezi ? TABS.find(t => t !== tab && t.id === msg.id) : null;
+    if (uz) {
+      const bylVidet = tab === ACTIVE;
+      tab.chat = tab.resume = '';            // není to zavřený chat (zapamatujZavreny)
+      closeTab(tab, {remote: true});
+      if (bylVidet) activate(uz);
+      return;
+    }
     if (tab) {
       tab.id = msg.id;
       // Obnovený tab zná své číslo až teď — zprávy, které na serveru čekají

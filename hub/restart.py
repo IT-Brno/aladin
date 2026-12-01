@@ -235,6 +235,7 @@ def snapshot(hub, reason="restart", quiet=False):
         core.log("restart: taby z minula ještě nikdo neotevřel — nechávám je uložené")
         return 0
     tabs = []
+    videne = set()      # konverzace už zapsané: každá se obnoví jednou, ne do dvou tabů
     for session in list(hub.sessions.values()):
         if session.exited:
             continue
@@ -246,6 +247,10 @@ def snapshot(hub, reason="restart", quiet=False):
         if session.kind == "project" or session.kind.startswith("slash:"):
             if (agent or core.default_agent()) == "claude":
                 resume = _resume_for(hub, session)
+                if resume and resume in videne:
+                    continue
+                if resume:
+                    videne.add(resume)
                 prompt = _pokracuj(session, reason)
         tabs.append({
             "kind": session.kind,
@@ -316,7 +321,17 @@ def take():
         core.log("restart: uložené taby jsou staré, neobnovuju")
         return [], ""
     tabs = data.get("tabs")
-    return (tabs if isinstance(tabs, list) else []), reason
+    # Stav uložený starší verzí mohl mít jednu konverzaci dvakrát (dva taby
+    # nad týmž přepisem — oba Claudi pak dělali totéž): obnoví se jednou.
+    ven, videne = [], set()
+    for t in (tabs if isinstance(tabs, list) else []):
+        r = t.get("resume") if isinstance(t, dict) else ""
+        if r and r in videne:
+            continue
+        if r:
+            videne.add(r)
+        ven.append(t)
+    return ven, reason
 
 
 def _spawn(*extra):

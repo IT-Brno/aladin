@@ -3364,7 +3364,7 @@ _TAB_TRANSCRIPTS = {}
 TRANSCRIPT_RECHECK = 30.0
 
 
-def _tab_transcript(sid, cwd, started):
+def _tab_transcript(sid, cwd, started, odhad=True):
     """Přepis konverzace, která běží v tabu, nebo ''.
 
     Přesně to ví Stop hook (memory-autosave.py): k session zapíše HUB_TAB. Bez
@@ -3396,7 +3396,7 @@ def _tab_transcript(sid, cwd, started):
         when = info.get("last") if isinstance(info.get("last"), (int, float)) else 0
         if os.path.isfile(path) and when >= last:
             found, last = path, when
-    if not found and cwd:
+    if not found and cwd and odhad:
         folder = os.path.join(CLAUDE_DIR, "projects",
                               re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd)))
         newest = 0.0
@@ -3455,6 +3455,12 @@ def transcript_for(session):
                     session.rodina = rodina + [session.chat_id]
                     return novy
             return path
+        # Hub id zvolil sám (--session-id), ale přepis ještě nevznikl: nový chat
+        # bez první zprávy. Jen záznam od Stop hooku (/clear), ne odhad podle
+        # nejnovějšího přepisu ve složce — ten by tabu přisoudil cizí konverzaci
+        # a obnova po restartu by ji pak pustila ve dvou tabech naráz.
+        if not session.resume:
+            return _tab_transcript(session.id, cwd, session.started, odhad=False)
     return _tab_transcript(session.id, cwd, session.started)
 
 
