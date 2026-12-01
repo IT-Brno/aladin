@@ -1741,7 +1741,7 @@ async function loadChats() {
      Počítač ↔ server) — složit znovu ze zapamatovaného místního seznamu. Dřív se pak
      nepřekreslilo nic, dokud se nezměnil místní seznam. */
   const zo = JSON.stringify(ZRCADLO ? [ZRCADLO.zapnuto, ZRCADLO.pripojeno, ZRCADLO.na_serveru, ZRCADLO.server,
-    (ZRCADLO.chaty || []).map((c) => [c.id, c.updated, c.drzi, c.title, c.firma, c.sdileny])] : null);
+    (ZRCADLO.chaty || []).map((c) => [c.id, c.updated, c.drzi, c.title, c.firma, c.sdileny, c.volani])] : null);
   if (res.same && zo === zrcadloOtisk) return;       // nic se nezměnilo — nic se nepřekresluje
   zrcadloOtisk = zo;
   if (!res.same) chatsMistni = res.chats || [];
@@ -1944,6 +1944,7 @@ function slucZrcadlo(chats) {
       if (s.sdileny) m.sdileny = true;
       if (s.firma && !m.firma) m.firma = s.firma;
       if (s.prohlizec) m.prohlizec = true;
+      if (s.volani && !m.volani) m.volani = s.volani;
       // Kopie našeho chatu, nebo náš chat, ve kterém server pokračoval.
       if (s.drzi === 'server' && (drziServer.has(s.id) || s.updated > m.updated + 5)) {
         Object.assign(m, {server: true, title: s.title, posledni: s.posledni,
@@ -1960,7 +1961,7 @@ function slucZrcadlo(chats) {
     out.push({id: s.id, title: s.title, prompt: s.prompt, posledni: s.posledni,
               posledni_kdo: s.posledni_kdo, updated: s.updated, cwd: '', project: '',
               exists: true, server: true, firma: s.firma || '', sdileny: !!s.sdileny,
-              prohlizec: !!s.prohlizec});
+              prohlizec: !!s.prohlizec, ...(s.volani ? {volani: s.volani} : {})});
   }
   return out.filter((c) => !skryt.has(c.id));
 }

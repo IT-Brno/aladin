@@ -295,6 +295,19 @@ def seznam(user):
             z_prohlizece = {}
     except (OSError, ValueError):
         z_prohlizece = {}
+    # Hovory z Křemílka (hub/telefon.py, hub-volani.json) — na počítači oranžově s telefonem jako v prostoru.
+    z_telefonu = {}
+    try:
+        with open(os.path.join(_claude_dir(user), "hub-volani.json"), encoding="utf-8") as fh:
+            vol = json.load(fh)
+        for h in (vol.get("hovory") or {}).values():
+            if isinstance(h, dict) and h.get("chat"):
+                z_telefonu[h["chat"]] = h.get("druh") or "hovor"
+        for z in (vol.get("zive") or {}).values():
+            if isinstance(z, dict) and z.get("chat"):
+                z_telefonu.setdefault(z["chat"], "aladin")
+    except (OSError, ValueError, AttributeError):
+        z_telefonu = {}
     out = []
     try:
         slozky = [e for e in os.scandir(root) if e.is_dir(follow_symlinks=False)]
@@ -332,7 +345,9 @@ def seznam(user):
                                  if (info.get("cwd") or "").startswith(firmy_base) else "",
                         "sdileny": info["id"] in sdilim,
                         "prohlizec": info["id"] in z_prohlizece
-                                     or any(p in z_prohlizece for p in info.get("parents", []))})
+                                     or any(p in z_prohlizece for p in info.get("parents", [])),
+                        "volani": z_telefonu.get(info["id"]) or next(
+                            (z_telefonu[p] for p in info.get("parents", []) if p in z_telefonu), "")})
             if out[-1]["firma"]:
                 out[-1]["firma_nazev"] = _nazev_firmy(out[-1]["firma"])
     # Obnovená konverzace nahradí tu, ze které vznikla (stejně jako hub/chats.py).
