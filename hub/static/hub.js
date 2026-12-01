@@ -1747,6 +1747,7 @@ async function loadChats() {
   if (!res.same) chatsMistni = res.chats || [];
   // Kopie: slucZrcadlo mění položky (druh, název ze serveru) a místní seznam se skládá znovu.
   CHATS = slucZrcadlo(chatsMistni.map((c) => ({...c})));
+  otevriChatZAdresy();
   /* Seznam se načítá každých 20 s. Překreslit ho celý pokaždé znamená, že
      tlačítko pod prstem zmizí dřív, než klepnutí doběhne — na telefonu pak
      „nejde kliknout". Překresluje se jen při změně a ne pod prstem. */
@@ -1755,6 +1756,20 @@ async function loadChats() {
   if (sig === chatsSig) return;
   chatsSig = sig;
   renderChatsSoon();
+}
+
+/* Odkaz do konkrétního chatu (`/?chat=<id>`) — tlačítko „Otevřít v Aladinovi“
+   u hovoru v Křemílkovi (hub/telefon.py). Jednou, po prvním načtení seznamu. */
+function otevriChatZAdresy() {
+  const p = new URLSearchParams(location.search);
+  const chci = p.get('chat');
+  if (!chci || otevriChatZAdresy.hotovo) return;
+  otevriChatZAdresy.hotovo = true;
+  p.delete('chat');
+  history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : ''));
+  const c = CHATS.find((x) => x.id === chci || (x.predci || []).includes(chci));
+  if (c) openChat(c);
+  else toast('Ten chat tu není — možná je v jiném prostoru.');
 }
 
 /* Kdy se seznam chatů smí překreslit: ne, dokud na něm leží prst (myš), ať
@@ -1926,7 +1941,7 @@ async function prevzitZPocitace(c) {
    zelená), název a čas poslední zprávy, pod tím začátek poslední odpovědi.
    Stejný řádek mají i chaty, které mi někdo sdílí (renderRelace). */
 const DRUH_IKONA = {osobni: 'i-user', server: 'i-user', firma: 'i-firma', sdileny: 'i-users', terminal: 'i-terminal',
-  prohlizec: 'i-globe'};
+  prohlizec: 'i-globe', volani: 'i-phone'};
 
 function druhChatu(c) {
   // Sdílený chat je zelený vždycky — i když vznikl jako firemní a sdílel se až potom
@@ -1935,6 +1950,8 @@ function druhChatu(c) {
   if (!onServer() && c.sdileny) return 'sdileny';     // na počítači: sdílený na serveru
   // Chat z rozšíření Aladin v prohlížeči (hub/rozsireni.py) — žlutý, filtr „Prohlížeč“.
   if (c.prohlizec) return 'prohlizec';
+  // Hovor z Křemílka (hub/telefon.py) — oranžový s telefonem, filtr „Hovory“.
+  if (c.volani) return 'volani';
   // Místo chatu (hub/misto.py): chat z počítače s místem na serveru je modrý / fialový.
   if (!onServer() && c.misto && c.misto.kde === 'server') return c.misto.firma ? 'firma' : 'server';
   if (prostorCesty(c.cwd) || (!onServer() && c.firma)) return 'firma';
@@ -2052,7 +2069,7 @@ let filtrProstoryNacitam = false;
 let filtrProstoryUplne = false;     // false = některý server neodpověděl, příště se zkusí znovu
 function chatsFiltr() {
   const v = lsGet('hub.chats-filtr') || '';
-  if (['moje', 'sdilene', 'prohlizec', 'osobni'].includes(v)) return v;
+  if (['moje', 'sdilene', 'prohlizec', 'volani', 'osobni'].includes(v)) return v;
   if (/^firma:/.test(v) && onServer()) return v;
   if (/^misto:/.test(v) && !onServer()) return v;
   return '';
@@ -2092,6 +2109,7 @@ function chatsFiltrVolby() {
   }
   v.push({f: 'sdilene', label: 'Sdílené', icon: 'i-users', color: 'var(--green)'});
   v.push({f: 'prohlizec', label: 'Prohlížeč', icon: 'i-globe', color: 'var(--prohlizec)'});
+  v.push({f: 'volani', label: 'Hovory', icon: 'i-phone', color: 'var(--volani)'});
   return v;
 }
 /* Prostory všech přihlášených serverů (jako mistoMenu) — jednou, pak z paměti. */
@@ -2208,6 +2226,7 @@ function renderChats() {
   }) : CHATS) : list00;
   const list0a = filtr === 'sdilene' ? sdileneZ.filter((c) => druhChatu(c) === 'sdileny' || !!komuSdilim(c))
     : filtr === 'prohlizec' ? list00.filter((c) => !!c.prohlizec)
+    : filtr === 'volani' ? list00.filter((c) => !!c.volani)
     : filtr && filtr !== 'moje' ? list00.filter((c) => chatSediNaFiltr(c, filtr)) : list00;
   // Archiv: tlačítko jen u vybraného druhu chatů; při hledání se najdou i archivované.
   if (!filtr) archivRezim = false;
@@ -2265,6 +2284,7 @@ function renderChats() {
     note.textContent = words.length ? 'Nic takového jsem nenašel.'
       : archivRezim ? 'V archivu tu nic není.'
       : filtr === 'sdilene' ? 'Nikdo s tebou zatím nic nesdílí a ty taky nic nesdílíš.'
+      : filtr === 'volani' ? 'Zatím žádné hovory. Vzniknou z přepisů v Křemílkovi, když v něm napojíš Aladina a povolíš Hovory z Křemílka.'
       : filtr === 'prohlizec' ? 'Zatím žádné chaty z prohlížeče. Vzniknou, když napíšeš Aladinovi z rozšíření v Chromu, Firefoxu…'
       : filtr && filtr !== 'moje' ? 'Tady zatím žádné chaty nejsou.'
       : 'Zatím tu nejsou žádné chaty — začni tlačítkem Nový chat.';

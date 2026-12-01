@@ -325,6 +325,13 @@ Obsidianu, které tu zaškrtneš. Nic nezapíše, nic nespustí a neuvidí proje
 konverzace, soubory ani firemní a sdílené Obsidiany. Poznámky se štítkem
 <code>#soukrome</code> (nebo <code>soukrome: true</code>) nečte nikdy.</p>
 <div style="max-height:45vh;overflow:auto;margin:10px 0">{rows}</div>
+<label style="display:flex;gap:8px;align-items:flex-start;font-weight:normal;margin:14px 0 6px;
+padding:10px;border:1px solid #f06a00;border-radius:8px">
+<input type=checkbox name=telefon value=1 style="width:auto;margin-top:3px">
+<span><b>Hovory z Křemílka</b> — přepisy hovorů se uloží jako chaty v tvém Aladinovi
+(oranžově) a po telefonu (8 a tvůj PIN z Křemílka) budeš mluvit s Claudem ve svém
+prostoru. <b>Ten smí číst a po tvém nahlas vysloveném potvrzení i jednat</b>
+(poslat zprávu, zapsat do kalendáře…). Jen pro tvoje vlastní telefonní číslo.</span></label>
 <p class=hint>Napojení zrušíš v aplikaci (Odpojit), změnou hesla, nebo ti ho zruší
 správce serveru. Další složky = napojit znovu.</p>
 <input type=hidden name=req value="{rid}">
@@ -461,6 +468,8 @@ def authorize(h, method):
         sources = podklady.granted_choice(user, chosen if isinstance(chosen, list) else [chosen])
         if not sources:
             return _form_page(h, rid, req, "Zaškrtni aspoň jednu složku.")
+        if form.get("telefon") == "1":
+            sources.append(podklady.TELEFON)
     _req_drop(rid)
     code = h.accounts.oauth_code_new(user, req["client_id"], req["redirect_uri"],
                                      req["challenge"], req["resource"],
@@ -777,13 +786,22 @@ def _handle(h, user, msg):
             "instructions": podklady.INSTRUCTIONS if narrow else INSTRUCTIONS})
     if method == "ping":
         return _rpc_result(mid, {})
+    telefon = narrow and podklady.telefon_povolen(user)
     if method == "tools/list":
-        return _rpc_result(mid, {"tools": podklady.TOOLS if narrow else TOOLS})
+        return _rpc_result(mid, {"tools": (podklady.TOOLS + (podklady.TELEFON_TOOLS if telefon else []))
+                                 if narrow else TOOLS})
     if method == "tools/call":
         name = str(params.get("name") or "")
         args = params.get("arguments") or {}
         try:
-            if narrow:
+            if narrow and name in podklady.TELEFON_NAMES:
+                # Hovory z Křemílka: jen se zaškrtnutým souhlasem, nástroj běží v prostoru.
+                if not telefon:
+                    raise ToolError("Hovory z Křemílka nejsou povolené — napoj Aladina v Křemílkovi znovu "
+                                    "a zaškrtni Hovory z Křemílka.")
+                result = _hub_call(h, user, name, args if isinstance(args, dict) else {},
+                                   timeout=75 if name == "telefon_zeptej" else 30)
+            elif narrow:
                 try:
                     result = podklady.run_tool(user, name, args)
                 except podklady.Chyba as exc:

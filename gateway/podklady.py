@@ -348,6 +348,35 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
 ]
 TOOL_NAMES = {t["name"] for t in TOOLS}
+
+# „Hovory z Křemílka“ — zvláštní zaškrtnutí na souhlasu. V seznamu povolených
+# složek je jako tahle značka: tečkou začínající cesta žádná složka být nemůže
+# (_parts ji odmítne), takže ji hledání v podkladech nikdy nevezme za složku.
+TELEFON = ".telefon"
+TELEFON_TOOLS = [
+    {"name": "telefon_hovor_uloz", "title": "Uložit hovor",
+     "description": "Přepis hovoru z Křemílka se uloží jako chat v Aladinovi (oranžově), ve kterém "
+                    "jde pokračovat. Stejné `id` podruhé nic nezaloží.",
+     "inputSchema": _s(id={"type": "string", "_req": True}, druh={"type": "string"},
+                       titulek={"type": "string"}, kdy={"type": "number"},
+                       volajici={"type": "string"}, cislo={"type": "string"},
+                       trvani={"type": "number"}, shrnuti={"type": "string"},
+                       chat={"type": "string"},
+                       prepis={"type": "array", "items": {"type": "object"}})},
+    {"name": "telefon_hovor_stav", "title": "Stav hovoru v Aladinovi",
+     "description": "Je hovor uložený a pokračovalo se v jeho chatu?",
+     "inputSchema": _s(id={"type": "string", "_req": True}),
+     "annotations": {"readOnlyHint": True}},
+    {"name": "telefon_zeptej", "title": "Aladin po telefonu",
+     "description": "Zpráva Claudovi v prostoru z hovoru (8 + PIN) a jeho odpověď.",
+     "inputSchema": _s(hovor={"type": "string", "_req": True}, text={"type": "string", "_req": True},
+                       cekat={"type": "number"})},
+]
+TELEFON_NAMES = {t["name"] for t in TELEFON_TOOLS}
+
+
+def telefon_povolen(user):
+    return TELEFON in (user.get("sources") or [])
 INSTRUCTIONS = ("Jen čtení vybraných složek osobního Obsidianu, které uživatel aplikaci "
                 "povolil. Začni nástrojem `podklady_zdroje`.")
 

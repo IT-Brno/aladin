@@ -481,7 +481,22 @@ def prenos_prijmout(args):
     return {"hotovo": True, "id": meta["id"], "title": meta["title"]}
 
 
+def _telefon(fn):
+    """Nástroje pro Křemílka (hub/telefon.py) — chyby jako ToolError."""
+    def obal(args):
+        from . import telefon
+        try:
+            return getattr(telefon, fn)(args)
+        except telefon.Chyba as exc:
+            raise ToolError(str(exc)) from None
+    return obal
+
+
 TOOLS = {
+    # Hovory z Křemílka (gateway/mcp.py je pustí jen s jeho souhlasem „Hovory z Křemílka“).
+    "telefon_hovor_uloz": _telefon("hovor_uloz"),
+    "telefon_hovor_stav": _telefon("hovor_stav"),
+    "telefon_zeptej": _telefon("zeptej"),
     "projekty": projekty,
     "konverzace": konverzace,
     "konverzace_cti": konverzace_cti,

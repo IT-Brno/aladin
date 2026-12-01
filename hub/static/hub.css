@@ -4993,6 +4993,8 @@ html[data-vpohyb="off"] .hriste { display: none !important; }
 .chat-wa.druh-server { --druh: var(--cloud); }
 /* Chat z rozšíření Aladin v prohlížeči (hub/rozsireni.py) — žlutý. */
 .chat-wa.druh-prohlizec { --druh: var(--prohlizec, #d4a106); }
+/* Hovor z Křemílka (hub/telefon.py) — oranžový s telefonem. */
+.chat-wa.druh-volani { --druh: var(--volani); }
 .chat-av {
   flex: none; width: 38px; height: 38px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
@@ -5989,7 +5991,10 @@ html .nav-item.firma:hover .nav-plus, html .nav-item.firma.on .nav-plus { color:
 
 /* Chaty z prohlížeče (rozšíření Aladin): žlutá ikonka v seznamu a žlutý filtr
    „Prohlížeč“, ať je hned vidět, co přišlo z Chromu nebo Firefoxu. */
-:root { --prohlizec: #c99700; }   /* hub.js applyTheme: v tmavém #f2c230 */
+:root { --prohlizec: #c99700; }
+:root { --volani: #f06a00; }      /* hovory z Křemílka: oranžová, odlišná od jantarové na počítači */
+html .chat-wa.druh-volani { --druh: var(--volani); }
+html .chats-filtr button[data-f="volani"] { color: var(--volani); }   /* hub.js applyTheme: v tmavém #f2c230 */
 html .chats-filtr button[data-f="prohlizec"] { color: var(--prohlizec); }
 html .chats-filtr button[data-f="prohlizec"]:hover,
 html .chats-filtr button[data-f="prohlizec"].on { color: #1a1400; background: var(--prohlizec); border-color: var(--prohlizec); }

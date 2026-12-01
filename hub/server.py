@@ -1467,9 +1467,16 @@ class Handler(BaseHTTPRequestHandler):
             # Chaty z rozšíření do prohlížeče (hub/rozsireni.py) — žluté, filtr „Prohlížeč“.
             from . import rozsireni
             z_prohlizece = rozsireni.chaty_z_prohlizece()
+            # Hovory z Křemílka (hub/telefon.py) — oranžově s telefonem.
+            from . import telefon
+            z_telefonu = telefon.chaty_hovoru()
             seznam = [dict(c, tab=running.get(c["id"]), **({"misto": mista[c["id"]]} if c["id"] in mista else {}),
                            **({"prohlizec": True} if c["id"] in z_prohlizece or
-                              any(p in z_prohlizece for p in c.get("predci", ())) else {}))
+                              any(p in z_prohlizece for p in c.get("predci", ())) else {}),
+                           **({"volani": z_telefonu.get(c["id"]) or next(
+                               (z_telefonu[p] for p in c.get("predci", ()) if p in z_telefonu), "")}
+                              if c["id"] in z_telefonu or any(p in z_telefonu for p in c.get("predci", ()))
+                              else {}))
                       for c in chats.list_chats()]
             # Archiv (chats.archiv) — zůstává, dokud ho člověk sám nevrátí
             # (jako ve WhatsAppu). Pokračování v chatu ho z archivu nevytáhne;
@@ -2467,7 +2474,7 @@ class Handler(BaseHTTPRequestHandler):
                 if akce == "import":
                     cesta = str(payload.get("cesta") or "")
                     if payload.get("data"):        # malý soubor vybraný v okně (base64)
-                        import base64, tempfile
+                        import tempfile             # base64 je nahoře v modulu (lokální import by ho v celé funkci zastínil)
                         raw = base64.b64decode(str(payload["data"]), validate=False)
                         if len(raw) > core.MAX_UPLOAD:
                             return self._json({"error": "Soubor je moc velký na nahrání přes okno — zadej cestu k němu."}, 413)
