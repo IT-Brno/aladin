@@ -6229,3 +6229,11 @@ html.okno-skryte *, html.okno-skryte *::before, html.okno-skryte *::after { anim
 html.okno-v-pozadi .hriste, html.okno-v-pozadi .hriste *, html.okno-v-pozadi .claudik, html.okno-v-pozadi .claudik *,
 html.okno-v-pozadi .tab-visi, html.okno-v-pozadi .tab-visi *, html.okno-v-pozadi .cteni-kostra *,
 html.okno-v-pozadi .kostra-ja, html.okno-v-pozadi .kostra-on span { animation-play-state: paused !important; }
+
+/* Přihlášení k serveru vypršelo (hub.js ukazRelogin): proužek nahoře s jedním tlačítkem. */
+.relogin-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 9000;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
+  padding: 8px 10px 8px 14px; border-radius: 10px; background: var(--red, #c0392b); color: #fff;
+  font-size: 13px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
+.relogin-bar .btn { white-space: nowrap; }
+.relogin-x { background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; cursor: pointer; opacity: .8; }

@@ -1843,10 +1843,89 @@ let ZRCADLO = null;        // na počítači: {zapnuto, server: [id], chaty: [..
 async function nactiZrcadla() {
   try {
     if (onServer()) ZRCADLA = (await api('zrcadla')).chaty || {};
-    else if (naPcSeServerem()) ZRCADLO = await api('zrcadlo');
-    else ZRCADLO = null;
+    else if (naPcSeServerem()) {
+      ZRCADLO = await api('zrcadlo');
+      // Server přestal přihlášení brát (změna hesla, odhlášení jinde): hned to ukázat.
+      if (ZRCADLO && /přihl/i.test(String(ZRCADLO.chyba || ''))) hlidejPrihlaseni();
+    } else ZRCADLO = null;
   } catch (_) { /* bez spojení se serverem jen místní chaty */ }
 }
+
+/* Přihlášení k serveru vypršelo: nahoře proužek s jedním tlačítkem „Přihlásit se“.
+   Přihlášení jde přes prohlížeč (passkey, nebo heslo a kód) a appka si přihlášení
+   vyzvedne sama (account.browser_start/poll) — nic se nevyplňuje tady.
+   „Chci, aby jen vyskočilo hele nepřihlášeno a jedním tlačítkem se přihlásím“ (Jura, 1. 12. 2026). */
+let reloginBezi = false;
+let reloginKontrola = 0;
+async function hlidejPrihlaseni() {
+  if (onServer() || !STATE || !STATE.config || !STATE.config.gw_server) return;
+  if (Date.now() - reloginKontrola < 20000) return;        // ne víc než jednou za 20 s
+  reloginKontrola = Date.now();
+  let st;
+  try { st = await api('account', {action: 'status'}); } catch (_) { return; }
+  if (!st || st.offline || !st.server) return;             // bez sítě nic nehlásit
+  STATE.config.gw_logged_in = !!st.logged_in;
+  ukazRelogin(st.logged_in ? null : st);
+}
+function ukazRelogin(st) {
+  let bar = document.getElementById('relogin-bar');
+  if (!st) { if (bar) bar.remove(); return; }
+  if (bar) return;
+  bar = document.createElement('div');
+  bar.id = 'relogin-bar';
+  bar.className = 'relogin-bar';
+  const txt = document.createElement('span');
+  txt.textContent = 'Přihlášení k ' + (st.host || hostOfServer(st.server)) +
+    ' vypršelo — chaty, prostory a napojení ze serveru teď nejdou.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn primary';
+  btn.textContent = 'Přihlásit se';
+  btn.onclick = () => prihlasitZnovu(st.server, btn, txt);
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.className = 'relogin-x';
+  x.title = 'Skrýt (připomene se při dalším spuštění)';
+  x.textContent = '×';
+  x.onclick = () => bar.remove();
+  bar.append(txt, btn, x);
+  document.body.appendChild(bar);
+}
+async function prihlasitZnovu(server, btn, txt) {
+  if (reloginBezi || !server) return;
+  reloginBezi = true;
+  const say = (t) => { if (txt) txt.textContent = t; else toast(t); };
+  if (btn) btn.disabled = true;
+  try {
+    const st = await api('account', {action: 'browser-start', server});
+    if (st.error) { say(st.error); return; }
+    openLink(st.url);
+    say('Přihlas se v prohlížeči (passkey, nebo heslo a kód) a potvrď. Čekám…');
+    for (let i = 0; i < 300; i++) {                         // asi 10 minut
+      await new Promise((r) => setTimeout(r, 2000));
+      const r = await api('account', {action: 'browser-poll', server: st.server, n: st.n});
+      if (r.error) { say(r.error); return; }
+      if (r.stav === 'hotovo') {
+        STATE.config.gw_logged_in = true;
+        STATE.config.gw_server = r.server || st.server;
+        if (r.servers) STATE.config.gw_servers = r.servers;
+        ukazRelogin(null);
+        toast('Přihlášeno. Chaty a prostory ze serveru se načítají…');
+        loadChats();
+        return;
+      }
+    }
+    say('Čekání vypršelo. Zkus to znovu.');
+  } catch (e) {
+    say(e.message);
+  } finally {
+    reloginBezi = false;
+    if (btn) btn.disabled = false;
+  }
+}
+window.prihlasitZnovu = prihlasitZnovu;
+setInterval(() => { if (!document.hidden) hlidejPrihlaseni(); }, 5 * 60 * 1000);
+setTimeout(hlidejPrihlaseni, 4000);
 
 /* Místní chaty doplněné o chaty ze serveru (jen na počítači). */
 function slucZrcadlo(chats) {
@@ -4270,6 +4349,13 @@ async function mistoMenu(ev) {
         return;
       }
       const res = prostory[i] || {};
+      // Přihlášení vypršelo (třeba po změně hesla): server prostory nedá a v nabídce by zbylo
+      // jen holé „Osobní“ bez firem a cizích prostorů — místo toho rovnou nabídka přihlášení.
+      if (res.error && /přihl|vypršel|401/i.test(String(res.error))) {
+        items.push({icon: 'i-user', label: jmeno + ' · Přihlásit se znovu…', color: 'var(--cloud)',
+                    run: () => prihlasitZnovu(sv.server)});
+        return;
+      }
       const seznam = (res.spaces && res.spaces.length) ? res.spaces : [{id: 0, name: '', label: ''}];
       for (const sp of seznam) {
         const zde = ted.kde === 'server' && hostOfServer(ted.server) === hostOfServer(sv.server) &&

@@ -3157,10 +3157,18 @@
       for (const s of list) {
         const row = el('div', 'set-row');
         const label = s.host + (s.email ? ' · ' + s.email : '');
-        row.appendChild(el('span', s.active ? 'set-ok' : null, (s.active ? '● ' : '○ ') + label));
+        // Zeleně jen platné přihlášení: aktivní server podle ověření na serveru (status),
+        // ostatní podle uloženého klíče. Jinak červeně a hned tlačítko na přihlášení.
+        const ok = s.active ? !!data.logged_in : !!s.logged_in;
+        row.appendChild(el('span', s.active && ok ? 'set-ok' : (!ok ? 'set-bad' : null),
+                           (s.active ? '● ' : '○ ') + label + (ok ? '' : ' · nepřihlášeno')));
         row.appendChild(el('span', 'spacer'));
+        if (!ok && window.prihlasitZnovu) {
+          const lg = el('button', 'btn primary', 'Přihlásit se');
+          lg.onclick = () => window.prihlasitZnovu(s.server, lg);
+          row.appendChild(lg);
+        }
         if (!s.active) {
-          if (!s.logged_in) row.appendChild(el('span', 'set-note', 'přihlášení vypršelo'));
           const sw = el('button', 'btn ghost', 'Přepnout');
           sw.onclick = async () => {
             sw.disabled = true;
