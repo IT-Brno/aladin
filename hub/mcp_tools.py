@@ -497,6 +497,7 @@ TOOLS = {
     "telefon_hovor_uloz": _telefon("hovor_uloz"),
     "telefon_hovor_stav": _telefon("hovor_stav"),
     "telefon_zeptej": _telefon("zeptej"),
+    "telefon_napojeni": _telefon("napojeni"),
     "projekty": projekty,
     "konverzace": konverzace,
     "konverzace_cti": konverzace_cti,

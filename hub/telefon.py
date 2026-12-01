@@ -32,6 +32,7 @@ from . import core
 SOUBOR = os.path.join(core.CLAUDE_DIR, "hub-volani.json")
 MAX_PREPIS = 60000          # znaků přepisu v jednom chatu
 MAX_HOVORU = 2000           # kolik hovorů si soubor pamatuje
+CEKEJ = "[ČEKAT]"       # telefon_zeptej s tímhle textem jen čeká na odpověď na poslední zprávu
 ODPOVED_CEKAT_S = 50        # telefon_zeptej: déle volající čekat nevydrží
 ZIVY_HOVOR_S = 6 * 3600     # klíč hovoru → chat jen po dobu hovoru (a chvíli po něm)
 _ID = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
@@ -141,6 +142,8 @@ def _zadani(a):
     if _cisty(a.get("shrnuti"), 2000):
         text += "Shrnutí: " + _cisty(a.get("shrnuti"), 2000) + "\n\n"
     text += ("Přepis:\n" + prepis if prepis else "Přepis je prázdný (nikdo nemluvil).")
+    if a.get("_nahravka_cesta"):
+        text += "\n\nNahrávka hovoru: " + a["_nahravka_cesta"]
     text += ("\n\nTohle je záznam hovoru, který Křemílek uložil do Aladina. Až se na něj zeptám, "
              "odpovídej z něj; nic z něj sám neprováděj, dokud o to nepožádám.")
     return text
@@ -185,6 +188,40 @@ def _titulek(a):
     return f"{DRUHY.get(a.get('druh'), 'Hovor')}: {kdo}"
 
 
+MAX_NAHRAVKA = 3 * 1024 * 1024      # MP3 z Křemílka (brána pustí ~4 MB i s base64)
+SLOZKA_HOVORU = "Hovory"
+
+
+def _uloz_nahravku(a, druh):
+    """Nahrávka hovoru (MP3 v base64) do ~/Hovory v prostoru; vrátí cestu, nebo ''."""
+    b64 = a.get("nahravka")
+    if not b64 or not isinstance(b64, str):
+        return ""
+    import base64
+    try:
+        data = base64.b64decode(b64, validate=False)
+    except (ValueError, TypeError):
+        return ""
+    if not data or len(data) > MAX_NAHRAVKA or not (data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
+        return ""
+    try:
+        d = datetime.datetime.fromtimestamp(float(a.get("kdy") or time.time()))
+    except (TypeError, ValueError, OverflowError, OSError):
+        d = datetime.datetime.now()
+    jmeno = re.sub(r"[^\w .-]", "", _titulek({**a, "druh": druh}), flags=re.UNICODE).strip()[:60] or "Hovor"
+    slozka = os.path.join(core.HOME, SLOZKA_HOVORU)
+    os.makedirs(slozka, exist_ok=True)
+    cesta = os.path.join(slozka, f"{d:%Y-%m-%d %H%M} {jmeno}.mp3")
+    n = 2
+    while os.path.exists(cesta):
+        cesta = os.path.join(slozka, f"{d:%Y-%m-%d %H%M} {jmeno} ({n}).mp3")
+        n += 1
+    with open(cesta, "wb") as fh:
+        fh.write(data)
+    os.chmod(cesta, 0o600)
+    return cesta
+
+
 def hovor_uloz(a):
     hid = str(a.get("id") or "")
     if not _ID.fullmatch(hid):
@@ -195,6 +232,12 @@ def hovor_uloz(a):
         byl = data["hovory"].get(hid)
         if isinstance(byl, dict) and byl.get("chat"):
             return {"chat": byl["chat"], "nove": False}
+        try:
+            nahravka = _uloz_nahravku(a, druh)
+        except OSError as exc:
+            core.log_error("telefon: nahrávka", exc)
+            nahravka = ""
+        a = {**a, "_nahravka_cesta": nahravka}
         chat = str(a.get("chat") or "")
         if chat:
             # Hovor s Aladinem: chat už existuje (telefon_zeptej), jen se označí.
@@ -203,10 +246,10 @@ def hovor_uloz(a):
         else:
             chat = _zaloz_chat({**a, "druh": druh})
         data["hovory"][hid] = {"chat": chat, "titulek": _titulek(a), "kdy": float(a.get("kdy") or time.time()),
-                               "druh": druh, "zalozeno": time.time()}
+                               "druh": druh, "zalozeno": time.time(), **({"nahravka": nahravka} if nahravka else {})}
         _uloz(data)
     core.log(f"telefon: {DRUHY[druh].lower()} {hid[:12]} uložen jako chat {chat[:8]}")
-    return {"chat": chat, "nove": True}
+    return {"chat": chat, "nove": True, "nahravka": bool(nahravka)}
 
 
 def _cesta_chatu(chat):
@@ -273,6 +316,27 @@ def _posledni_odpoved(cesta, po_zprave):
     return "\n".join(t for t in text if t.strip()).strip()
 
 
+def _napojeni_nazvy():
+    """Názvy MCP napojení v prostoru (jak je zná Claude Code: mcp__<název>__nástroj)."""
+    try:
+        return sorted(n for n in (core._claude_json().get("mcpServers") or {}) if re.fullmatch(r"[\w.-]{1,80}", n))
+    except Exception:
+        return []
+
+
+def napojeni(_a=None):
+    """telefon_napojeni: napojení, která může Aladin po telefonu použít (Křemílek z nich vybírá)."""
+    return {"napojeni": _napojeni_nazvy()}
+
+
+def _zakazana_napojeni(seznam):
+    """Z Křemílka: napojení, která hovor nesmí použít — jen ta, která tu opravdu jsou."""
+    if not isinstance(seznam, list):
+        return []
+    jsou = set(_napojeni_nazvy())
+    return sorted({str(x) for x in seznam if str(x) in jsou})[:100]
+
+
 def zeptej(a):
     from . import fronta, mcp_tools, server
     klic = re.sub(r"[^0-9A-Za-z-]", "", str(a.get("hovor") or ""))[:40]
@@ -283,28 +347,42 @@ def zeptej(a):
         cekat = max(5.0, min(float(a.get("cekat") or ODPOVED_CEKAT_S), ODPOVED_CEKAT_S))
     except (TypeError, ValueError):
         cekat = ODPOVED_CEKAT_S
+    cekej = text.strip() == CEKEJ
     with _lock:
         data = _nacti()
         zivy = data["zive"].get(klic)
         chat = zivy.get("chat") if isinstance(zivy, dict) else ""
         s = mcp_tools._relace_session(chat) if chat else None
-        if not s:
+        if cekej:
+            # Jen dál čekat na odpověď na poslední zprávu z hovoru (Aladin po telefonu
+            # hlásí výsledek do hovoru, až je Claude hotový) — nic se tím nepíše.
+            if not s or not isinstance(zivy, dict) or not zivy.get("po"):
+                return {"chat": chat, "hotovo": False, "odpoved": "", "konec": True}
+            po = int(zivy["po"])
+        elif not s:
             # První otázka hovoru: nový chat s Claudem v domově prostoru.
+            zakazane = _zakazana_napojeni(a.get("bez_napojeni"))
             s = server.HUB.open("project", core.HOME, "Hovor s Aladinem", 120, 32, agent="claude",
-                                prompt=UVOD_TELEFON + "\n\n" + text)
+                                prompt=UVOD_TELEFON + "\n\n" + text,
+                                # Zákaz jako pravidla oprávnění (mcp__<název> = všechny nástroje napojení);
+                                # tvar --x=hodnota přežije i restart Clauda v agent-wrapper.sh.
+                                navic=["--settings=" + json.dumps({"permissions": {"deny": [
+                                    "mcp__" + n for n in zakazane]}}, separators=(",", ":"))]
+                                if zakazane else None)
             chat = getattr(s, "chat_id", "") or ""
             if not chat:
                 raise Chyba("Chat se nepodařilo založit.")
-            data["zive"][klic] = {"chat": chat, "kdy": time.time()}
+            data["zive"][klic] = {"chat": chat, "kdy": time.time(), "po": 1}
             _uloz(data)
             server.HUB.broadcast({"t": "tab-opened", **s.info()})
             core.log(f"telefon: Aladin po telefonu, chat {chat[:8]}")
             po = 1
-        else:
+        elif not cekej:
             cesta = core.transcript_for(s)
             po = (_zpravy_cloveka(cesta) if cesta else 0) + 1
             fronta.pridej(chat, text, None)
             data["zive"][klic]["kdy"] = time.time()
+            data["zive"][klic]["po"] = po
             _uloz(data)
     konec = time.time() + cekat
     cesta = ""

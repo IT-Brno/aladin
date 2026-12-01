@@ -362,6 +362,7 @@ TELEFON_TOOLS = [
                        volajici={"type": "string"}, cislo={"type": "string"},
                        trvani={"type": "number"}, shrnuti={"type": "string"},
                        chat={"type": "string"},
+                       nahravka={"type": "string"},
                        prepis={"type": "array", "items": {"type": "object"}})},
     {"name": "telefon_hovor_stav", "title": "Stav hovoru v Aladinovi",
      "description": "Je hovor uložený a pokračovalo se v jeho chatu?",
@@ -370,7 +371,11 @@ TELEFON_TOOLS = [
     {"name": "telefon_zeptej", "title": "Aladin po telefonu",
      "description": "Zpráva Claudovi v prostoru z hovoru (8 + PIN) a jeho odpověď.",
      "inputSchema": _s(hovor={"type": "string", "_req": True}, text={"type": "string", "_req": True},
-                       cekat={"type": "number"})},
+                       cekat={"type": "number"},
+                       bez_napojeni={"type": "array", "items": {"type": "string"}})},
+    {"name": "telefon_napojeni", "title": "Napojení pro telefon",
+     "description": "Názvy MCP napojení v prostoru; Křemílek z nich vybírá, která Aladin po telefonu nesmí použít.",
+     "inputSchema": _s(), "annotations": {"readOnlyHint": True}},
 ]
 TELEFON_NAMES = {t["name"] for t in TELEFON_TOOLS}
 

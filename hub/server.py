@@ -703,7 +703,7 @@ class Hub:
         return None
 
     def open(self, kind, path, title, cols, rows, agent="", model="", resume="", fork=False,
-             vault="", prompt="", ukol="", spici=False, chce_misto=None):
+             vault="", prompt="", ukol="", spici=False, chce_misto=None, navic=None):
         # Tab s úkolem ze serveru (hub/pocitac.py): otevřený kvůli úkolu, nebo
         # pokračování jeho konverzace. Dostane hook, přes který žádosti
         # o souhlas jdou i na server; ručně otevřený tab nic z toho nemá.
@@ -712,6 +712,10 @@ class Hub:
                 and not core.on_gateway():
             meta = pocitac.ukol_for_tab(ukol, resume)
             launch = pocitac.tab_launch(meta) if meta else None
+        # Přepínače Claude Code navíc (hub/telefon.py: napojení, která hovor nesmí použít).
+        if navic and kind == "project" and (agent or core.default_agent()) == "claude":
+            launch = dict(launch or {"args": [], "env": {}, "bypass": True})
+            launch["args"] = list(launch.get("args") or []) + [str(x) for x in navic]
         script, cwd, env = self._command_for(kind, path, agent, model, resume, fork, vault, prompt,
                                              launch)
         # Agent si model mohl doplnit sám (Ollama bez modelu nespustíš) —
@@ -739,7 +743,7 @@ class Hub:
         session.misto_pevne = bool(resume) and not fork
         if m and getattr(session, "chat_id", "") and not resume:
             misto.uloz_chat(session.chat_id, m)
-        if launch:
+        if launch and meta:
             pocitac.bind_tab(launch, session, meta)
         return session
 
