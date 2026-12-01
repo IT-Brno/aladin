@@ -3320,6 +3320,13 @@ function relaceRadky(vsechnyProstory) {
         row.title = `${x.titulek}\nSdílí ${x.majitel} na serveru ${x.host} — ` +
           (x.role === 'pise' ? 'smíš psát' : 'jen čtení') + '\nKlikni a otevře se na serveru.';
         row.onclick = () => { otevriSdilenyPc(x); closeDrawer(); };
+        row.oncontextmenu = (e) => {
+          e.preventDefault();
+          showMenu(e.clientX, e.clientY, [
+            {icon: 'i-trash', label: 'Odejít ze sdílení', run: () => odejitZeSdileni(x.titulek, x.majitel,
+              () => api('account', {action: 'sdilene-odejit', server: x.server, id: x.id}),
+              () => { RELACE_PC = RELACE_PC.filter((y) => !(y.server === x.server && y.id === x.id)); })}]);
+        };
         return row;
       }};
     });
@@ -3348,10 +3355,36 @@ function relaceRadky(vsechnyProstory) {
       row.title = `${s.titulek}\nSdílí ${s.majitel} — ` + (s.role === 'pise' ? 'smíš psát' : 'jen čtení') +
         (s.diva.length ? '\nDívá se ' + s.diva.join(', ') : '');
       row.onclick = () => { otevriSdilenyTab(s, true); closeDrawer(); };
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        showMenu(e.clientX, e.clientY, [
+          {icon: 'i-trash', label: 'Odejít ze sdílení', run: () => odejitZeSdileni(s.titulek, s.majitel,
+            () => relaceGw('', {akce: 'odejit', id: s.id}),
+            () => { RELACE.semnou = RELACE.semnou.filter((y) => y.id !== s.id); syncSdileneTaby(); })}]);
+      };
       return row;
     }});
   }
   return out;
+}
+
+/* Odejít ze sdílení chatu, který mi někdo sdílí: zmizí ze seznamu a nevrátí se
+   (majitel ho může nasdílet znovu). „Chci mít možnost odejít z nasdílení“ (Jura, 1. 12. 2026). */
+async function odejitZeSdileni(titulek, majitel, volani, poOdchodu) {
+  const ok = await askConfirm({
+    title: 'Odejít ze sdílení?',
+    html: `Chat <b>${escapeHtml(titulek || '')}</b> od ${escapeHtml(majitel || '')} zmizí z tvého seznamu. ` +
+          'Vrátit se do něj půjde, jen když ti ho nasdílí znovu.',
+    yes: 'Odejít', no: 'Zrušit'});
+  if (!ok) return;
+  try {
+    const r = await volani();
+    if (r && r.error) return toast(r.error);
+    poOdchodu();
+    chatsSig = '';
+    renderChatsSoon();
+    toast('Odešel jsi ze sdílení.');
+  } catch (e) { toast(e.message); }
 }
 
 function renderRelace() {

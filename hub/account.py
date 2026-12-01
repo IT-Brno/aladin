@@ -716,6 +716,19 @@ def sdilene_vse(max_age=45):
     return out
 
 
+def sdilene_odejit(server, rid):
+    """Odejít ze sdílení chatu na daném serveru (chat mi sdílí někdo jiný)."""
+    base = normalize(server)
+    hit = next(((b, t) for b, t, _u in _vsechny_prihlasene() if b == base), None)
+    if not hit:
+        return {"error": "K tomu serveru nejsi přihlášený."}
+    data, err, _kind = _call("/gw/pc/sdilene/odejit", token=hit[1], base=base, payload={"id": str(rid or "")})
+    if not data or not data.get("ok"):
+        return {"error": (data or {}).get("error") or err or "Server teď neodpovídá."}
+    _SDILENE.update(at=0.0, data=None)
+    return {"ok": True}
+
+
 def handoff_na(server, nxt="", timeout=TIMEOUT):
     """Jako handoff(), ale pro kterýkoli uložený server a s cílem po přihlášení
     (`/?relace=<id>` = rovnou sdílený chat). Aktivní server se nemění."""

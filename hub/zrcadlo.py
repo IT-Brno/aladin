@@ -267,6 +267,10 @@ def smazano(chat):
         data["smazat"] = data["smazat"][-200:]
         data["chaty"].pop(chat, None)
         _uloz(data)
+        # Ze seznamu ze serveru hned pryč — jinak by se chat do smazání na serveru
+        # (prostor spí, server nedostupný, přihlášení vypršelo) v seznamu vracel.
+        if isinstance(_BEH.get("seznam"), list):
+            _BEH["seznam"] = [c for c in _BEH["seznam"] if c.get("id") != chat]
     threading.Thread(target=_posli_smazane, daemon=True, name="zrcadlo-smazat").start()
     return True
 
@@ -548,7 +552,9 @@ def prehled(obnovit=False):
         beh = {"posledni": int(_BEH["posledni"]), "chyba": _BEH["chyba"], "pocet": _BEH["pocet"]}
     return {"zapnuto": zap, "pripojeno": pripojen, "na_serveru": na_serveru(),
             "nastaveno": core.CONFIG.get("zrcadlo", True) is not False,
-            **beh, "server": data["server"], "chaty": seznam or []}
+            **beh, "server": data["server"],
+            # Chaty smazané na počítači, které server ještě nesmazal: v seznamu se neukazují.
+            "chaty": [c for c in (seznam or []) if c.get("id") not in set(data.get("smazat") or [])]}
 
 
 def prevzit(chat):

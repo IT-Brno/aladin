@@ -1157,6 +1157,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_handoff(method)
             if route == "/gw/pc/sdilene":
                 return self._gw_pc_sdilene()
+            if route == "/gw/pc/sdilene/odejit":
+                return self._gw_pc_sdilene_odejit(method)
             # Most na počítač: počítač se ptá tokenem zařízení, prostor volá
             # svým žetonem. Ani jedno nejde přes cookie a nic z toho se neproxuje.
             if route == "/gw/pocitac/poll":
@@ -3102,6 +3104,19 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 "posledni_kdo", "oznameno")
         return self._json({"ok": True, "semnou": [{k: s.get(k) for k in keep if k in s}
                                                    for s in data.get("semnou") or []]})
+
+    def _gw_pc_sdilene_odejit(self, method):
+        """Appka na počítači: odejít ze sdílení chatu, který mi někdo sdílí (relace.odejit)."""
+        if method != "POST":
+            return self._json({"error": "Jen POST."}, 405)
+        user = self._bearer()
+        if not user:
+            return self._json({"error": "Neplatný token."}, 401)
+        form = self._read_form()
+        try:
+            return self._json(relace.odejit(user, str(form.get("id") or "")))
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
 
     def _gw_handoff(self, method):
         """Vymění platný token za jednorázový kód do adresy prohlížeče."""

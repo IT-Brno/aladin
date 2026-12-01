@@ -2137,6 +2137,8 @@ class Handler(BaseHTTPRequestHandler):
                 if core.on_gateway():
                     return self._json({"chaty": [], "chyby": []})
                 return self._json(account.sdilene_vse(0 if payload.get("hned") else 45))
+            if action == "sdilene-odejit":
+                return self._json(account.sdilene_odejit(payload.get("server", ""), payload.get("id", "")))
             if action == "sdilene-otevrit":
                 # Okno přejde na server rovnou do sdíleného chatu (aktivní server se nemění).
                 rid = str(payload.get("id") or "")
