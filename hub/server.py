@@ -3052,7 +3052,9 @@ def listdir(path):
 
 
 _NAHLED_TYPY = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-                ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp"}
+                ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp",
+                # Nahrávka hovoru z Křemílka (hub/telefon.py, ~/Hovory) se v chatu přehrává přímo.
+                ".mp3": "audio/mpeg"}
 
 
 class HubHTTPServer(ThreadingHTTPServer):

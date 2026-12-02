@@ -2756,6 +2756,26 @@
         const radek = bublina(b, b.mid ? 'mid' : '',
           b.mid ? '✓ Claude si to přečetl během práce' : '');
         mount.appendChild(radek);
+        /* Záznam hovoru z Křemílka nese řádek „Nahrávka hovoru: <cesta>.mp3“ — pod zprávou je přehrávač,
+           ať si jde celý rozhovor poslechnout rovnou tady (hub/telefon.py ukládá MP3 do ~/Hovory). */
+        const nahr = /^Nahrávka hovoru: (\/.+\.mp3)\s*$/m.exec(b.text || '');
+        if (nahr && global.HubSoubor && global.HubSoubor.nahled) {
+          const box = el('div', 'cteni-nahravka');
+          box.appendChild(el('div', 'cteni-nahravka-t', '🎧 Nahrávka hovoru'));
+          const a = document.createElement('audio');
+          a.controls = true;
+          a.preload = 'none';
+          a.src = global.HubSoubor.nahled(nahr[1]);
+          a.style.cssText = 'width:100%;max-width:420px;margin-top:6px';
+          box.appendChild(a);
+          const dl = document.createElement('a');
+          dl.href = global.HubSoubor.url(nahr[1]);
+          dl.textContent = 'Stáhnout';
+          dl.className = 'cteni-nahravka-dl';
+          dl.style.cssText = 'display:inline-block;margin-left:10px;font-size:12px';
+          box.appendChild(dl);
+          radek.appendChild(box);
+        }
         if (zadaniZ) { zadaniZ.row = radek; zadaniZ = null; }
         if (b.text) pripojPoznamku(radek, b.text);
         if (b.uuid && global.HubRewind && !(typeof sdileny === 'function' ? sdileny() : sdileny)) global.HubRewind.pripoj(radek, b);
