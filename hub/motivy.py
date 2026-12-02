@@ -15,7 +15,8 @@ Motiv je složka s `motiv.json` a volitelně `motiv.css`:
   Je to jen CSS, žádný skript — ale může stáhnout obrázek nebo font odjinud,
   proto se motivy berou jen z vlastního katalogu (hub/market.py) nebo z gitu.
 
-Přibalené motivy leží v hub/motivy/<id>/, nainstalované v ~/.claude/hub-motivy/<id>/.
+Motivy nejsou přibalené v appce: všechny jdou z Aladin Marketu (hub/market.py) a leží
+v ~/.claude/hub-motivy/<id>/.
 Zapnutý je jeden (`motiv` v hub-config); prázdný = výchozí vzhled Aladina.
 """
 import json
@@ -28,7 +29,6 @@ from . import core
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-PRIBALENE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "motivy")
 KLICE = set(core.DARK) - {"TERM_PALETTE"}
 SOUBORY = {".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
            ".jpg": "image/jpeg", ".webp": "image/webp", ".woff2": "font/woff2", ".woff": "font/woff"}
@@ -39,14 +39,11 @@ def slozka():
 
 
 def _kde(mid):
-    """Složka motivu: nainstalovaný má přednost před přibaleným téhož jména."""
+    """Složka nainstalovaného motivu ("" = není nainstalovaný)."""
     if not ID_RE.match(str(mid or "")):
         return ""
-    for base in (slozka(), PRIBALENE):
-        path = os.path.join(base, mid)
-        if os.path.isfile(os.path.join(path, "motiv.json")):
-            return path
-    return ""
+    path = os.path.join(slozka(), mid)
+    return path if os.path.isfile(os.path.join(path, "motiv.json")) else ""
 
 
 def _manifest(path):
@@ -105,17 +102,16 @@ def aktivni():
 
 
 def seznam():
-    """Přibalené i nainstalované motivy; nainstalovaný přebije přibalený téhož id."""
+    """Nainstalované motivy (z Aladin Marketu nebo z gitu)."""
     out = {}
-    for base, vlastni in ((PRIBALENE, False), (slozka(), True)):
-        try:
-            names = sorted(os.listdir(base))
-        except OSError:
-            continue
-        for mid in names:
-            path = os.path.join(base, mid)
-            if ID_RE.match(mid) and os.path.isdir(path):
-                out[mid] = _polozka(mid, path, vlastni)
+    try:
+        names = sorted(os.listdir(slozka()))
+    except OSError:
+        names = []
+    for mid in names:
+        path = os.path.join(slozka(), mid)
+        if ID_RE.match(mid) and os.path.isdir(path):
+            out[mid] = _polozka(mid, path, True)
     akt = aktivni()
     for p in out.values():
         p["aktivni"] = p["id"] == akt
@@ -191,7 +187,7 @@ def odeber(mid):
     cil = os.path.join(slozka(), mid)
     root = os.path.realpath(slozka())
     if not os.path.isdir(cil) or os.path.islink(cil) or os.path.dirname(os.path.realpath(cil)) != root:
-        return {"ok": False, "message": "Přibalený motiv odebrat nejde."}
+        return {"ok": False, "message": "Takový motiv tu není."}
     if core.CONFIG.get("motiv") == mid:
         core.save_config({"motiv": ""})
     shutil.rmtree(cil)

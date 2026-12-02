@@ -270,6 +270,20 @@ VYNECHAT = {"jev"}                                   # AI model — patří do n
 SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
+def vychozi_motiv():
+    """Kdo si motiv nikdy nevybral, má mít výchozí (motivy.VYCHOZI_MOTIV) — motivy
+    nejsou přibalené v appce, tak se jednou stáhne z katalogu. Bez sítě se jen
+    zkusí příště; hotový nebo odebraný (uložené `motiv: ""`) se nic neděje."""
+    mid = motivy.VYCHOZI_MOTIV
+    if "motiv" in core.CONFIG or motivy._kde(mid):
+        return
+    try:
+        out = instaluj("motivy", mid)
+        core.log(f"výchozí motiv {mid}: " + ("nainstalován" if out.get("ok") else str(out.get("message"))))
+    except Exception as exc:  # síť, GitHub… — nesmí shodit start
+        core.log(f"výchozí motiv {mid}: {exc}")
+
+
 def _zdroj_skillu():
     """Složka se šablonami skillů: klon repa v ~/.claude/hub-src, záložně
     skills/ vedle hub/ (hub puštěný přímo z repa). Nainstalovaný hub leží

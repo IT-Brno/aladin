@@ -3239,6 +3239,9 @@ def start():
     # První /api/state chce doctor() (agenti v PATH) — ať je připravený, než
     # se okno rozjede, místo aby na něj čekalo první načtení stránky.
     threading.Thread(target=_zahrat_doctor, daemon=True).start()
+    # Motivy nejsou v appce, jdou z Aladin Marketu — výchozí se při prvním startu stáhne.
+    from . import market
+    threading.Thread(target=market.vychozi_motiv, daemon=True).start()
     # Taby průběžně na disk — po pádu nebo zabití se appka vrátí, kde byla.
     threading.Thread(target=restart.keep_saving,
                      args=(HUB, "uspani" if core.on_gateway() else "zavreni"),
