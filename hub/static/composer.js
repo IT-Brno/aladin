@@ -2633,17 +2633,30 @@
       // Historie je vlastní: Claudeovu bychom listovali v poli, které není
       // vidět, a člověk by netušil, co vlastně odesílá.
       if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && history.length) {
-        const oneLine = !input.value.includes('\n');
-        if (!oneLine) return;
+        const listuje = histAt !== -1;
+        const nahoru = ev.key === 'ArrowUp';
+        // Rozepsaný text na víc řádků patří šipkám v textu. Když ale už listuju
+        // historií, musí jít vrátit i přes víceřádkovou zprávu — jinak by člověk
+        // uvízl a k rozepsanému se nedostal.
+        if (!listuje) {
+          if (input.value.includes('\n') || !nahoru) return;
+        } else if (input.value.includes('\n')) {
+          const kurzor = input.selectionStart;
+          if (nahoru ? input.value.slice(0, kurzor).includes('\n')
+                     : input.value.slice(kurzor).includes('\n')) return;
+        }
         ev.preventDefault();
-        if (ev.key === 'ArrowUp') {
-          if (histAt === -1) { draft = input.value; histAt = history.length; }
+        if (nahoru) {
+          if (!listuje) { draft = input.value; histAt = history.length; }
           histAt = Math.max(0, histAt - 1);
-          input.value = history[histAt];
+          input.value = history[histAt] || '';
+        } else if (histAt + 1 >= history.length) {
+          // Přes nejnovější zpátky k tomu, co jsem rozepsal (nikdy ne undefined).
+          histAt = -1;
+          input.value = typeof draft === 'string' ? draft : '';
         } else {
-          histAt = histAt === -1 ? -1 : histAt + 1;
-          input.value = histAt >= history.length ? (histAt = -1, draft)
-                                                 : history[histAt];
+          histAt += 1;
+          input.value = history[histAt] || '';
         }
         autogrow();
         input.setSelectionRange(input.value.length, input.value.length);
