@@ -716,6 +716,23 @@ def sdilene_vse(max_age=45):
     return out
 
 
+def nahravka(cesta):
+    """Nahrávka hovoru ze serveru (bajty MP3), nebo None. Zkusí všechny přihlášené servery:
+    cesta je z prostoru, kde hovor skončil, a počítač neví, ze kterého serveru chat přišel."""
+    for base, token, _u in _vsechny_prihlasene():
+        req = urllib.request.Request(base + "/gw/zrcadlo/nahravka?cesta=" + urllib.parse.quote(str(cesta or ""), safe=""))
+        req.add_header("User-Agent", UA)
+        req.add_header("Authorization", "Bearer " + token)
+        try:
+            with urllib.request.urlopen(req, timeout=20, context=_context()) as res:
+                data = res.read(9 * 1024 * 1024)
+            if data:
+                return data
+        except Exception:
+            continue
+    return None
+
+
 def sdilene_odejit(server, rid):
     """Odejít ze sdílení chatu na daném serveru (chat mi sdílí někdo jiný)."""
     base = normalize(server)

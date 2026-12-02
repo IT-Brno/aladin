@@ -1982,6 +1982,13 @@ class Handler(BaseHTTPRequestHandler):
                 "X-Frame-Options": "SAMEORIGIN"})
         if name == "soubor":
             return self._soubor_ke_stazeni(query, guest)
+        if name == "hovor-nahravka" and not guest and not core.on_gateway():
+            # Nahrávka hovoru z Křemílka v kopii chatu na počítači: soubor leží na serveru (~/Hovory v prostoru).
+            data = account.nahravka((query.get("path") or [""])[0])
+            if not data:
+                return self._json({"error": "Nahrávka teď nejde stáhnout ze serveru."}, 404)
+            return self._send(200, data, "audio/mpeg", {"Content-Security-Policy": "default-src 'none'; sandbox",
+                                                         "X-Content-Type-Options": "nosniff"})
         if name == "stazene":
             # Co naposledy stáhl vestavěný prohlížeč (hub/stazene.py).
             return self._json({"slozka": core.STAZENE_DIR, "soubory": stazene.posledni()})

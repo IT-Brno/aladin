@@ -602,6 +602,7 @@ function souborUrl(path, info) {
   return `/api/soubor?t=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(path)}${info ? '&info=1' : ''}`;
 }
 window.HubSoubor = {
+  token: () => TOKEN,
   url: (path) => souborUrl(path),
   // Obrázek k náhledu přímo v chatu (správný typ místo přílohy, hub/server.py).
   nahled: (path) => souborUrl(path) + '&nahled=1',
@@ -2760,7 +2761,8 @@ async function resumeChat(c, prompt, preneseny) {
   // přepisovaly historii — otevře se proto její kopie.
   let fork = false;
   // Prave preneseny chat je cerstvy jen proto, ze jsme ho pred chvili zapsali - nikde jinde nebezi.
-  if (!preneseny && Date.now() / 1000 - c.updated < 180 && psanoPoNasemZavreni(c)) {
+  // Záznam hovoru z Křemílka je hotová věc, ne běžící konverzace: na „běží jinde“ se u něj neptáme.
+  if (!preneseny && !c.volani && Date.now() / 1000 - c.updated < 180 && psanoPoNasemZavreni(c)) {
     if (!(await HubDialog.confirm(`Konverzace „${c.title}" se změnila před chvílí — nejspíš ještě běží jinde.\n\n` +
                  'Otevřít její kopii? Původní konverzace zůstane, jak je.', {title: 'Konverzace možná běží jinde', ok: 'Otevřít kopii'}))) return;
     fork = true;

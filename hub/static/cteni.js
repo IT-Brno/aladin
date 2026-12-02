@@ -1815,6 +1815,64 @@
       return kdy;
     }
 
+    /* Záznam hovoru z Křemílka (hub/telefon.py): místo holého textu karta s hlavičkou, přehrávačem
+       nahrávky, shrnutím a přepisem po replikách. Co není ve tvaru záznamu, zůstane obyčejný text. */
+    function hovorKarta(text) {
+      const m = /^\[([^\]\n]*z Křemílka[^\]\n]*)\]\s*\n([\s\S]*)$/.exec(String(text || '').trim());
+      if (!m) return null;
+      const hlava = m[1].split(' · ');
+      let telo = m[2].replace(/\n*Tohle je záznam hovoru, který Křemílek uložil do Aladina\.[\s\S]*$/, '').trim();
+      let nahravka = '';
+      telo = telo.replace(/\n*Nahrávka hovoru: (\/.+\.mp3)[ \t]*$/m, (_x, c) => { nahravka = c; return ''; }).trim();
+      let shrnuti = '';
+      telo = telo.replace(/^Shrnutí: ([\s\S]*?)(?:\n\n|$)/, (_x, t) => { shrnuti = t.trim(); return ''; }).trim();
+      const prepis = telo.replace(/^Přepis:\s*\n?/, '');
+      const box = el('div', 'cteni-hovor');
+      const h = el('div', 'cteni-hovor-hlava');
+      h.appendChild(el('span', 'cteni-hovor-ico', /Aladin/.test(hlava[0]) ? '✦' : '☎'));
+      const t = el('div', 'cteni-hovor-titul');
+      t.appendChild(el('div', 'cteni-hovor-nazev', hlava[0]));
+      if (hlava.length > 1) t.appendChild(el('div', 'cteni-hovor-meta', hlava.slice(1).join(' · ')));
+      h.appendChild(t);
+      box.appendChild(h);
+      if (nahravka && global.HubSoubor && global.HubSoubor.nahled) {
+        const pl = el('div', 'cteni-hovor-prehravac');
+        const a = document.createElement('audio');
+        a.controls = true;
+        a.preload = 'none';
+        a.src = global.HubSoubor.nahled(nahravka);
+        // Kopie chatu na počítači: soubor je jen na serveru — přehrávač si ho vezme odtamtud.
+        a.addEventListener('error', () => {
+          if (a.dataset.zeServeru) return;
+          a.dataset.zeServeru = '1';
+          a.src = '/api/hovor-nahravka?t=' + encodeURIComponent(global.HubSoubor.token ? global.HubSoubor.token() : '') +
+                  '&path=' + encodeURIComponent(nahravka);
+        });
+        pl.appendChild(a);
+        const dl = el('a', 'cteni-hovor-dl', 'Stáhnout');
+        dl.href = global.HubSoubor.url(nahravka);
+        a.addEventListener('error', () => { dl.href = a.src; });       // kopie na počítači: odkaz ze serveru
+        pl.appendChild(dl);
+        box.appendChild(pl);
+      }
+      if (shrnuti) box.appendChild(el('div', 'cteni-hovor-shrnuti', shrnuti));
+      if (/^Přepis je prázdný/.test(prepis)) box.appendChild(el('div', 'cteni-hovor-prazdny', prepis));
+      else if (prepis) {
+        const list = el('div', 'cteni-hovor-prepis');
+        for (const r of prepis.split('\n')) {
+          const mm = /^([^:\n]{1,40}): ([\s\S]+)$/.exec(r);
+          if (!mm) { if (r.trim()) list.appendChild(el('div', 'cteni-hovor-radek', r)); continue; }
+          const radek = el('div', 'cteni-hovor-radek');
+          const kdo = el('span', 'cteni-hovor-kdo', mm[1]);
+          kdo.dataset.kdo = /^Aladin$/i.test(mm[1]) ? 'aladin' : /^Ty$/i.test(mm[1]) ? 'ty' : /hovoru/i.test(mm[1]) ? 'hovor' : 'jiny';
+          radek.append(kdo, el('span', 'cteni-hovor-text', mm[2]));
+          list.appendChild(radek);
+        }
+        box.appendChild(list);
+      }
+      return box;
+    }
+
     function bublina(b, cls, stitek) {
       const row = el('div', 'cteni-me' + (cls ? ' ' + cls : ''));
       let kdo = '';
@@ -1849,7 +1907,9 @@
         }
         bubble.appendChild(imgs);
       }
-      if (b.text) bubble.appendChild(textSOdkazy(b.text));
+      const hovor = b.text ? hovorKarta(b.text) : null;
+      if (hovor) { row.classList.add('cteni-hovor-row'); bubble.appendChild(hovor); }
+      else if (b.text) bubble.appendChild(textSOdkazy(b.text));
       // Stránka z rozšíření Aladin v prohlížeči (hub/rozsireni.py): příloha, ne text pro Clauda.
       if (b.stranka && (b.stranka.title || b.stranka.url)) {
         const p = el('a', 'cteni-stranka');
@@ -2756,26 +2816,6 @@
         const radek = bublina(b, b.mid ? 'mid' : '',
           b.mid ? '✓ Claude si to přečetl během práce' : '');
         mount.appendChild(radek);
-        /* Záznam hovoru z Křemílka nese řádek „Nahrávka hovoru: <cesta>.mp3“ — pod zprávou je přehrávač,
-           ať si jde celý rozhovor poslechnout rovnou tady (hub/telefon.py ukládá MP3 do ~/Hovory). */
-        const nahr = /^Nahrávka hovoru: (\/.+\.mp3)\s*$/m.exec(b.text || '');
-        if (nahr && global.HubSoubor && global.HubSoubor.nahled) {
-          const box = el('div', 'cteni-nahravka');
-          box.appendChild(el('div', 'cteni-nahravka-t', '🎧 Nahrávka hovoru'));
-          const a = document.createElement('audio');
-          a.controls = true;
-          a.preload = 'none';
-          a.src = global.HubSoubor.nahled(nahr[1]);
-          a.style.cssText = 'width:100%;max-width:420px;margin-top:6px';
-          box.appendChild(a);
-          const dl = document.createElement('a');
-          dl.href = global.HubSoubor.url(nahr[1]);
-          dl.textContent = 'Stáhnout';
-          dl.className = 'cteni-nahravka-dl';
-          dl.style.cssText = 'display:inline-block;margin-left:10px;font-size:12px';
-          box.appendChild(dl);
-          radek.appendChild(box);
-        }
         if (zadaniZ) { zadaniZ.row = radek; zadaniZ = null; }
         if (b.text) pripojPoznamku(radek, b.text);
         if (b.uuid && global.HubRewind && !(typeof sdileny === 'function' ? sdileny() : sdileny)) global.HubRewind.pripoj(radek, b);

@@ -1157,6 +1157,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_handoff(method)
             if route == "/gw/pc/sdilene":
                 return self._gw_pc_sdilene()
+            if route == "/gw/zrcadlo/nahravka":
+                return self._gw_nahravka()
             if route == "/gw/pc/sdilene/odejit":
                 return self._gw_pc_sdilene_odejit(method)
             # Most na počítač: počítač se ptá tokenem zařízení, prostor volá
@@ -3104,6 +3106,25 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 "posledni_kdo", "oznameno")
         return self._json({"ok": True, "semnou": [{k: s.get(k) for k in keep if k in s}
                                                    for s in data.get("semnou") or []]})
+
+    def _gw_nahravka(self):
+        """Appka na počítači: nahrávka hovoru z Křemílka (~/Hovory v prostoru, hub/telefon.py), aby šla
+        přehrát i v kopii chatu na počítači. Jen MP3 z té jedné složky vlastníka tokenu."""
+        user = self._bearer()
+        if not user:
+            return self._json({"error": "Neplatný token."}, 401)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        cesta = (query.get("cesta") or [""])[0]
+        zaklad = os.path.realpath(os.path.join(workspace.home_for(user), "Hovory"))
+        full = os.path.realpath(cesta) if cesta else ""
+        if not full.startswith(zaklad + os.sep) or not full.lower().endswith(".mp3") or not os.path.isfile(full):
+            return self._json({"error": "Nahrávka tu není."}, 404)
+        try:
+            with open(full, "rb") as fh:
+                data = fh.read(8 * 1024 * 1024)
+        except OSError:
+            return self._json({"error": "Nahrávka nejde přečíst."}, 404)
+        return self._send(200, data, "audio/mpeg", {"Accept-Ranges": "none"})
 
     def _gw_pc_sdilene_odejit(self, method):
         """Appka na počítači: odejít ze sdílení chatu, který mi někdo sdílí (relace.odejit)."""
