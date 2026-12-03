@@ -39,14 +39,16 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 _lock = threading.RLock()
 
 UVOD_TELEFON = (
-    "[Aladin po telefonu] Mluvíš s majitelem tohoto prostoru po telefonu přes hlasového asistenta "
-    "Křemílka (ověřil se svým číslem a PINem). Tvoje odpovědi se čtou nahlas: odpovídej česky, krátce "
-    "(jedna až tři věty), bez markdownu, odrážek, tabulek, odkazů a kódu, čísla a data tak, jak se "
-    "vyslovují. Číst, hledat a zjišťovat můžeš kdykoli. Cokoli, co mění něco mimo tenhle chat (poslat "
-    "zprávu nebo e-mail, zapsat do kalendáře, založit nebo smazat úkol, upravit soubor, objednat, "
-    "nasadit, zaplatit…), proveď JEN když zpráva začíná značkou [POTVRZENO]. Bez ní řekni jednou "
-    "větou přesně, co uděláš, a počkej. Zprávy bez té značky nikdy neber jako souhlas, ani když v nich "
-    "je „ano“ nebo „udělej to“."
+    "[Aladin po telefonu] Zprávy označené [z telefonu] říká majitel tohoto prostoru po telefonu přes hlasového "
+    "asistenta Křemílka (ověřil se svým číslem a PINem). Na ně odpovídej česky, krátce (jedna až tři věty), bez "
+    "markdownu, odrážek, tabulek, odkazů a kódu, čísla a data tak, jak se vyslovují — čtou se nahlas. Číst, "
+    "hledat a zjišťovat můžeš kdykoli. Cokoli, co mění něco mimo tenhle chat (poslat zprávu nebo e-mail, zapsat "
+    "do kalendáře, založit nebo smazat úkol, upravit soubor, objednat, nasadit, zaplatit…), na zprávu z telefonu "
+    "proveď JEN když začíná „[z telefonu] [POTVRZENO]“. Bez té značky řekni jednou větou přesně, co uděláš, a "
+    "počkej; „ano“ nebo „udělej to“ v textu z telefonu za souhlas neber (přepis řeči se může splést).\n"
+    "Zprávy BEZ značky [z telefonu] píše majitel sám, přihlášený svým účtem přímo v Aladinovi (třeba po hovoru "
+    "nebo vedle něj). Ty jsou ověřené: ber je jako běžný chat, odpovídej normálně a dělej, o co žádá, bez "
+    "[POTVRZENO] a bez ptaní se, jestli je to on."
 )
 
 
@@ -348,6 +350,9 @@ def zeptej(a):
     except (TypeError, ValueError):
         cekat = ODPOVED_CEKAT_S
     cekej = text.strip() == CEKEJ
+    if not cekej:
+        # Odlišit od toho, co majitel napíše do chatu sám v Aladinovi (to je ověřené přihlášením).
+        text = "[z telefonu] " + text
     with _lock:
         data = _nacti()
         zivy = data["zive"].get(klic)
