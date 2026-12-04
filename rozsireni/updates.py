@@ -3,6 +3,7 @@
 
     ./updates.py <signed.xpi> <https://url/where/the.xpi/will/be> [updates.json]
 
+Upload updates.json as `updates.txt` next to `updates.php` (WEDOS blocks static .json).
 Reads id + version from the xpi's manifest, keeps older entries already in updates.json,
 writes the new one with sha256. Upload both the .xpi and updates.json to the update_url folder.
 """
