@@ -84,9 +84,12 @@
     <button class="chip-povolit" id="stranka-povolit" type="button" hidden>Povolit</button>
     <button class="chip-x" id="stranka-vypnout" type="button" title="Tentokrát stránku nepřikládat">×</button>
   </div>
-  <div class="bublina">
+  <div class="prilohy" id="prilohy" hidden></div>
+  <div class="bublina" id="bublina">
     <textarea id="text" rows="2" placeholder="Napiš Aladinovi… (Enter odešle, Shift+Enter nový řádek)"></textarea>
     <div class="radek">
+      <button class="chip" id="priloha" type="button" title="Přiložit soubor nebo obrázek (jde i vložit Ctrl+V nebo přetáhnout)">📎</button>
+      <input type="file" id="soubor" multiple hidden>
       <button class="chip" id="screenshot" type="button" title="Přiložit screenshot viditelné části stránky">📷 Screenshot</button>
       <button class="ucet" id="ucet" type="button" title="Přepnout server"></button>
       <button class="poslat" id="poslat" type="button" title="Odeslat">↑</button>

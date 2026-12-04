@@ -32,6 +32,8 @@ MAX_STRANKA = 400_000        # text stránky do souboru (znaků)
 MAX_HTML = 6_000_000         # celý HTML kód stránky (znaků)
 UKAZKA = 500                 # kolik z textu stránky jde rovnou do zprávy
 MAX_OBRAZEK = 8 * 1024 * 1024
+MAX_PRILOHA = 20 * 1024 * 1024   # jedna příloha vložená do chatu
+MAX_PRILOH = 6
 SLOZKA = "hub-stranky"       # ~/.claude/hub-stranky/ — stránky poslané z rozšíření
 DRZET_DNI = 14
 CHATY = "hub-prohlizec-chaty.json"   # ~/.claude/ — které chaty vznikly z rozšíření
@@ -231,6 +233,38 @@ def _otevri(chat="", title=""):
     return server.HUB.open("project", core.HOME, title, 120, 32, agent="claude")
 
 
+def _uloz_prilohy(seznam):
+    """Soubory vložené do chatu → soubory v prostoru; vrátí [(název, cesta)]."""
+    if not isinstance(seznam, list):
+        return []
+    vysledek = []
+    for i, p in enumerate(seznam[:MAX_PRILOH]):
+        if not isinstance(p, dict):
+            continue
+        raw_text = str(p.get("data") or "")
+        if raw_text.startswith("data:"):
+            raw_text = raw_text.split(",", 1)[-1]
+        try:
+            raw = base64.b64decode(raw_text, validate=True)
+        except ValueError:
+            raise ChybaRozsireni("Příloha je poškozená.") from None
+        if not raw:
+            continue
+        if len(raw) > MAX_PRILOHA:
+            raise ChybaRozsireni("Příloha je moc velká (nejvýš 20 MB).")
+        nazev = re.sub(r"[^\w.\- ]", "_", os.path.basename(str(p.get("name") or "priloha")))[:80].strip(" .") or "priloha"
+        je_obr = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" \
+            or raw[:4] == b"GIF8" or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+        slozka = core.IMAGE_DIR if je_obr else _slozka()
+        os.makedirs(slozka, mode=0o700, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        path = os.path.join(slozka, f"{stamp}-{i}-{nazev}")
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        vysledek.append((nazev, path))
+    return vysledek
+
+
 def poslat(args):
     """{chat?, text, stranka?: {url, title, vyber, text}, obrazek?: base64, id?}
     → {chat, tab, zprava}. Bez `chat` (nebo když už neběží) se otevře tab."""
@@ -239,7 +273,11 @@ def poslat(args):
         raise ChybaRozsireni("Neplatné číslo chatu.")
     stranka = args.get("stranka") if isinstance(args.get("stranka"), dict) else {}
     obrazek = _uloz_obrazek(args.get("obrazek")) if args.get("obrazek") else ""
-    text = zprava(args.get("text"), stranka, obrazek)
+    prilohy = _uloz_prilohy(args.get("prilohy"))
+    text = zprava(args.get("text") or ("Příloha" if prilohy else ""), stranka, obrazek)
+    if prilohy:
+        text = (text + "\n\nPřílohy od člověka (soubory v prostoru):\n"
+                + "\n".join(f"- {n}: {c}" for n, c in prilohy))[:fronta.MAX_ZPRAVA]
     from . import stopka
     st = stopka.zablokovano()
     if st:

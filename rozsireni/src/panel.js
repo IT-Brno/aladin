@@ -57,7 +57,7 @@ const S = {
   prohlizecId: '',
   // runtime
   od: 0, bloky: [], fronta: [], pracuje: false, timer: 0, posledniOdeslani: 0,
-  screenshot: false, bezStranky: false, cilTab: null, odesila: false, prihlasovani: null,
+  screenshot: false, prilohy: [], bezStranky: false, cilTab: null, odesila: false, prihlasovani: null,
 };
 
 async function nacti() {
@@ -297,7 +297,7 @@ async function snimek(t) {
 async function odeslat() {
   const pole = $('text');
   const text = pole.value.trim();
-  if (!text || S.odesila) return;
+  if ((!text && !S.prilohy.length) || S.odesila) return;
   S.odesila = true;
   $('poslat').disabled = true;
   chyba('');
@@ -313,6 +313,7 @@ async function odeslat() {
     if (t && S.screenshot && !citlive(t.url || '')) {
       try { args.obrazek = await snimek(t); } catch (err) { throw new Error('Screenshot nešel udělat: ' + err.message); }
     }
+    if (S.prilohy.length) args.prilohy = S.prilohy.map((p) => ({name: p.name, data: p.data}));
     if (!args.stranka && t) args.title = t.title || '';
     const r = await nastroj('stranka_poslat', args);
     if (r.chat && r.chat !== chat) {
@@ -322,7 +323,7 @@ async function odeslat() {
     }
     if (r.title) $('chat-nazev').textContent = r.title;
     pole.value = '';
-    S.screenshot = false; S.bezStranky = false;
+    S.screenshot = false; S.bezStranky = false; S.prilohy = []; vykresliPrilohy();
     $('screenshot').classList.remove('on');
     S.posledniOdeslani = Date.now();
     vykresli();
@@ -335,6 +336,44 @@ async function odeslat() {
     $('poslat').disabled = false;
     obnovChip();
   }
+}
+
+// ── attachments (pasted / dropped / picked files; the server stores them in the workspace) ──
+const MAX_PRILOHA = 15 * 1024 * 1024, MAX_PRILOH = 6;
+function jakoBase64(f) {
+  return new Promise((ok, ne) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',', 2)[1] || '');
+    r.onerror = () => ne(new Error('Soubor ' + f.name + ' nejde přečíst.'));
+    r.readAsDataURL(f);
+  });
+}
+async function pridejSoubory(seznam) {
+  try {
+    for (const f of [...seznam]) {
+      if (S.prilohy.length >= MAX_PRILOH) throw new Error('Najednou jde přiložit nejvýš ' + MAX_PRILOH + ' souborů.');
+      if (f.size > MAX_PRILOHA) throw new Error(f.name + ' je moc velký (nejvýš 15 MB).');
+      const ext = (f.type.split('/')[1] || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 5);
+      S.prilohy.push({name: f.name && f.name !== 'image.png' ? f.name : 'vlozeno-' + Date.now().toString(36) + '.' + ext,
+                      data: await jakoBase64(f), obr: f.type.startsWith('image/'), size: f.size});
+    }
+    chyba('');
+  } catch (err) { chyba(err.message); }
+  vykresliPrilohy();
+}
+function vykresliPrilohy() {
+  const box = $('prilohy');
+  box.replaceChildren();
+  S.prilohy.forEach((p, i) => {
+    const c = el('span', 'pril-chip');
+    c.appendChild(el('span', 'pril-nazev', (p.obr ? '🖼 ' : '📄 ') + p.name));
+    const x = el('button', 'chip-x', '×');
+    x.type = 'button'; x.title = 'Odebrat';
+    x.onclick = () => { S.prilohy.splice(i, 1); vykresliPrilohy(); };
+    c.appendChild(x);
+    box.appendChild(c);
+  });
+  box.hidden = !S.prilohy.length;
 }
 
 function chyba(t) { const c = $('chyba'); c.textContent = t; c.hidden = !t; }
@@ -684,6 +723,17 @@ function propoj() {
     const t = $('text');
     t.style.height = 'auto';
     t.style.height = Math.min(t.scrollHeight, innerHeight * 0.4) + 'px';
+  });
+  $('priloha').onclick = () => $('soubor').click();
+  $('soubor').onchange = (ev) => { pridejSoubory(ev.target.files); ev.target.value = ''; };
+  $('text').addEventListener('paste', (ev) => {
+    const f = [...((ev.clipboardData && ev.clipboardData.files) || [])];
+    if (f.length) { ev.preventDefault(); pridejSoubory(f); }
+  });
+  for (const jmeno of ['dragover', 'drop']) document.addEventListener(jmeno, (ev) => {
+    if (!ev.dataTransfer || ![...ev.dataTransfer.types].includes('Files')) return;
+    ev.preventDefault();
+    if (jmeno === 'drop') pridejSoubory(ev.dataTransfer.files);
   });
   $('screenshot').onclick = () => { S.screenshot = !S.screenshot; $('screenshot').classList.toggle('on', S.screenshot); };
   $('stranka-vypnout').onclick = () => { S.bezStranky = !S.bezStranky; obnovChip(); };

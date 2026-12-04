@@ -23,26 +23,26 @@ body {
 button { font: inherit; color: inherit; }
 
 .hlava {
-  display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 10px;
+  display: flex; align-items: center; gap: 2px; padding: 3px 6px 3px 8px;
   border-bottom: 1px solid var(--border); flex: none;
 }
-.logo { width: 22px; height: 22px; flex: none; }
+.logo { width: 16px; height: 16px; flex: none; filter: grayscale(1); }
 .chat-volba {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; justify-content: flex-start;
-  background: none; border: 1px solid transparent; border-radius: 8px; padding: 4px 8px; cursor: pointer;
-  font-weight: 600;
+  background: none; border: 1px solid transparent; border-radius: 6px; padding: 1px 6px; cursor: pointer;
+  font-weight: 600; font-size: 13px;
 }
 .chat-volba span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-volba:hover { border-color: var(--border); }
 .caret { color: var(--dim); font-size: 11px; }
 .ikona {
-  flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid transparent;
-  background: none; cursor: pointer; font-size: 15px; line-height: 1;
+  flex: none; width: 24px; height: 24px; border-radius: 6px; border: 1px solid transparent;
+  background: none; cursor: pointer; font-size: 13px; line-height: 1; filter: grayscale(1);
 }
 .ikona:hover { border-color: var(--border); background: var(--bg2); }
 
 .seznam-chatu {
-  position: absolute; top: 46px; left: 8px; right: 8px; z-index: 5; max-height: 60vh; overflow: auto;
+  position: absolute; top: 32px; left: 8px; right: 8px; z-index: 5; max-height: 60vh; overflow: auto;
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 4px;
 }
@@ -190,9 +190,16 @@ button { font: inherit; color: inherit; }
 
 /* Nahrávání práce */
 .ikona.nahravat { color: var(--dim); }
-.ikona.nahravat.on { color: #d93025; border-color: #d93025; }
+.ikona.nahravat.on { color: var(--fg); border-color: var(--fg); }
 .nahravani { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 6px 14px; color: var(--text, inherit);
   border-bottom: 1px solid var(--border); background: var(--bg2); }
 .nahravani #nahravani-text { flex: 1; }
-.nahravani .rec { width: 9px; height: 9px; border-radius: 50%; background: #d93025; flex: none; }
+.nahravani .rec { width: 9px; height: 9px; border-radius: 50%; background: var(--kontrast); flex: none; }
 .nahravani .chip { padding: 3px 9px; font-size: 12px; }
+
+.prilohy { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 2px 6px; }
+.pril-chip {
+  display: inline-flex; align-items: center; gap: 2px; max-width: 100%; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 999px; padding: 1px 4px 1px 9px; background: var(--bg2);
+}
+.pril-nazev { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
