@@ -84,7 +84,7 @@
         if (u.zapnuto !== false && u.dalsi) info.push('další ' + kdyText(u.dalsi));
         if (u.posledni) info.push('naposledy ' + kdyText(u.posledni));
         row.appendChild(el('div', 'napl-info', info.join(' · ')));
-        row.appendChild(el('div', 'napl-slozka', (u.slozka || '').replace(data.domov, '~') + (u.model ? ' · ' + u.model : '')));
+        row.appendChild(el('div', 'napl-slozka', (u.slozka || '').replace(data.domov, '~') + (u.model ? ' · ' + u.model : '') + (u.effort ? ' · effort ' + u.effort : '') + (u.bez_cloveka ? ' · bez člověka' : '') + (u.pocitac ? ' · na ' + u.pocitac : '')));
         row.appendChild(el('div', 'napl-zadani', u.zadani.length > 220 ? u.zadani.slice(0, 220) + '…' : u.zadani));
         const tl = el('div', 'napl-tlacitka');
         const hned = el('button', 'btn ghost', 'Spustit teď');
@@ -137,6 +137,20 @@
       zadani.rows = 5;
       zadani.required = true;
 
+      const pocitace = data.pocitace || [];
+      let pocitac = null;
+      if (pocitace.length) {
+        const mozn = [['', 'Tady (server)']].concat(pocitace.map((c) => [c.name, c.name + (c.online ? '' : ' (offline)')]));
+        if (u.pocitac && !mozn.some(([k]) => k === u.pocitac)) mozn.push([u.pocitac, u.pocitac]);
+        pocitac = pole('Kde poběží', el('select', 'set-input'),
+          'Na jiném počítači se úloha otevře, až bude online (appka Aladin otevřená, přístup ze serveru zapnutý). Složka je pak cesta na tom počítači.');
+        for (const [k, t] of mozn) {
+          const o = el('option', null, t);
+          o.value = k;
+          pocitac.appendChild(o);
+        }
+        pocitac.value = u.pocitac || '';
+      }
       const slozka = pole('Složka (projekt)', el('select', 'set-input'));
       const projekty = ((io.state && io.state.projects) || []).filter((p) => p && p.path);
       const volby = [[data.domov || '', 'Domovská složka']].concat(projekty.map((p) => [p.path, p.name || p.path]));
@@ -174,8 +188,31 @@
       den.min = 1;
       den.max = 28;
       den.value = (u.kdy && u.kdy.den) || 1;
-      const model = pole('Model (nepovinné)', el('input', 'set-input'), 'Prázdné = výchozí model. Např. sonnet, opus, haiku.');
-      model.value = u.model || '';
+      const vyber = (popis, moznosti, hodnota, pozn) => {
+        const sel = pole(popis, el('select', 'set-input'), pozn);
+        for (const [k, t] of moznosti) {
+          const o = el('option', null, t);
+          o.value = k;
+          sel.appendChild(o);
+        }
+        sel.value = hodnota || '';
+        return sel;
+      };
+      const MODELY = [['', 'Výchozí model'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+      if (u.model && !MODELY.some(([k]) => k === u.model)) MODELY.push([u.model, u.model]);
+      const model = vyber('Model', MODELY, u.model);
+      const effort = vyber('Úsilí (effort)', [['', 'Výchozí'], ['low', 'Nízké'], ['medium', 'Střední'],
+        ['high', 'Vysoké'], ['xhigh', 'Velmi vysoké'], ['max', 'Maximální']], u.effort);
+      const rezim = vyber('Režim oprávnění', [['', 'Podle nastavení Claude Code'], ['default', 'Ptát se na vše'],
+        ['acceptEdits', 'Úpravy souborů bez ptaní'], ['bypassPermissions', 'Bez ptaní (bypass)']], u.rezim,
+        'Bypass jen po potvrzeném varování v nastavení hubu.');
+      const bezBox = el('label', 'napl-den');
+      const bezCb = el('input');
+      bezCb.type = 'checkbox';
+      bezCb.checked = !!u.bez_cloveka;
+      bezBox.append(bezCb, el('span', null, 'Běží bez člověka: Claude se na nic neptá'));
+      pole('Bez člověka', bezBox,
+        'Zapne bypass (když není zvolený jiný režim) a řekne Claudovi, ať se neptá ani nenabízí cloudové úlohy.');
 
       const ukaz = () => {
         const t = typ.value;
@@ -204,7 +241,8 @@
         try {
           await io.api('naplanovane', {akce: 'uloz', uloha: {
             id: u.id || '', nazev: nazev.value, zadani: zadani.value, slozka: slozka.value,
-            model: model.value.trim(), kdy, zapnuto: u.zapnuto !== false}});
+            pocitac: pocitac ? pocitac.value : '', model: model.value.trim(), effort: effort.value, rezim: rezim.value,
+            bez_cloveka: bezCb.checked, kdy, zapnuto: u.zapnuto !== false}});
           f.remove();
           nacti();
         } catch (e) {

@@ -2204,7 +2204,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(naplanovane.spust(str(payload.get("id") or "")))
             except naplanovane.Chyba as exc:
                 return self._json({"error": str(exc)}, 400)
-            return self._json({"ulohy": naplanovane.seznam(), "domov": core.HOME})
+            return self._json({"ulohy": naplanovane.seznam(), "domov": core.HOME,
+                               "pocitace": naplanovane.pocitace()})
         if name == "prostor-pracuje":
             # Brána se ptá před uspáním prostoru bez připojeného prohlížeče:
             # pracující Claude (noční agenti) se uspat nesmí.

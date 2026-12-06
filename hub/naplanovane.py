@@ -23,6 +23,7 @@ Uloženo v ~/.claude/hub-naplanovane.json. Žádná výjimka z hlídače ven nej
 """
 import datetime
 import json
+import urllib.request
 import os
 import re
 import threading
@@ -34,6 +35,13 @@ from . import core
 TYPY = ("hodinove", "denne", "pracovni", "tydne", "mesicne")
 DOHNAT_S = 12 * 3600          # propadlý běh se po startu doběhne, je-li čerstvější
 KAZDYCH_S = 30                # jak často hlídač kouká na hodiny
+REZIMY = ("", "default", "acceptEdits", "bypassPermissions")   # ""= podle nastavení Claude Code
+EFFORTY = ("", "low", "medium", "high", "xhigh", "max")
+# Přepínač „běží bez člověka“: v naplánovaném tabu nikdo neodpoví, takže se
+# Claude nesmí na nic ptát (třeba na cloudovou úlohu u /loop).
+BEZ_CLOVEKA = ("Tohle je naplánovaná úloha bez člověka u počítače: nikdo ti neodpoví. "
+               "Na nic se neptej, nenabízej cloudové ani opakované úlohy, rozhoduj se sám "
+               "a na konci stručně napiš, co jsi udělal.\n\n")
 MAX_ULOH = 100
 MAX_ZADANI = 20_000
 _CAS = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -170,12 +178,22 @@ def uloz(data):
     zadani = str(data.get("zadani") or "").strip()[:MAX_ZADANI]
     if not zadani:
         raise Chyba("Napiš, co má Claude udělat.")
-    slozka = os.path.expanduser(str(data.get("slozka") or "").strip()) or core.HOME
-    if not os.path.isdir(slozka):
-        raise Chyba(f"Složka {slozka} neexistuje.")
+    pocitac = str(data.get("pocitac") or "").strip()[:80]
+    slozka = str(data.get("slozka") or "").strip()
+    if not pocitac:       # složka na jiném počítači tady ověřit nejde
+        slozka = os.path.expanduser(slozka) or core.HOME
+        if not os.path.isdir(slozka):
+            raise Chyba(f"Složka {slozka} neexistuje.")
     model = str(data.get("model") or "").strip()[:60]
     if model and not re.fullmatch(r"[A-Za-z0-9._\[\]-]+", model):
         raise Chyba("Neplatný model.")
+    rezim = str(data.get("rezim") or "")
+    effort = str(data.get("effort") or "")
+    if rezim not in REZIMY:
+        raise Chyba("Neplatný režim oprávnění.")
+    if effort not in EFFORTY:
+        raise Chyba("Neplatné úsilí (effort).")
+    bez_cloveka = bool(data.get("bez_cloveka"))
     with _LOCK:
         ulohy = _nacti()
         uid = str(data.get("id") or "")
@@ -186,6 +204,7 @@ def uloz(data):
         kdy = _cisty_kdy(data.get("kdy"))
         u.update({"nazev": nazev or zadani.split("\n")[0][:60], "zadani": zadani,
                   "slozka": slozka, "model": model, "kdy": kdy,
+                  "rezim": rezim, "effort": effort, "bez_cloveka": bez_cloveka, "pocitac": pocitac,
                   "zapnuto": bool(data.get("zapnuto", True))})
         if stara and stara.get("kdy") != kdy:
             # Nový rozpis platí od teď — starý propadlý termín se nedohání.
@@ -236,6 +255,35 @@ def _bezi_jeste(hub, u):
         return False
 
 
+def _brana(op, args=None, computer=""):
+    """Volání brány přes most na počítač (jen v prostoru na serveru)."""
+    url = os.environ.get("HUB_POCITAC_URL", "").rstrip("/")
+    token = os.environ.get("HUB_POCITAC_TOKEN", "")
+    if not core.on_gateway() or not url or not token:
+        raise Chyba("Na jiný počítač jde úlohu poslat jen z prostoru na serveru.")
+    body = json.dumps({"op": op, "args": args or {}, "computer": computer or ""}).encode("utf-8")
+    req = urllib.request.Request(url + "/gw/pocitac/volani", data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "X-Hub-Pocitac": token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=60) as res:
+            data = json.loads(res.read().decode("utf-8") or "{}")
+    except (OSError, ValueError) as exc:
+        raise Chyba(f"Brána neodpovídá: {exc}") from None
+    if not data.get("ok"):
+        raise Chyba(data.get("error") or "Brána úlohu nepřijala.")
+    return data
+
+
+def pocitace():
+    """Počítače, na které jde úlohu poslat ([] mimo prostor na serveru)."""
+    try:
+        return [{"name": str(c.get("name") or ""), "online": bool(c.get("online"))}
+                for c in _brana("list").get("computers") or [] if c.get("name")]
+    except Chyba:
+        return []
+
+
 def spust(uid, hub=None, rucne=True):
     """Pustí úlohu hned. Vrací info o otevřeném tabu."""
     from . import server
@@ -247,12 +295,31 @@ def spust(uid, hub=None, rucne=True):
             raise Chyba("Taková úloha není.")
         if _bezi_jeste(hub, u):
             raise Chyba("Minulý běh téhle úlohy ještě pracuje.")
+        if u.get("pocitac"):
+            # Jiný počítač: zadání se nechá bráně a otevře se tam, až bude online.
+            text = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
+            _brana("ukol-novy", {"title": u.get("nazev") or "Naplánovaná úloha", "text": text,
+                                 "folder": u.get("slozka") or "", "files": []}, u["pocitac"])
+            u["posledni"] = int(time.time())
+            u["behu"] = int(u.get("behu") or 0) + 1
+            _uloz(ulohy)
+            core.log(f"naplánovaná úloha „{u.get('nazev')}“ poslána počítači {u['pocitac']}")
+            return {"ok": True, "pocitac": u["pocitac"]}
         slozka = u.get("slozka") or core.HOME
         if not os.path.isdir(slozka):
             slozka = core.HOME
         titulek = "🕒 " + (u.get("nazev") or "Naplánovaná úloha")
+        navic = []
+        rezim = u.get("rezim") or ""
+        if u.get("bez_cloveka") and not rezim:
+            rezim = "bypassPermissions"
+        if rezim in REZIMY and rezim:
+            navic.append("--permission-mode=" + rezim)
+        if u.get("effort") in EFFORTY and u.get("effort"):
+            navic.append("--effort=" + u["effort"])
+        zadani = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
         session = hub.open("project", slozka, titulek, 120, 32, agent="claude",
-                           model=u.get("model") or "", prompt=u["zadani"])
+                           model=u.get("model") or "", prompt=zadani, navic=navic or None)
         session.vlastni_nazev = True          # název úlohy, ne vymyšlený z obsahu
         hub.broadcast({"t": "tab-opened", **session.info()})
         u["posledni"] = int(time.time())
