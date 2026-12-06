@@ -6258,3 +6258,10 @@ html.okno-v-pozadi .kostra-ja, html.okno-v-pozadi .kostra-on span { animation-pl
 .cteni-hovor-kdo[data-kdo="ty"] { color: var(--accent, #4c8bf5); }
 .cteni-hovor-kdo[data-kdo="hovor"] { color: #1fa8a8; }
 .cteni-hovor-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* Nastavení na dotyku (UI review 4. 12.): pole se neořezávají a trefí se do nich prst. */
+select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
+@media (pointer: coarse) {
+  .set-input, select.set-input { min-height: 40px; }
+  .set-tab { min-height: 44px; }
+}

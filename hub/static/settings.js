@@ -64,6 +64,30 @@
                    panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma',
                    aktualizace: 'Platforma', logy: 'Platforma', ostatni: 'Platforma'};
 
+  /* Klíčová slova sekcí: hledání v Nastavení najde i volby uvnitř, ne jen názvy
+     sekcí („Google“, „heslo“, „zhustit“…). Porovnává se bez diakritiky. */
+  const KLICE = {
+    vzhled: 'motiv tmavý světlý barva písmo velikost zhustit hustota přiblížení téma jas jazyk',
+    projekty: 'složky projekty cesta git skenování archiv štítky',
+    agenti: 'agent claude codex gemini model výchozí effort úsilí oprávnění bypass režim',
+    pamet: 'paměť obsidian poznámky brain vault',
+    ucet: 'účet přihlášení heslo e-mail odhlásit google brána server 2fa token předplatné',
+    firmy: 'firma firemní tým obsidian sdílené prostor',
+    whatsapp: 'whatsapp zprávy telefon číslo qr',
+    hlas: 'hlas diktování mikrofon elevenlabs předčítání řeč klíč',
+    upozorneni: 'upozornění notifikace zvuk oznámení',
+    naplanovane: 'plánované úlohy cron čas opakování každý den hodinu',
+    panel: 'panel tlačítka launcher spouštěč pravý',
+    rozsireni: 'rozšíření napojení mcp pluginy služby plugin odinstalovat katalog objevit',
+    uloziste: 'úložiště disk záloha data smazat velikost',
+    oznameni: 'oznámení zprávy novinky',
+    pocitac: 'počítač git node výbava přístup claude ze serveru nástroje instalace',
+    aktualizace: 'aktualizace verze update vydání',
+    logy: 'logy chyby ladění log',
+    ostatni: 'ostatní pokročilé vývojářský režim průvodce spustit reset neuspávat spánek',
+  };
+  const bezDiak = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -186,7 +210,8 @@
     const needle = navHledat.trim().toLowerCase();
     let skupina = '';
     for (const [id, label, ico] of shown) {
-      if (needle && !label.toLowerCase().includes(needle)) continue;
+      if (needle && !bezDiak(label).includes(bezDiak(needle))
+          && !bezDiak(KLICE[id] || '').includes(bezDiak(needle))) continue;
       const g = SKUPINY[id] || 'Předvolby';
       if (!needle && g !== skupina) { nav.appendChild(el('div', 'set-group', g)); skupina = g; }
       const b = el('button', 'set-tab' + (id === active ? ' on' : ''));
