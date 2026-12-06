@@ -142,6 +142,33 @@ DEFAULTS = {
 VERXEE_KLIC = re.compile(r"vxd_[a-f0-9]{24}")
 
 
+def _hodnota_ok(klic, v):
+    """Smí se hodnota z hub-config přepsat výchozí?
+
+    Dřív se brala jen pravdivá hodnota (`if v`), takže se zahazovalo `0`, `""`
+    i `[]` a uložené vypnutí tak nikdy nezabralo (třeba „Neuspávat“). Teď
+    platí uložená hodnota, jen když má stejný typ jako výchozí (špatný typ hub
+    nesmí shodit při startu). Prázdný řetězec ve cestě nebo příkazu drží
+    výchozí hodnotu — kvůli prázdnému klíči, který v souboru zbyl.
+    """
+    if v is None:
+        return False
+    vychozi = DEFAULTS.get(klic)
+    if vychozi is not None:
+        if isinstance(vychozi, bool):
+            return isinstance(v, bool)
+        if isinstance(vychozi, (int, float)):
+            return isinstance(v, (int, float)) and not isinstance(v, bool)
+        if isinstance(vychozi, str):
+            if not isinstance(v, str):
+                return False
+            cesta = klic.endswith(("_dir", "_path", "_script", "_file")) or klic == "icon"
+            return bool(v) or not (cesta and vychozi)
+        if isinstance(vychozi, (list, dict)):
+            return isinstance(v, type(vychozi))
+    return True
+
+
 def load_config():
     cfg = dict(DEFAULTS)
     raw = {}
@@ -153,7 +180,7 @@ def load_config():
         # kvůli klíči, který v souboru zbyl prázdný. Na `false` to ale platit
         # nesmí: vypnutý přepínač se tím zahodil jako „nic" a příště se načetl
         # zase zapnutý — v nastavení to vypadalo, že se odkliknutí neudrželo.
-        cfg.update({k: v for k, v in raw.items() if v or isinstance(v, bool)})
+        cfg.update({k: v for k, v in raw.items() if _hodnota_ok(k, v)})
     except Exception:
         pass  # no config yet → defaults; the app must never fail to start on this
     # Vývojářský režim přibyl ve 2.1.0 a výchozí vypnuto platí jen pro nové
@@ -1978,10 +2005,24 @@ def refresh():
 _CONFIG_LOCK = threading.RLock()
 
 
+def _nacti_soubor_config():
+    """Obsah hub-config.json bez výchozích hodnot ({} když chybí nebo je rozbitý)."""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8-sig") as fh:
+            raw = json.load(fh)
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
 def save_config(updates):
     """Zapíše změny do hub-config.json (jen předané klíče) a zavolá refresh()."""
     with _CONFIG_LOCK:
-        cfg = dict(load_config())
+        # Základem je to, co v souboru opravdu je (ne load_config() s výchozími
+        # hodnotami) — první uložení jinak zapsalo do hub-config všechny výchozí
+        # volby a ručně dopsané klíče (třeba pluginy) by se při další změně ztratily.
+        zapsano = _nacti_soubor_config()
+        cfg = dict(zapsano)
         cfg.update(updates)
         zahod_cache()
         if SETUP_MODE:
@@ -1997,7 +2038,7 @@ def save_config(updates):
             fh.write("\n")
         os.replace(tmp, CONFIG_PATH)
         refresh()
-    return cfg
+    return {**load_config(), **cfg}
 
 
 def suggest_project_dirs():
