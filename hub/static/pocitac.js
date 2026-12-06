@@ -896,7 +896,7 @@
         .sort((x, y) => Number(!!(y.online && y.access)) - Number(!!(x.online && x.access)));
       const items = [{heading: vsechny.length > 1 ? 'Počítače' : 'Počítač'}];
       if (!vsechny.length) {
-        items.push({icon: 'i-laptop', label: 'Žádný počítač — v appce na PC zapni Nastavení → Počítač',
+        items.push({icon: 'i-laptop', label: 'Žádný počítač — v appce na PC zapni Nastavení → Účet → Claude ze serveru',
                     color: 'var(--red)', run: () => {}});
       }
       for (const c of vsechny) {
@@ -927,7 +927,7 @@
         const titulek = list.length
           ? list.map((c) => 'Připojený počítač ' + c.name + ' (' + c.access_label + ')').join('\n')
           : bezPristupu.length
-            ? 'Počítač ' + bezPristupu[0].name + ' je zapnutý, ale v appce na PC má vypnutý přístup (Nastavení → Počítač)'
+            ? 'Počítač ' + bezPristupu[0].name + ' je zapnutý, ale v appce na PC má vypnutý přístup (Nastavení → Účet)'
             : 'Žádný počítač není připojený';
         // Zvýraznit, když Claude na počítači právě něco dělá; mezitím se
         // ptát častěji, ať ikona nezaostává.

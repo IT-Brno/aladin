@@ -4862,8 +4862,11 @@
       // jako by nefungovalo.
       state = await io.api('state');
       render();
+      io.toast('Uloženo ✓');
     } catch (err) {
-      io.toast(err.message);
+      // Česky a s tím, co dál — holé „Failed to fetch“ člověku nic neřekne.
+      io.toast('Nepovedlo se uložit: ' + (err && err.message && !/fetch|network/i.test(err.message)
+        ? err.message : 'hub neodpovídá, zkus to za chvíli.'));
     }
   }
 
