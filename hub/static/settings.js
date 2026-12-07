@@ -16,6 +16,7 @@
   let io = null;
   let state = null;
   let root = null;
+  let mobCtenar = false;   // úzké okno: místo záložek seznam sekcí, po výběru jen sekce a šipka zpět
   let active = localStorage.getItem('hub-set-tab') || 'vzhled';
   // Propojené služby a Pluginy jsou od 2.57.2 jedna sekce.
   if (active === 'napojeni' || active === 'pluginy') active = 'rozsireni';
@@ -219,6 +220,7 @@
       b.querySelector('span').textContent = label;
       b.onclick = () => {
         active = id;
+        mobCtenar = true;
         localStorage.setItem('hub-set-tab', id);
         render();
         panel.scrollTop = 0;
@@ -234,6 +236,13 @@
     };
 
     panel.textContent = '';
+    root.classList.toggle('set-reading', mobCtenar);
+    const zpet = el('button', 'set-back');
+    zpet.type = 'button';
+    zpet.innerHTML = '<svg class="ico"><use href="#i-back"/></svg><span></span>';
+    zpet.querySelector('span').textContent = 'Nastavení';
+    zpet.onclick = () => { mobCtenar = false; render(); };
+    panel.appendChild(zpet);
     const build = (shown.find(([id]) => id === active) || shown[0])[3];
     panel.appendChild(build());
   }
@@ -4882,6 +4891,7 @@
     document.removeEventListener('keydown', naEsc);
     if (root) root.remove();
     root = null;
+    mobCtenar = false;
     io.reload();
   }
 

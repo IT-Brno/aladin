@@ -6265,3 +6265,21 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
   .set-input, select.set-input { min-height: 40px; }
   .set-tab { min-height: 44px; }
 }
+
+/* Nastavení na telefonu (UI review 4. 12.): seznam sekcí přes celou plochu místo 17 záložek ve scrollu;
+   po výběru se ukáže jen sekce a nahoře šipka „Nastavení“ zpět na seznam. */
+.set-back { display: none; }
+@media (max-width: 720px) {
+  .set-modal .set-body { flex-direction: column; }
+  .set-modal .set-nav {
+    width: auto; flex: 1; min-height: 0; flex-direction: column; overflow-x: hidden; overflow-y: auto;
+    border-right: none; border-bottom: none; padding: 10px 10px 0;
+  }
+  .set-modal .set-tab { width: 100%; min-height: 44px; font-size: 15px; }
+  .set-modal:not(.set-reading) .set-panel { display: none; }
+  .set-modal.set-reading .set-nav { display: none; }
+  .set-modal .set-back {
+    display: inline-flex; align-items: center; gap: 6px; margin: -6px 0 12px; padding: 8px 10px 8px 4px;
+    min-height: 44px; border: none; background: none; color: var(--accent); font: inherit; font-size: 15px; cursor: pointer;
+  }
+}
