@@ -17,13 +17,15 @@
   let state = null;
   let root = null;
   let mobCtenar = false;   // úzké okno: místo záložek seznam sekcí, po výběru jen sekce a šipka zpět
-  let active = localStorage.getItem('hub-set-tab') || 'vzhled';
+  let active = localStorage.getItem('hub-set-tab') || 'prehled';
   // Propojené služby a Pluginy jsou od 2.57.2 jedna sekce.
   if (active === 'napojeni' || active === 'pluginy') active = 'rozsireni';
 
   // Pořadí je i pořadím v panelu vlevo: napřed to, co se mění nejčastěji,
   // servis (aktualizace, logy) až na konci.
   const SECTIONS = [
+    // Rozcestník: co funguje a co chybí, na jedno klepnutí k nápravě.
+    ['prehled',    'Přehled',   'i-status',   () => prehled()],
     ['vzhled',     'Vzhled',    'i-sun',      () => vzhled()],
     // `dev` = jen ve vývojářském režimu. Kdo hub používá na psaní s agentem,
     // neřeší složky s projekty, zálohu paměti ani tlačítka nových tabů.
@@ -60,7 +62,7 @@
 
   let navHledat = '';
   // Skupiny v panelu vlevo (pořadí sekcí zůstává, mění se jen nadpisy).
-  const SKUPINY = {vzhled: 'Předvolby', projekty: 'Předvolby', agenti: 'Předvolby', pamet: 'Předvolby',
+  const SKUPINY = {prehled: 'Předvolby', vzhled: 'Předvolby', projekty: 'Předvolby', agenti: 'Předvolby', pamet: 'Předvolby',
                    ucet: 'Předvolby', firmy: 'Předvolby', whatsapp: 'Předvolby', hlas: 'Předvolby', upozorneni: 'Předvolby', naplanovane: 'Přizpůsobit',
                    panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma',
                    aktualizace: 'Platforma', logy: 'Platforma', ostatni: 'Platforma'};
@@ -68,6 +70,7 @@
   /* Klíčová slova sekcí: hledání v Nastavení najde i volby uvnitř, ne jen názvy
      sekcí („Google“, „heslo“, „zhustit“…). Porovnává se bez diakritiky. */
   const KLICE = {
+    prehled: 'přehled stav co funguje chybí souhrn rychlé volby',
     vzhled: 'motiv tmavý světlý barva písmo velikost zhustit hustota přiblížení téma jas jazyk',
     projekty: 'složky projekty cesta git skenování archiv štítky',
     agenti: 'agent claude codex gemini model výchozí effort úsilí oprávnění bypass režim',
@@ -114,6 +117,73 @@
     const box = el('div', 'set-sec');
     box.appendChild(el('div', 'set-title', title));
     if (note) box.appendChild(el('div', 'set-note', note));
+    return box;
+  }
+
+  /* Přehled stavu: jedna karta na věc (Claude, Počítač, Oznámení, Hlas,
+   * Aktualizace) s ✓ / „chybí“ a tlačítkem do příslušné sekce. Každá karta
+   * se doplní sama, jak dorazí odpověď — pomalý zdroj ostatní nebrzdí. */
+  function prehled() {
+    const box = section('Přehled', 'Co v Aladinovi funguje a co ještě chybí.');
+    const mriz = el('div', 'prh-grid');
+    box.appendChild(mriz);
+    const karta = (nazev, sekce, tlacitko) => {
+      const k = el('div', 'prh-card');
+      const hlava = el('div', 'prh-head');
+      const tecka = el('span', 'prh-dot', '…');
+      hlava.appendChild(tecka);
+      hlava.appendChild(el('span', 'prh-name', nazev));
+      k.appendChild(hlava);
+      const text = el('div', 'set-dim', 'Zjišťuji…');
+      k.appendChild(text);
+      if (sekce) {
+        const b = el('button', 'btn ghost', tlacitko || 'Otevřít');
+        b.onclick = () => { active = sekce; render(); };
+        k.appendChild(b);
+      }
+      mriz.appendChild(k);
+      return (ok, popis) => {
+        tecka.textContent = ok === true ? '✓' : ok === false ? '!' : '–';
+        tecka.className = 'prh-dot ' + (ok === true ? 'ok' : ok === false ? 'warn' : 'off');
+        text.textContent = popis;
+      };
+    };
+
+    const claude = karta('Claude', 'ucet', 'Účet');
+    io.api('claude-ucet').then(({account: a}) => {
+      if (a && a.email) claude(true, a.email + ' · ' + (a.plan || 'předplatné neznámé'));
+      else claude(false, 'Claude Code není přihlášený — bez toho nepracuje.');
+    }).catch(() => claude(false, 'Účet se nepodařilo zjistit.'));
+
+    const pc = karta('Počítač', 'pocitac', 'Počítač');
+    io.api('pocitac').then((p) => {
+      if (p.state === 'online') pc(true, 'Připojený k ' + (p.server || 'serveru') + ' jako ' + (p.name || 'počítač') + '.');
+      else if (p.access === 'off' || !p.server) pc(null, 'Není propojený se serverem.');
+      else pc(false, p.note || 'Spojení se serverem se nedaří.');
+    }).catch(() => pc(null, 'Stav počítače není k dispozici.'));
+
+    const oz = karta('Oznámení', 'upozorneni', 'Oznámení');
+    const U = global.HubUpozorneni;
+    if (!U) oz(null, 'Obnov stránku.');
+    else if (!U.umiSystem()) oz(null, 'Tohle zařízení umí jen oznámení v aplikaci.');
+    else if (U.povoleni() === 'granted') oz(true, 'Systémová oznámení jsou povolená.');
+    else if (U.povoleni() === 'denied') oz(false, 'Systémová oznámení jsou zakázaná v prohlížeči.');
+    else oz(false, 'Systémová oznámení ještě nejsou povolená.');
+
+    const hl = karta('Hlas', 'hlas', 'Hlas');
+    io.api('hlas-eleven').then((n) => {
+      if (n.ok === false && !n.connected) hl(null, 'ElevenLabs není napojený — diktování a předčítání zdarma nejsou zapnuté.');
+      else if (n.ok === false) hl(false, n.error || 'ElevenLabs neodpovídá.');
+      else hl(n.active ? true : null, n.active ? 'Hlas ' + (n.voice_name || '') + ' je zapnutý.' : 'Napojeno, ale hlas není vybraný.');
+    }).catch(() => hl(null, 'Stav hlasu není k dispozici.'));
+
+    const ak = karta('Aktualizace', 'aktualizace', 'Aktualizace');
+    ak(true, 'Verze ' + (state.version && state.version.version || '?'));
+    io.api('update-status').then((st) => {
+      const r = st.result || {};
+      if (st.running) ak(null, 'Právě se aktualizuje… ' + (st.step || ''));
+      else if (r.ok === false) ak(false, r.detail || 'Poslední aktualizace se nepovedla.');
+    }).catch(() => {});
     return box;
   }
 
