@@ -6283,3 +6283,7 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
     min-height: 44px; border: none; background: none; color: var(--accent); font: inherit; font-size: 15px; cursor: pointer;
   }
 }
+
+/* Odinstalovat plugin: klidné tlačítko, červené až při najetí (UI review: plný červený poplach u každého pluginu). */
+.btn.odinstal { color: var(--dim); }
+.btn.odinstal:hover:not(:disabled) { color: var(--red); border-color: var(--red); }

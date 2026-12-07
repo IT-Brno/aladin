@@ -256,7 +256,7 @@
         if (p.scope === 'user') {
           tlacitka.appendChild(tlacitko(p.enabled ? 'Vypnout' : 'Zapnout', () => akce({akce: p.enabled ? 'disable' : 'enable', id: p.id})));
           tlacitka.appendChild(tlacitko('Aktualizovat', () => akce({akce: 'update', id: p.id})));
-          tlacitka.appendChild(tlacitko('Odinstalovat', async () => (await HubDialog.confirm('Odinstalovat „' + jmeno + '“?', {title: 'Odinstalovat plugin', ok: 'Odinstalovat'})) && akce({akce: 'uninstall', id: p.id}), 'danger'));
+          tlacitka.appendChild(tlacitko('Odinstalovat', async () => (await HubDialog.confirm('Odinstalovat „' + jmeno + '“?', {title: 'Odinstalovat plugin', ok: 'Odinstalovat'})) && akce({akce: 'uninstall', id: p.id}), 'ghost odinstal'));
         } else {
           tlacitka.appendChild(tlacitko('Nainstalovat všude', () => akce({akce: 'install', id: p.id})));
         }
