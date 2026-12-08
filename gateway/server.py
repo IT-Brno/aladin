@@ -2537,12 +2537,18 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)
             if not relace.host_smi_poslat(token, self._client_ip()):
                 return self._json({"error": "Posíláš moc rychle, chvilku počkej."}, 429)
-            if not (proc and proc.alive()):
-                return self._json({"error": "Majitel má prostor vypnutý — příloha by nikam nedošla."}, 409)
+            args = {"chat": entry["chat"], "name": str(form.get("name") or "")[:120], "data": str(form.get("data") or "")}
             try:
-                res = mcp._hub_call(self, owner, "sdilet_priloha",
-                                    {"chat": entry["chat"], "name": str(form.get("name") or "")[:120],
-                                     "data": str(form.get("data") or "")}, timeout=60)
+                try:
+                    res = mcp._hub_call(self, owner, "sdilet_priloha", args, timeout=60)
+                except mcp.ToolError as exc:
+                    if "zavřený" not in str(exc):
+                        raise
+                    # Chat je zavřený (nebo prostor spal): otevřít, stejně jako u zprávy, a znovu.
+                    mcp._hub_call(self, owner, "sdilet_otevrit", {"chat": entry["chat"],
+                                                                  "title": entry.get("titulek") or ""}, timeout=90)
+                    time.sleep(4)
+                    res = mcp._hub_call(self, owner, "sdilet_priloha", args, timeout=60)
             except mcp.ToolError as exc:
                 return self._json({"error": str(exc)}, 502)
             relace._log(owner, "odkaz-priloha", rid, ip=self._client_ip())
