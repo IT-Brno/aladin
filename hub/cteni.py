@@ -369,7 +369,9 @@ def _obrazky_v_radku(line, out):
             while kon < len(line) and line[kon] not in _OBR_KONCE and kon - pos < 400:
                 kon += 1
             cesta = line[zac:kon]
-            if cesta.startswith(b"/") and cesta.lower().endswith(_OBR_PRIPONY):
+            if cesta.startswith(b"/") and (cesta.lower().endswith(_OBR_PRIPONY)
+                                           # přiložený soubor jakéhokoli druhu (PDF, tabulka…) z hub-images
+                                           or (znacka == _OBR_ZNACKY[0] and re.search(rb"\.[A-Za-z0-9]{1,8}$", cesta))):
                 out.add(cesta.decode("utf-8", "replace"))
             pos = line.find(znacka, kon)
 

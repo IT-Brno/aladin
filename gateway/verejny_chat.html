@@ -63,6 +63,13 @@
   .prilohy span { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; }
   .prilohy span.nahrava { opacity: .55; }
   .prilohy b { cursor: pointer; margin-left: 6px; color: var(--dim); }
+  .prilohy span { display: inline-flex; align-items: center; gap: 6px; }
+  .prilohy img { width: 38px; height: 38px; object-fit: cover; border-radius: 6px; }
+  .prilohy .ico { font-size: 18px; }
+  .soubory { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .soubory a { display: inline-flex; align-items: center; gap: 6px; background: var(--card); color: var(--fg); border: 1px solid var(--border);
+               border-radius: 10px; padding: 5px 10px; font-size: 13px; text-decoration: none; }
+  .soubory a:hover { border-color: var(--kontrast); }
 </style>
 </head>
 <body>
@@ -108,6 +115,21 @@ function obrazky(cesty) {
     img.src = obrUrl(c); img.alt = c.split('/').pop(); img.loading = 'lazy';
     img.onerror = () => a.remove();
     a.appendChild(img); box.appendChild(a);
+  }
+  return box;
+}
+const SOUBOR_RE = /\/[^\s`"'<>()\]]*?\/\.claude\/hub-images\/[^\s`"'<>()\]]+/g;
+function bezCest(t) { return String(t || '').replace(SOUBOR_RE, ' ').replace(/[ \t]{2,}/g, ' ').trim(); }
+function souborKarty(text) {
+  const cesty = [...new Set([...String(text || '').matchAll(SOUBOR_RE)].map((m) => m[0]))].filter((c) => !OBR.test(c)).slice(0, 8);
+  if (!cesty.length) return null;
+  const box = document.createElement('div');
+  box.className = 'soubory';
+  for (const c of cesty) {
+    const a = document.createElement('a');
+    a.href = obrUrl(c); a.target = '_blank'; a.rel = 'noopener';
+    a.textContent = '📄 ' + c.split('/').pop().replace(/^\d{8}-\d{6}(?:-\d+)?-/, '');
+    box.appendChild(a);
   }
   return box;
 }
@@ -160,15 +182,18 @@ function pridej(blocks) {
     const el = document.createElement('div');
     if (b.kind === 'me') {
       el.className = 'me';
-      const m = /^\[([^\]]{1,60})\]\s*/.exec(b.text || '');
+      const txt = bezCest(b.text);
+      const m = /^\[([^\]]{1,60})\]\s*/.exec(txt);
       if (m) {
         const k = document.createElement('span');
         k.className = 'kdo'; k.textContent = m[1];
         el.appendChild(k);
-        el.appendChild(document.createTextNode(b.text.slice(m[0].length)));
-      } else el.textContent = b.text;
+        el.appendChild(document.createTextNode(txt.slice(m[0].length)));
+      } else el.textContent = txt;
       const mi = obrazky((b.images || []).filter((p) => OBR.test(p)));
       if (mi) el.appendChild(mi);
+      const sk = souborKarty(b.text);
+      if (sk) el.appendChild(sk);
     } else if (b.kind === 'say') {
       el.className = 'say'; el.innerHTML = md(b.text);
       const si = obrazky(cestyObrazku(b.text));
@@ -258,10 +283,12 @@ function kresliPrilohy() {
   for (const a of prilohy) {
     const chip = document.createElement('span');
     chip.className = a.path ? '' : 'nahrava';
-    chip.textContent = a.name;
+    if (a.nahled) { const im = document.createElement('img'); im.src = a.nahled; im.alt = ''; chip.appendChild(im); }
+    else { const ic = document.createElement('span'); ic.className = 'ico'; ic.textContent = '📄'; chip.appendChild(ic); }
+    chip.appendChild(document.createTextNode(a.name + (a.path ? '' : ' …')));
     const x = document.createElement('b');
     x.textContent = '×'; x.title = 'Odebrat';
-    x.onclick = () => { prilohy.splice(prilohy.indexOf(a), 1); kresliPrilohy(); };
+    x.onclick = () => { if (a.nahled) URL.revokeObjectURL(a.nahled); prilohy.splice(prilohy.indexOf(a), 1); kresliPrilohy(); };
     chip.appendChild(x);
     box.appendChild(chip);
   }
@@ -276,7 +303,7 @@ async function pridejSoubory(files) {
   if (!psat) return;
   for (const f of files) {
     if (f.size > 10 * 1024 * 1024) { $('chyba').textContent = '„' + f.name + '“ je větší než 10 MB.'; $('chyba').hidden = false; continue; }
-    const a = {name: f.name || 'obrazek.png', path: ''};
+    const a = {name: f.name || 'obrazek.png', path: '', nahled: /^image\/(png|jpe?g|gif|webp|avif|bmp)/.test(f.type) ? URL.createObjectURL(f) : ''};
     prilohy.push(a); kresliPrilohy();
     try {
       const r = await fetch('/gw/verejne/priloha', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Aladin-Odkaz': '1'},
@@ -307,6 +334,7 @@ async function odeslat() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || 'Zprávu se nepodařilo odeslat.');
     $('text').value = '';
+    for (const a of prilohy) if (a.nahled) URL.revokeObjectURL(a.nahled);
     prilohy.length = 0; kresliPrilohy();
     pracujeUkaz(true);
   } catch (e) {

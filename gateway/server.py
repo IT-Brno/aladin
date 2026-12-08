@@ -2508,7 +2508,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": "Jen GET."}, 405)
             if not (proc and proc.alive()):
                 return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
-            return self._soubor_z_prostoru(owner, rid, entry, proc, {**query, "nahled": ["1"]})
+            return self._soubor_z_prostoru(owner, rid, entry, proc, query)
         if route == "/gw/verejne/cteni":
             if method != "GET":
                 return self._json({"error": "Jen GET."}, 405)
