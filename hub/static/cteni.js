@@ -1237,12 +1237,6 @@
       const jeWeb = /\.html?$/i.test(cesta);
       hlava.append(el('span', 'cteni-ks-ico', TABULKA.test(cesta) || /\.(xlsx?|ods)$/i.test(cesta) ? '📊' : jeWeb ? '🌐' : '📄'),
                    txt, tlacitkoStahnout(cesta, st, notice, 'hlavni', 'Stáhnout'));
-      if (st.otevri) {
-        const ot = el('button', 'cteni-stahnout', 'Otevřít');
-        ot.type = 'button';
-        ot.onclick = (ev) => { ev.stopPropagation(); st.otevri(cesta); };
-        hlava.appendChild(ot);
-      }
       box.appendChild(hlava);
       if (jeWeb && (!info || !info.size || info.size < 5 * 1024 * 1024)) {
         box.classList.add('web');
