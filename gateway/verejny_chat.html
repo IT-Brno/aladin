@@ -99,6 +99,7 @@ const souborUrl = (p, extra) => '/gw/verejne/soubor?t=' + encodeURIComponent(TOK
 const stahovani = {
   url: (p) => souborUrl(p),
   nahled: (p) => (/\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i.test(p) ? souborUrl(p, '&nahled=1') : ''),
+  otevri: (p) => window.open(souborUrl(p, '&otevrit=1'), '_blank', 'noopener'),
   info: async (p) => { const r = await fetch(souborUrl(p, '&info=1')); return r.json().catch(() => ({ok: false})); },
 };
 

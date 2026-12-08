@@ -185,6 +185,10 @@ def _errlog(where, exc):
 
 
 # ── instance hubu jednoho uživatele ──────────────────────────────────────────
+# Co se z chatu dá otevřít přímo v prohlížeči (tlačítko „Otevřít“); vše ostatní jen stáhnout.
+_OTEVRIT_TYPY = {".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".wav": "audio/wav",
+                 ".m4a": "audio/mp4", ".webm": "video/webm"}
+
 class HubProc:
     """Jedna běžící instance `claude-hub.py --no-browser` pro jednoho uživatele.
 
@@ -2357,6 +2361,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
     _PC_SOUBORY = {}                      # (uid, cesta) → (čas, bajty)
     _PC_SOUBORY_LOCK = threading.Lock()
+    _PC_SOUBORY_ZAMKY = {}
 
     def _soubor_z_pocitace(self, owner, rid, entry, query, kdo):
         """Soubor ze sdíleného chatu, který běží na počítači majitele: leží u něj, ne na
@@ -2371,26 +2376,34 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": "Tenhle soubor v chatu nevznikl."}, 404)
         klic, ted = (int(owner["id"]), cesta), time.time()
         with self._PC_SOUBORY_LOCK:
-            for k in [k for k, v in self._PC_SOUBORY.items() if ted - v[0] > 120]:
+            for k in [k for k, v in self._PC_SOUBORY.items() if ted - v[0] > 600]:
                 self._PC_SOUBORY.pop(k, None)
-            hit = self._PC_SOUBORY.get(klic)
-        if hit:
-            data, chyba = hit[1], ""
-        else:
-            res = self.server.pocitac.call(owner["id"], "download", {"path": cesta})
-            data, chyba = b"", ""
-            if res.get("ok"):
-                try:
-                    data = base64.b64decode(str((res.get("result") or {}).get("data") or ""))
-                except ValueError:
-                    chyba = "Soubor se z počítače nepřenesl celý."
+            zamek = self._PC_SOUBORY_ZAMKY.setdefault(klic, threading.Lock())
+        # Stejný soubor si z počítače bere jen jeden dotaz (karta, náhled i stažení naráz).
+        with zamek:
+            with self._PC_SOUBORY_LOCK:
+                hit = self._PC_SOUBORY.get(klic)
+            if hit:
+                data, chyba = hit[1], ""
             else:
-                chyba = str(res.get("error") or "Soubor na počítači není.")
-            if data:
-                with self._PC_SOUBORY_LOCK:
-                    self._PC_SOUBORY[klic] = (ted, data)
-                    while sum(len(v[1]) for v in self._PC_SOUBORY.values()) > 60 * 1024 * 1024 and len(self._PC_SOUBORY) > 1:
-                        self._PC_SOUBORY.pop(min(self._PC_SOUBORY, key=lambda k: self._PC_SOUBORY[k][0]), None)
+                data, chyba = b"", ""
+                for pokus in range(2):
+                    res = self.server.pocitac.call(owner["id"], "download", {"path": cesta})
+                    if res.get("ok"):
+                        try:
+                            data = base64.b64decode(str((res.get("result") or {}).get("data") or ""))
+                            chyba = ""
+                        except ValueError:
+                            chyba = "Soubor se z počítače nepřenesl celý."
+                        break
+                    chyba = str(res.get("error") or "Soubor na počítači není.")
+                    if "není" in chyba or "větší" in chyba or "Chybí" in chyba:
+                        break                         # opakovat má smysl jen u výpadku spojení
+                if data:
+                    with self._PC_SOUBORY_LOCK:
+                        self._PC_SOUBORY[klic] = (time.time(), data)
+                        while sum(len(v[1]) for v in self._PC_SOUBORY.values()) > 60 * 1024 * 1024 and len(self._PC_SOUBORY) > 1:
+                            self._PC_SOUBORY.pop(min(self._PC_SOUBORY, key=lambda k: self._PC_SOUBORY[k][0]), None)
         jmeno = os.path.basename(cesta)
         if (query.get("info") or [""])[0] == "1":
             return self._json({"ok": bool(data), "size": len(data), "name": jmeno, "error": chyba})
@@ -2401,13 +2414,18 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                ".bmp": "image/bmp"}.get(os.path.splitext(jmeno)[1].lower()) \
             if (query.get("nahled") or [""])[0] == "1" else None
         ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", jmeno) or "soubor"
-        if self.command != "HEAD" and not typ:
+        otevrit = _OTEVRIT_TYPY.get(os.path.splitext(jmeno)[1].lower()) \
+            if (query.get("otevrit") or [""])[0] == "1" else None
+        if self.command != "HEAD" and not typ and not otevrit:
             relace._log(kdo, "stazeno", rid, soubor=cesta[-120:])
-        return self._send(200, b"" if self.command == "HEAD" else data, typ or "application/octet-stream", {
-            "Content-Disposition": ("inline" if typ else "attachment") + f"; filename=\"{ascii_name}\"; "
-                                   f"filename*=UTF-8''{urllib.parse.quote(jmeno)}",
-            "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff",
-            "X-Frame-Options": "DENY", "Cache-Control": "no-store"})
+        extra = {"Content-Disposition": ("inline" if (typ or otevrit) else "attachment") + f"; filename=\"{ascii_name}\"; "
+                                        f"filename*=UTF-8''{urllib.parse.quote(jmeno)}",
+                 "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN" if otevrit else "DENY",
+                 "Cache-Control": "no-store"}
+        if not otevrit:                               # PDF a média se bez sandboxu v prohlížeči neotevřou
+            extra["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        return self._send(200, b"" if self.command == "HEAD" else data,
+                          typ or otevrit or "application/octet-stream", extra)
 
     def _obrazek_z_disku(self, owner, entry, cesta):
         """Obrázek ze sdíleného chatu, když majiteli neběží prostor: brána ho přečte
@@ -2447,12 +2465,22 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             conn.request(method, "/api/soubor?" + dotaz,
                          headers={"X-Hub-Token": proc.token, "Host": f"127.0.0.1:{proc.port}"})
             resp = conn.getresponse()
+            otevrit = None
+            if resp.status == 200 and (query.get("otevrit") or [""])[0] == "1":
+                otevrit = _OTEVRIT_TYPY.get(os.path.splitext(str((query.get("path") or [""])[0]))[1].lower())
             self.send_response(resp.status)
             for key in ("Content-Type", "Content-Length", "Content-Disposition", "Content-Security-Policy",
                         "X-Content-Type-Options", "Cache-Control"):
                 if resp.getheader(key):
-                    self.send_header(key, resp.getheader(key))
-            self.send_header("X-Frame-Options", "DENY")
+                    if otevrit and key == "Content-Type":
+                        self.send_header(key, otevrit)
+                    elif otevrit and key == "Content-Security-Policy":
+                        continue
+                    elif otevrit and key == "Content-Disposition":
+                        self.send_header(key, resp.getheader(key).replace("attachment", "inline", 1))
+                    else:
+                        self.send_header(key, resp.getheader(key))
+            self.send_header("X-Frame-Options", "SAMEORIGIN" if otevrit else "DENY")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "close")
             self.end_headers()
