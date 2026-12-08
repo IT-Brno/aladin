@@ -2356,7 +2356,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if not proc or not proc.alive():
             if (query.get("nahled") or [""])[0] == "1":
                 owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
-                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
+                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0], (query.get("info") or [""])[0] == "1")
             return self._json({"error": "Majitel má prostor vypnutý — stáhnout to půjde, až ho zapne."}, 409)
         return self._soubor_z_prostoru(user, rid, entry, proc, query)
 
@@ -2437,7 +2437,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         return self._send(200, b"" if self.command == "HEAD" else data,
                           typ or otevrit or "application/octet-stream", extra)
 
-    def _obrazek_z_disku(self, owner, entry, cesta):
+    def _obrazek_z_disku(self, owner, entry, cesta, info=False):
         """Obrázek ze sdíleného chatu, když majiteli neběží prostor: brána ho přečte
         přímo z jeho domova. Jen obrázek, který se v chatu opravdu objevil (přiložený,
         ze scratchpadu, zapsaný Claudem), jen z jeho domova a bez tajných složek."""
@@ -2454,6 +2454,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 or any(c in _core._TAJNE for c in real[len(domov):].split(os.sep))
                 or not os.path.isfile(real) or os.path.getsize(real) > _core.MAX_STAHNOUT):
             return self._json({"error": "Obrázek tu není."}, 404)
+        if info:
+            return self._json({"ok": True, "size": os.path.getsize(real), "name": os.path.basename(real), "error": ""})
         try:
             with open(real, "rb") as fh:
                 data = fh.read()
@@ -2636,7 +2638,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                     and not self._na_serveru(owner, (query.get("path") or [""])[0]):
                 return self._soubor_z_pocitace(owner, rid, entry, query, owner)
             if not (proc and proc.alive()):
-                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
+                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0], (query.get("info") or [""])[0] == "1")
             return self._soubor_z_prostoru(owner, rid, entry, proc, query)
         if route == "/gw/verejne/cteni":
             if method != "GET":
