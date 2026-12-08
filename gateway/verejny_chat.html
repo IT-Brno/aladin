@@ -53,6 +53,11 @@
   .imgs img { max-width: min(100%, 420px); max-height: 320px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); }
   .me .imgs { justify-content: flex-end; }
   .say a { color: inherit; text-decoration: underline; }
+  .say ul, .say ol { margin: 0 0 8px; padding-left: 22px; }
+  .say h3, .say h4, .say h5, .say h6 { margin: 10px 0 6px; font-size: 1em; }
+  .say h3 { font-size: 1.12em; }
+  .say blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid var(--border); color: var(--dim); }
+  .say hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
   .priloha { background: var(--card); color: var(--fg); border: 1px solid var(--border); width: 42px; padding: 9px 0; font-size: 18px; line-height: 1; }
   .prilohy { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
   .prilohy span { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; }
@@ -107,17 +112,44 @@ function obrazky(cesty) {
   return box;
 }
 function cestyObrazku(text) { return [...String(text || '').matchAll(OBR_RE)].map((m) => m[0]); }
-function odkazy(h) {
-  return h.replace(/(https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]])/g, (u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>');
+/* Jednoduchý markdown: kód (blok i v řádku), nadpisy, seznamy, citace, odkazy
+   [text](adresa) i holé adresy, tučné a kurzíva. Všechno se nejdřív escapuje;
+   odkazy jen http(s). Kód se z řádku vyjme dřív, ať se v něm nic nepřevádí. */
+function radek(t) {
+  const kod = [];
+  let h = esc(t).replace(/`([^`\n]+)`/g, (_, c) => { kod.push(c); return '\u0000' + (kod.length - 1) + '\u0000'; });
+  h = h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+       .replace(/(^|[\s(])(https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>')
+       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+       .replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=$|[\s.,;:!?)])/g, '$1<i>$2</i>');
+  return h.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + kod[+i] + '</code>');
 }
 function md(text) {
   const kusy = String(text || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').split(/```/);
   return kusy.map((k, i) => {
     if (i % 2) return '<pre><code>' + esc(k.replace(/^[a-z0-9_-]*\n/i, '')) + '</code></pre>';
-    return esc(k).split(/\n{2,}/).map((p) => '<p>' + odkazy(p)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-      .replace(/\n/g, '<br>') + '</p>').join('');
+    const out = [];
+    let seznam = null, odst = [];
+    const konecOdst = () => { if (odst.length) { out.push('<p>' + odst.join('<br>') + '</p>'); odst = []; } };
+    const konecSeznam = () => { if (seznam) { out.push('<' + seznam.t + '>' + seznam.li.join('') + '</' + seznam.t + '>'); seznam = null; } };
+    for (const r of k.split('\n')) {
+      let m;
+      if (!r.trim()) { konecOdst(); konecSeznam(); continue; }
+      if ((m = /^\s{0,3}(#{1,4})\s+(.+)$/.exec(r))) { konecOdst(); konecSeznam(); out.push('<h' + (m[1].length + 2) + '>' + radek(m[2]) + '</h' + (m[1].length + 2) + '>'); continue; }
+      if ((m = /^\s*(?:[-*•]|(\d+)[.)])\s+(.+)$/.exec(r))) {
+        konecOdst();
+        const t = m[1] ? 'ol' : 'ul';
+        if (!seznam || seznam.t !== t) { konecSeznam(); seznam = {t, li: []}; }
+        seznam.li.push('<li>' + radek(m[2]) + '</li>');
+        continue;
+      }
+      if ((m = /^\s*>\s?(.*)$/.exec(r))) { konecOdst(); konecSeznam(); out.push('<blockquote>' + radek(m[1]) + '</blockquote>'); continue; }
+      if (/^\s*([-*_])\1{2,}\s*$/.test(r)) { konecOdst(); konecSeznam(); out.push('<hr>'); continue; }
+      konecSeznam();
+      odst.push(radek(r));
+    }
+    konecOdst(); konecSeznam();
+    return out.join('');
   }).join('');
 }
 
