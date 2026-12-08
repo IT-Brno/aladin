@@ -6296,3 +6296,4 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
 .prh-dot.ok { background: var(--green); color: #fff; }
 .prh-dot.warn { background: var(--accent); color: #fff; }
 .prh-card .btn { margin-top: auto; }
+.relace-model { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--dim); border: 1px solid var(--border); }

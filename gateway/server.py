@@ -2338,7 +2338,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": "Majitel má prostor vypnutý — stáhnout to půjde, až ho zapne."}, 409)
         dotaz = urllib.parse.urlencode({"path": str((query.get("path") or [""])[0])[:2000],
                                         "chat": str(entry.get("chat") or ""),
-                                        "info": "1" if (query.get("info") or [""])[0] == "1" else ""})
+                                        "info": "1" if (query.get("info") or [""])[0] == "1" else "",
+                                        "nahled": "1" if (query.get("nahled") or [""])[0] == "1" else ""})
         conn = http.client.HTTPConnection("127.0.0.1", proc.port, timeout=60)
         try:
             conn.request(method, "/api/soubor?" + dotaz,
@@ -2356,7 +2357,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             self.close_connection = True
             if method == "HEAD":
                 return None
-            if resp.status == 200 and "info=1" not in dotaz:
+            if resp.status == 200 and "info=1" not in dotaz and "nahled=1" not in dotaz:
                 relace._log(user, "stazeno", rid, soubor=str((query.get("path") or [""])[0])[-120:])
             while True:
                 kus = resp.read1(65536)

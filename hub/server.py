@@ -1291,13 +1291,21 @@ class Handler(BaseHTTPRequestHandler):
         prisne = bool(guest) or bool(chat)
         extra = () if prisne else [s.path for s in HUB.sessions.values()
                                    if s.path and not getattr(s, "exited", False)]
-        full, velikost, proc = core.soubor_ke_stazeni(path, extra, prisne=prisne)
-        if full and chat:
+        povolene = set()
+        if chat:
             prepis = cteni.path_for(chat) if cteni.je_id(chat) else ""
             povolene = {os.path.realpath(os.path.expanduser(p))
                         for p in (cteni.soubory_chatu(prepis) if prepis else ())}
-            if full not in povolene:
-                full, proc = "", "Tenhle soubor v chatu nevznikl."
+            # Obrázek přiložený v chatu (~/.claude/hub-images) a ze scratchpadu Clauda
+            # (~/.cache/claude-tmp) leží ve skryté složce — tam jen přesně ten, který se
+            # v chatu objevil (seznam výš), jinak skryté složky zůstávají zavřené.
+            skryta = ("/.claude/hub-images/", "/.cache/claude-tmp/")
+            real = os.path.realpath(os.path.expanduser(str(path or "")))
+            if real in povolene and any(k in real for k in skryta):
+                prisne = bool(guest)
+        full, velikost, proc = core.soubor_ke_stazeni(path, extra, prisne=prisne)
+        if full and chat and full not in povolene:
+            full, proc = "", "Tenhle soubor v chatu nevznikl."
         if query.get("info", [""])[0] == "1":
             return self._json({"ok": bool(full), "size": velikost if full else 0,
                                "name": os.path.basename(full or path), "error": proc})

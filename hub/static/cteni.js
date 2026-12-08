@@ -3745,6 +3745,7 @@
         <span class="relace-avatar"></span>
         <span class="relace-kdo"></span>
         <span class="relace-pravo"></span>
+        <span class="relace-model" hidden></span>
         ${lista}
       </div>
       <div class="relace-telo">${telo}</div>` : `
@@ -3757,6 +3758,7 @@
           </div>
           <span class="spacer"></span>
           <span class="relace-pravo"></span>
+          <span class="relace-model" hidden></span>
           <button class="set-x cteni-close" title="Zavřít (Esc)">×</button>
         </div>
         ${lista}
@@ -3778,6 +3780,7 @@
     const pole = q('.cteni-input');
     const stav = q('.relace-stav');
     const pravo = q('.relace-pravo');
+    const modelChip = q('.relace-model');
     const lidi = q('.relace-lidi');
     const akce = q('.relace-akce');
     const pisou = q('.relace-pisou');
@@ -3790,14 +3793,16 @@
       '&path=' + encodeURIComponent(p) + (info ? '&info=1' : '');
     const stahovani = {
       url: (p) => souborGw(p),
+      // Obrázky v chatu (přiložené, ze scratchpadu, nakreslené Claudem) se ukážou rovnou.
+      nahled: (p) => (OBRAZEK.test(p) ? souborGw(p) + '&nahled=1' : ''),
       info: async (p) => {
         const r = await fetch(souborGw(p, true), {credentials: 'same-origin'});
         return r.json().catch(() => ({ok: false}));
       },
     };
-    // Obrázek z prostoru majitele (hub-images) se v mém hubu otevřít nedá — bez náhledu
-    // je to lepší než rozbitý obrázek; kdo chat vede, ho vidí.
-    const obrazek = (p) => (/[\\/]hub-images[\\/]/.test(p) ? '' : io.imageUrl(p));
+    // Obrázek z prostoru majitele (i přiložený v bublině) jde přes bránu, která ověří,
+    // že se v tomhle chatu opravdu objevil.
+    const obrazek = (p) => (OBRAZEK.test(p) ? stahovani.nahled(p) : io.imageUrl(p));
     const proud = flow(q('.cteni-flow'), obrazek, {openLink: io.openLink, notice: io.notice, copy: io.copy,
                                                          sdileny: sdilenoInfo, stahovani});
     scroll.addEventListener('scroll', () => {
@@ -4078,6 +4083,9 @@
           nastavStav(share.majitel + ' je offline', 'vypnuto');
           proud.stav(null);
         } else {
+          // Čím Claude odpovídá (majitelův model) — kdo chat sleduje, má to vidět.
+          const mdl = jmenoModelu(res.model);
+          if (mdl) { modelChip.textContent = mdl; modelChip.title = 'Model, kterým Claude v tomhle chatu odpovídá (' + res.model + ')'; modelChip.hidden = false; }
           // Jméno, podle kterého se pozná, které bubliny jsou moje — dřív než se kreslí.
           if (res.relace && res.relace.ja) sdilenoInfo.ja = res.relace.ja;
           odkud = res.next !== undefined ? res.next : odkud;

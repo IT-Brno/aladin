@@ -348,9 +348,23 @@ def vystupy_prikazu(prikaz):
     return out
 
 
+_OBR_CHAT_RE = re.compile(rb"(/[^\s\"'\\()<>\]]*?/(?:\.claude/hub-images|\.cache/claude-tmp)/[^\s\"'\\()<>\]]*?"
+                          rb"\.(?:png|jpe?g|gif|webp|svg|avif|bmp))", re.IGNORECASE)
+_SOUBORY_CACHE = {}        # cesta → (velikost, mtime, množina)
+
+
 def soubory_chatu(path):
-    """Co Claude v chatu zapsal nebo upravil (Edit/Write) a výstupy příkazů —
-    víc se ze sdíleného chatu stáhnout nedá (gateway/server.py /gw/relace/soubor)."""
+    """Co Claude v chatu zapsal nebo upravil (Edit/Write), výstupy příkazů a
+    obrázky, které se v chatu objevily (přiložené v bublině, ze scratchpadu) —
+    víc se ze sdíleného chatu stáhnout ani ukázat nedá (gateway/server.py
+    /gw/relace/soubor)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return set()
+    hit = _SOUBORY_CACHE.get(path)
+    if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
+        return set(hit[2])
     out = set()
     try:
         fh = open(path, "rb")
@@ -358,6 +372,9 @@ def soubory_chatu(path):
         return out
     with fh:
         for line in fh:
+            if b"hub-images" in line or b"claude-tmp" in line:
+                for m in _OBR_CHAT_RE.finditer(line):
+                    out.add(m.group(1).decode("utf-8", "replace"))
             if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
                                               and b'"Bash"' not in line):
                 continue
@@ -375,6 +392,9 @@ def soubory_chatu(path):
                     if p.get("soubor"):
                         out.add(p["soubor"])
                     out.update(p.get("vystupy") or ())
+    if len(_SOUBORY_CACHE) > 40:
+        _SOUBORY_CACHE.clear()
+    _SOUBORY_CACHE[path] = (st.st_size, st.st_mtime, set(out))
     return out
 
 
@@ -774,6 +794,7 @@ def read(path, start=0, tail=False):
     hotovo, syrove = syrove[:konec + 1], None
 
     bloky = []
+    model = ""
     for radek in hotovo.split(b"\n"):
         radek = radek.strip()
         if not radek.startswith(b"{"):
@@ -783,12 +804,15 @@ def read(path, start=0, tail=False):
         except ValueError:
             continue
         if isinstance(entry, dict):
+            zpr = entry.get("message") if entry.get("type") == "assistant" else None
+            if isinstance(zpr, dict) and str(zpr.get("model") or "").startswith("claude"):
+                model = str(zpr["model"])       # čím Claude odpovídá — sdílený chat ho ukazuje
             for blok in rewind.oznac(entry, _bloky_zpravy(entry), os.path.basename(path)[:-6]):
                 # Kde zpráva v přepisu stojí — podle toho se z ní dá rozvětvit (hub/vetev.py).
                 if blok.get("kind") == "me" and isinstance(entry.get("uuid"), str):
                     blok.setdefault("uuid", entry["uuid"])
                 bloky.append(blok)
-    return {"blocks": bloky[-MAX_BLOCKS:], "next": start + konec + 1, "ready": True}
+    return {"blocks": bloky[-MAX_BLOCKS:], "next": start + konec + 1, "ready": True, "model": model}
 
 
 # ── agenti ───────────────────────────────────────────────────────────────────
