@@ -1272,7 +1272,8 @@
         img.replaceWith(fig);
       }
       const obrazky = cestyObrazku(text).filter((c) => !naMiste.has(c));
-      const soubory = cestySouboru(text).filter((c) => !naMiste.has(c));
+      // Soubor se ukáže u každé odpovědi, která na něj odkazuje (v nové odpovědi ho člověk hledá znovu).
+      const soubory = cestySouboru(text);
       // Soubor z karty ke stažení zmíněný jen jménem — taky na místo.
       for (const c of tah.soubory) {
         if (!OBRAZEK.test(c) && !soubory.includes(c) && !naMiste.has(c) &&
