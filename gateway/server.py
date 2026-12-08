@@ -2354,7 +2354,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                ".bmp": "image/bmp"}.get(os.path.splitext(real)[1].lower())
         domov = os.path.realpath(workspace.home_for(owner)) + os.sep
         if (not prepis or not typ or not real.startswith(domov)
-                or real not in {os.path.realpath(os.path.expanduser(p)) for p in _cteni.soubory_chatu(prepis)}
+                or real not in {os.path.realpath(os.path.expanduser(p)) for p in _cteni.obrazky_chatu(prepis)}
                 or any(c in _core._TAJNE for c in real[len(domov):].split(os.sep))
                 or not os.path.isfile(real) or os.path.getsize(real) > _core.MAX_STAHNOUT):
             return self._json({"error": "Obrázek tu není."}, 404)

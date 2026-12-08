@@ -348,54 +348,100 @@ def vystupy_prikazu(prikaz):
     return out
 
 
-_OBR_CHAT_RE = re.compile(rb"(/[^\s\"'\\()<>\]]*?/(?:\.claude/hub-images|\.cache/claude-tmp)/[^\s\"'\\()<>\]]*?"
-                          rb"\.(?:png|jpe?g|gif|webp|svg|avif|bmp))", re.IGNORECASE)
+_OBR_ZNACKY = (b"/.claude/hub-images/", b"/.cache/claude-tmp/")
+_OBR_KONCE = b" \t\r\n\"'\\()<>]"
+_OBR_PRIPONY = (b".png", b".jpg", b".jpeg", b".gif", b".webp", b".svg", b".avif", b".bmp")
 _SOUBORY_CACHE = {}        # cesta → (velikost, mtime, množina)
+_SOUBORY_ZAMEK = threading.Lock()
 
 
-def soubory_chatu(path):
-    """Co Claude v chatu zapsal nebo upravil (Edit/Write), výstupy příkazů a
-    obrázky, které se v chatu objevily (přiložené v bublině, ze scratchpadu) —
-    víc se ze sdíleného chatu stáhnout ani ukázat nedá (gateway/server.py
-    /gw/relace/soubor)."""
+def _obrazky_v_radku(line, out):
+    """Cesty k obrázkům (hub-images, scratchpad) v surovém řádku přepisu. Lineárně:
+    najde se značka složky a cesta se natáhne na obě strany k nejbližšímu oddělovači —
+    žádný regex, který by na dlouhém řádku bez mezer jel donekonečna."""
+    for znacka in _OBR_ZNACKY:
+        pos = line.find(znacka)
+        while pos >= 0:
+            zac = pos
+            while zac > 0 and line[zac - 1] not in _OBR_KONCE and pos - zac < 400:
+                zac -= 1
+            kon = pos + len(znacka)
+            while kon < len(line) and line[kon] not in _OBR_KONCE and kon - pos < 400:
+                kon += 1
+            cesta = line[zac:kon]
+            if cesta.startswith(b"/") and cesta.lower().endswith(_OBR_PRIPONY):
+                out.add(cesta.decode("utf-8", "replace"))
+            pos = line.find(znacka, kon)
+
+
+def obrazky_chatu(path):
+    """Obrázky, které se v chatu objevily (přiložené, scratchpad) — jen rychlé
+    hledání v surovém textu, bez čtení JSONu. Pro náhledy ve sdíleném chatu."""
     try:
         st = os.stat(path)
     except OSError:
         return set()
-    hit = _SOUBORY_CACHE.get(path)
-    if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
-        return set(hit[2])
-    out = set()
-    try:
-        fh = open(path, "rb")
-    except OSError:
+    klic = ("obr", path)
+    with _SOUBORY_ZAMEK:
+        hit = _SOUBORY_CACHE.get(klic)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
+            return set(hit[2])
+        out = set()
+        try:
+            with open(path, "rb") as fh:
+                for line in fh:
+                    if b"hub-images" in line or b"claude-tmp" in line:
+                        _obrazky_v_radku(line, out)
+        except OSError:
+            return out
+        if len(_SOUBORY_CACHE) > 60:
+            _SOUBORY_CACHE.clear()
+        _SOUBORY_CACHE[klic] = (st.st_size, st.st_mtime, set(out))
         return out
-    with fh:
-        for line in fh:
-            if b"hub-images" in line or b"claude-tmp" in line:
-                for m in _OBR_CHAT_RE.finditer(line):
-                    out.add(m.group(1).decode("utf-8", "replace"))
-            if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
-                                              and b'"Bash"' not in line):
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            obsah = ((entry.get("message") or {}).get("content")
-                     if isinstance(entry, dict) and isinstance(entry.get("message"), dict) else None)
-            if not isinstance(obsah, list):
-                continue
-            for cast in obsah:
-                if isinstance(cast, dict) and cast.get("type") == "tool_use":
-                    p = _do_prehledu(cast.get("name"), cast.get("input"))
-                    if p.get("soubor"):
-                        out.add(p["soubor"])
-                    out.update(p.get("vystupy") or ())
-    if len(_SOUBORY_CACHE) > 40:
-        _SOUBORY_CACHE.clear()
-    _SOUBORY_CACHE[path] = (st.st_size, st.st_mtime, set(out))
-    return out
+
+
+def soubory_chatu(path):
+    """Co Claude v chatu zapsal nebo upravil (Edit/Write), výstupy příkazů a
+    obrázky, které se v chatu objevily — víc se ze sdíleného chatu stáhnout ani
+    ukázat nedá (gateway/server.py /gw/relace/soubor)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return set()
+    with _SOUBORY_ZAMEK:
+        hit = _SOUBORY_CACHE.get(path)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
+            return set(hit[2])
+        out = set()
+        try:
+            fh = open(path, "rb")
+        except OSError:
+            return out
+        with fh:
+            for line in fh:
+                if b"hub-images" in line or b"claude-tmp" in line:
+                    _obrazky_v_radku(line, out)
+                if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
+                                                  and b'"Bash"' not in line):
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                obsah = ((entry.get("message") or {}).get("content")
+                         if isinstance(entry, dict) and isinstance(entry.get("message"), dict) else None)
+                if not isinstance(obsah, list):
+                    continue
+                for cast in obsah:
+                    if isinstance(cast, dict) and cast.get("type") == "tool_use":
+                        p = _do_prehledu(cast.get("name"), cast.get("input"))
+                        if p.get("soubor"):
+                            out.add(p["soubor"])
+                        out.update(p.get("vystupy") or ())
+        if len(_SOUBORY_CACHE) > 60:
+            _SOUBORY_CACHE.clear()
+        _SOUBORY_CACHE[path] = (st.st_size, st.st_mtime, set(out))
+        return out
 
 
 def _popis(name, vstup):
