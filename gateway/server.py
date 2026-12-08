@@ -3397,6 +3397,28 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         return {"state": "done", "url": "", "error": ""}, sid
 
     # ---- most na počítač uživatele (gateway/pocitac.py) ----
+    def _pocitac_diag(self, user, info, diag):
+        """Deník spojení z počítače (hub/pocitac.py _diag) → pocitac-diag/<účet>.log.
+        Správce serveru z něj pozná, proč počítač „padá“, aniž by člověk něco posílal.
+        Soubor se po 300 kB odloží stranou, drží se jeden předchozí."""
+        if not isinstance(diag, list) or not diag:
+            return
+        try:
+            slozka = os.path.join(config.GATEWAY_DIR, "pocitac-diag")
+            os.makedirs(slozka, exist_ok=True)
+            cesta = os.path.join(slozka, "%d.log" % int(user["id"]))
+            if os.path.isfile(cesta) and os.path.getsize(cesta) > 300 * 1024:
+                os.replace(cesta, cesta + ".1")
+            kdo = "%s %s v%s %s" % (str(user.get("email") or "")[:60], str(info.get("name") or "")[:40],
+                                    str(info.get("version") or "")[:20], str(info.get("system") or "")[:60])
+            with open(cesta, "a", encoding="utf-8") as fh:
+                for z in diag[-60:]:
+                    if isinstance(z, dict):
+                        fh.write("%s | %s | %s\n" % (kdo, str(z.get("t") or "")[:20], " ".join(
+                            "%s=%s" % (str(k)[:20], str(v)[:200]) for k, v in z.items() if k != "t")))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+
     def _pocitac_poll(self, method):
         """Počítač čeká na úkoly. Drží se až POLL_WAIT sekund."""
         if method != "POST":
@@ -3407,6 +3429,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         form = self._read_form()
         info = form.get("computer") if isinstance(form.get("computer"), dict) else {}
         broker = self.server.pocitac
+        self._pocitac_diag(user, info, form.get("diag"))
         if form.get("bye") is True:
             return self._json({"ok": broker.bye(user["id"], info.get("id"))})
         try:

@@ -249,6 +249,31 @@ def _shell_argv(command):
     return ["/bin/sh", "-lc", command], "sh"
 
 
+# Deník spojení s bránou: co se dělo s mostem (výpadky, krátké dotazy, obnovení).
+# Jde k bráně s dalším dotazem a správce serveru ho čte tam (gateway/server.py,
+# pocitac-diag/) — člověk nemusí nic posílat. Drží se posledních 60 záznamů.
+_DIAG = []
+_DIAG_ODESLANO = [0]            # kolik záznamů brána už dostala (od počátku běhu)
+_DIAG_CELKEM = [0]
+
+
+def _diag(udalost, **kw):
+    zaznam = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "ev": udalost}
+    zaznam.update({k: (round(v, 1) if isinstance(v, float) else str(v)[:200]) for k, v in kw.items()})
+    with _LOCK:
+        _DIAG.append(zaznam)
+        _DIAG_CELKEM[0] += 1
+        del _DIAG[:-60]
+    core.log("počítač: " + udalost + "".join(f" {k}={v}" for k, v in kw.items()))
+
+
+def _diag_k_odeslani():
+    """(záznamy, kolik jich je k dnešku celkem) — jen ty, které brána ještě nemá."""
+    with _LOCK:
+        nove = _DIAG_CELKEM[0] - _DIAG_ODESLANO[0]
+        return (list(_DIAG[-nove:]) if nove > 0 else []), _DIAG_CELKEM[0]
+
+
 def describe(access):
     return {"id": device_id(), "name": _machine_name(), "system": _system_label(),
             "home": core.HOME, "user": _user_name(), "shell": _shell_argv("")[1],
@@ -340,6 +365,7 @@ def _loop_one(base):
     """Most k jednomu serveru: dotaz, úkoly, výsledky — dokud je server mezi
     `targets()` a přístup je zapnutý. Pak skončí (smyčka _loop ho pustí znovu)."""
     backoff = 0
+    vypadek_od = 0                    # od kdy poslední dotaz selhává (0 = jede)
     checked = False                   # už víme, že brána most umí
     while True:
         gen = _WAKE_GEN[0]
@@ -363,9 +389,23 @@ def _loop_one(base):
                 continue
             checked = True
 
+        nove_diag, diag_celkem = _diag_k_odeslani()
+        payload = {"computer": describe(access)}
+        if nove_diag:
+            payload["diag"] = nove_diag
+        zacatek = time.time()
         data, err, kind = account._call("/gw/pocitac/poll", token=token, timeout=POLL_TIMEOUT,
-                                        base=base, payload={"computer": describe(access)})
+                                        base=base, payload=payload)
+        trvalo = time.time() - zacatek
         if data is not None and isinstance(data.get("tasks"), list):
+            if nove_diag:
+                with _LOCK:
+                    _DIAG_ODESLANO[0] = max(_DIAG_ODESLANO[0], diag_celkem)
+            if vypadek_od:
+                _diag("obnoveno", vypadek=int(time.time() - vypadek_od), server=account._host(base))
+                vypadek_od = 0
+            elif trvalo < 15 and not data["tasks"]:
+                _diag("dotaz-kratky", sekund=trvalo, server=account._host(base))   # brána drží ~25 s
             _set("online", "", base)
             backoff = 0
             for task in data["tasks"]:
@@ -386,6 +426,9 @@ def _loop_one(base):
             _sleep(300, gen)
             continue
         checked = False                # po výpadku se ověří znovu (třeba jiná verze)
+        if not vypadek_od:
+            vypadek_od = time.time()
+        _diag("dotaz-selhal", druh=kind, po=trvalo, chyba=err, server=account._host(base))
         backoff = min(60, max(3, backoff * 2))
         _set("connecting", err or "Server neodpovídá.", base)
         _sleep(backoff, gen)
