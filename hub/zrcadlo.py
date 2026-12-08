@@ -465,7 +465,20 @@ def _prijmi_zpravu(z):
         _BEH["videno"].add(zid)
         if len(_BEH["videno"]) > 500:
             _BEH["videno"] = {zid}
-    threading.Thread(target=_dorucit, args=(zid, chat, str(z.get("text") or ""), str(z.get("kdo") or "")),
+    text = str(z.get("text") or "")
+    # Přílohy od hosta: uloží se tady a značka v textu se nahradí cestou, ať je Claude přečte.
+    import base64
+    for p in (z.get("prilohy") or [])[:8]:
+        if not isinstance(p, dict):
+            continue
+        try:
+            raw = base64.b64decode(str(p.get("data") or ""), validate=True)
+            cesta = core.save_upload(str(p.get("name") or "priloha"), raw) if raw else ""
+        except (ValueError, OSError):
+            cesta = ""
+        text = text.replace("{{priloha:%s}}" % str(p.get("id") or ""), cesta or "(příloha se nenahrála)")
+    text = re.sub(r"\{\{priloha:[0-9a-f]{12}\}\}", "(příloha není k dispozici)", text)
+    threading.Thread(target=_dorucit, args=(zid, chat, text, str(z.get("kdo") or "")),
                      daemon=True, name="sdileni-zprava").start()
 
 

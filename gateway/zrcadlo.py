@@ -24,6 +24,7 @@ liší, ale řádků je stejně.
 Registr drží brána mimo domovy (GATEWAY_DIR/zrcadla/<uid>.json) — člověk si
 v prostoru nemůže přepsat, kde chat „běží".
 """
+import base64
 import contextlib
 import fcntl
 import json
@@ -195,10 +196,57 @@ def drzi_pocitac(user, chat):
     return e.get("drzi") == "pc" and _online(data, e.get("pocitac"))
 
 
-def zprava_pro_pocitac(user, chat, text, kdo):
+# Příloha ke zprávě pro chat, který běží na počítači: soubor se do prostoru na serveru
+# neukládá (Claude na počítači by k němu nedošel), brána ho chvíli drží v paměti a
+# k zprávě přidá; počítač ho uloží u sebe a značku v textu nahradí cestou.
+_PRILOHY = {}                       # id → {uid, name, data (base64), size, ts}
+_PRILOHY_LOCK = threading.Lock()
+PRILOHA_MAX = 10 * 1024 * 1024
+PRILOHY_CELKEM = 60 * 1024 * 1024
+PRILOHA_RE = re.compile(r"\{\{priloha:([0-9a-f]{12})\}\}")
+
+
+def priloha_pro_pocitac(user, name, data):
+    """Uloží přílohu do paměti brány a vrátí značku, kterou stránka připojí k textu."""
+    import secrets
+    try:
+        raw = base64.b64decode(str(data or ""), validate=True)
+    except ValueError:
+        raise ValueError("Poškozená data.") from None
+    if not raw:
+        raise ValueError("Prázdný soubor.")
+    if len(raw) > PRILOHA_MAX:
+        raise ValueError("Soubor je větší než %d MB." % (PRILOHA_MAX // (1024 * 1024)))
+    pid = secrets.token_hex(6)
+    ted = time.time()
+    with _PRILOHY_LOCK:
+        for k in [k for k, v in _PRILOHY.items() if ted - v["ts"] > ZPRAVA_MAX_S]:
+            _PRILOHY.pop(k, None)
+        _PRILOHY[pid] = {"uid": int(user["id"]), "name": str(name or "priloha")[:120], "data": str(data),
+                         "size": len(raw), "ts": ted}
+        while sum(v["size"] for v in _PRILOHY.values()) > PRILOHY_CELKEM and len(_PRILOHY) > 1:
+            _PRILOHY.pop(min(_PRILOHY, key=lambda k: _PRILOHY[k]["ts"]), None)
+    return "{{priloha:%s}}" % pid
+
+
+def vezmi_prilohy(user, text):
+    """Přílohy, na které text odkazuje značkou; z paměti se odeberou (jdou k počítači)."""
+    out = []
+    with _PRILOHY_LOCK:
+        for pid in PRILOHA_RE.findall(str(text or ""))[:8]:
+            e = _PRILOHY.get(pid)
+            if e and e["uid"] == int(user["id"]):
+                out.append({"id": pid, "name": e["name"], "data": e["data"]})
+                _PRILOHY.pop(pid, None)
+    return out
+
+
+def zprava_pro_pocitac(user, chat, text, kdo, prilohy=None):
     import secrets
     z = {"id": secrets.token_hex(6), "chat": str(chat), "text": str(text)[:20000],
          "kdo": str(kdo or "")[:60], "ts": time.time()}
+    if prilohy:
+        z["prilohy"] = prilohy
     with _ZPRAVY_LOCK:
         fronta = [x for x in _ZPRAVY.get(int(user["id"]), []) if time.time() - x["ts"] < ZPRAVA_MAX_S]
         fronta.append(z)

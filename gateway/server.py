@@ -2260,6 +2260,14 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": str(exc)}, 403)
             if not relace.smi_poslat(user):
                 return self._json({"error": "Posíláš moc rychle, chvilku počkej."}, 429)
+            vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
+            if vlastnik and zrcadlo.drzi_pocitac(vlastnik, entry["chat"]):
+                # Chat běží na počítači majitele: příloha jde k němu se zprávou.
+                try:
+                    znacka = zrcadlo.priloha_pro_pocitac(vlastnik, form.get("name"), form.get("data"))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"path": znacka, "na_pocitac": True})
             tool, args = "sdilet_priloha", {"chat": entry["chat"], "name": str(form.get("name") or ""),
                                             "data": str(form.get("data") or "")}
         elif route == "/gw/relace/poslat":
@@ -2278,7 +2286,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             # Chat sdílený z appky na PC běží na počítači majitele — zpráva jde tam.
             vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
             if vlastnik and args["text"].strip() and zrcadlo.drzi_pocitac(vlastnik, entry["chat"]):
-                zrcadlo.zprava_pro_pocitac(vlastnik, entry["chat"], args["text"].strip(), args["kdo"])
+                zrcadlo.zprava_pro_pocitac(vlastnik, entry["chat"], args["text"].strip(), args["kdo"],
+                                           zrcadlo.vezmi_prilohy(vlastnik, args["text"]))
                 return self._json({"odeslano": True, "na_pocitac": True})
         else:
             if method != "GET":
@@ -2559,6 +2568,13 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)
             if not relace.host_smi_poslat(token, self._client_ip()):
                 return self._json({"error": "Posíláš moc rychle, chvilku počkej."}, 429)
+            if zrcadlo.drzi_pocitac(owner, entry["chat"]):
+                # Chat běží na počítači majitele: příloha jde k němu se zprávou, ne do prostoru na serveru.
+                try:
+                    znacka = zrcadlo.priloha_pro_pocitac(owner, form.get("name"), form.get("data"))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"ok": True, "path": znacka, "na_pocitac": True})
             args = {"chat": entry["chat"], "name": str(form.get("name") or "")[:120], "data": str(form.get("data") or "")}
             try:
                 try:
@@ -2589,7 +2605,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         args = {"chat": entry["chat"], "text": text[:20000], "kdo": jmeno + " · odkaz"}
         if zrcadlo.drzi_pocitac(owner, entry["chat"]):
             # Chat sdílený z appky na PC: zprávu si počítač vezme s další synchronizací.
-            zrcadlo.zprava_pro_pocitac(owner, entry["chat"], args["text"], args["kdo"])
+            zrcadlo.zprava_pro_pocitac(owner, entry["chat"], args["text"], args["kdo"],
+                                       zrcadlo.vezmi_prilohy(owner, args["text"]))
             relace._log(owner, "odkaz-zprava", rid, jmeno=jmeno, ip=self._client_ip(), kam="pc")
             return self._json({"ok": True, "na_pocitac": True})
         try:
