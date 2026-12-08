@@ -1213,6 +1213,8 @@ class Handler(BaseHTTPRequestHandler):
             # Telefon rád zvětší první písmeno („/S/…“) — i to je odkaz na chat.
             if route[:3].lower() == "/s/":
                 return self._verejny_chat_stranka(method, route)
+            if route.startswith("/s-static/"):
+                return self._verejny_chat_static(method, route)
             if route in ("/gw/verejne/cteni", "/gw/verejne/poslat", "/gw/verejne/soubor", "/gw/verejne/priloha"):
                 return self._verejny_chat(route, method)
             # Sdílení chatu z appky na počítači (hub/server.py `relace`): token zařízení.
@@ -2457,28 +2459,48 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "verejny_chat.html"),
                       encoding="utf-8") as fh:
                 body = fh.read()
-        except OSError:
+            # Sada ikon appky (sprite) — vykreslování chatu je stejné jako v appce (cteni.js).
+            with open(os.path.join(self._STATIC_DIR, "index.html"), encoding="utf-8") as fh:
+                index = fh.read()
+            zac = index.index('<svg width="0" height="0"')
+            sprite = index[zac:index.index("</svg>", zac) + 6]
+        except (OSError, ValueError):
             return self._fail(404, "Stránka není.")
+        body = body.replace("<!--SPRITE-->", sprite)
         return self._send(200, body, "text/html; charset=utf-8", {
             "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer",
-            "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                       "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"})
+            "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; "
+                                       "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+                                       "img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; "
+                                       "frame-src 'self' data: blob:; base-uri 'none'; form-action 'none'"})
+
+    _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hub", "static")
+    # Co veřejná stránka chatu smí načíst z appky: jen vykreslování chatu, nic víc.
+    _STATIC_VEREJNE = {"hub.css": "text/css; charset=utf-8", "cteni.js": "application/javascript; charset=utf-8",
+                       "claudici.js": "application/javascript; charset=utf-8",
+                       "lupa.js": "application/javascript; charset=utf-8",
+                       "vault.js": "application/javascript; charset=utf-8"}
+
+    def _verejny_chat_static(self, method, route):
+        if method not in ("GET", "HEAD"):
+            return self._json({"error": "Jen GET."}, 405)
+        name = route[len("/s-static/"):]
+        typ = self._STATIC_VEREJNE.get(name)
+        if not typ:
+            return self._fail(404, "Není.")
+        try:
+            with open(os.path.join(self._STATIC_DIR, name), "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return self._fail(404, "Není.")
+        return self._send(200, data if method == "GET" else b"", typ, {"Cache-Control": "public, max-age=300"})
 
     @staticmethod
     def _verejne_bloky(blocks):
-        """Co z chatu uvidí host přes odkaz: zprávy lidí a Clauda, u nástrojů jen
-        název. Výstupy nástrojů (soubory, příkazy, hesla v nich) ne."""
-        out = []
-        for b in blocks or []:
-            k = b.get("kind")
-            if k == "me":
-                out.append({"kind": "me", "text": str(b.get("text") or "")[:20000], "ts": b.get("ts", ""),
-                            "images": [str(p)[:600] for p in (b.get("images") or [])[:8]]})
-            elif k == "say":
-                out.append({"kind": "say", "text": str(b.get("text") or "")[:60000], "ts": b.get("ts", "")})
-            elif k == "tool":
-                out.append({"kind": "tool", "name": str(b.get("name") or "")[:60]})
-        return out
+        """Co z chatu uvidí host přes odkaz: totéž co kolega se sdíleným chatem —
+        zprávy, odpovědi Clauda i kroky (co dělá), které si může rozkliknout.
+        Kdo odkaz sdílí, sdílí celý průběh; hesla do chatu nepatří."""
+        return [b for b in (blocks or []) if isinstance(b, dict)]
 
     def _verejny_chat(self, route, method):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
