@@ -2350,7 +2350,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": str(exc)}, 403)
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
-        if vlastnik and zrcadlo.drzi_pocitac(vlastnik, entry.get("chat")):
+        if vlastnik and zrcadlo.drzi_pocitac(vlastnik, entry.get("chat")) \
+                and not self._na_serveru(vlastnik, (query.get("path") or [""])[0]):
             return self._soubor_z_pocitace(vlastnik, rid, entry, query, user)
         if not proc or not proc.alive():
             if (query.get("nahled") or [""])[0] == "1":
@@ -2362,6 +2363,15 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
     _PC_SOUBORY = {}                      # (uid, cesta) → (čas, bajty)
     _PC_SOUBORY_LOCK = threading.Lock()
     _PC_SOUBORY_ZAMKY = {}
+
+    @staticmethod
+    def _na_serveru(owner, cesta):
+        """Cesta v domově majitele na serveru (přílohy z odkazu, scratchpad Clauda na serveru) —
+        ta leží tady, i když chat zrovna drží počítač."""
+        from . import workspace
+        domov = os.path.realpath(workspace.home_for(owner)) + os.sep
+        return os.path.realpath(os.path.expanduser(str(cesta or ""))).startswith(domov) \
+            or str(cesta or "").startswith(domov)
 
     def _soubor_z_pocitace(self, owner, rid, entry, query, kdo):
         """Soubor ze sdíleného chatu, který běží na počítači majitele: leží u něj, ne na
@@ -2622,7 +2632,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             # který se v chatu objevil (přiložený, ze scratchpadu, zapsaný Claudem).
             if method not in ("GET", "HEAD"):
                 return self._json({"error": "Jen GET."}, 405)
-            if zrcadlo.drzi_pocitac(owner, entry.get("chat")):
+            if zrcadlo.drzi_pocitac(owner, entry.get("chat")) \
+                    and not self._na_serveru(owner, (query.get("path") or [""])[0]):
                 return self._soubor_z_pocitace(owner, rid, entry, query, owner)
             if not (proc and proc.alive()):
                 return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
