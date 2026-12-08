@@ -2345,12 +2345,69 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         except ValueError as exc:
             return self._json({"error": str(exc)}, 403)
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
+        vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
+        if vlastnik and zrcadlo.drzi_pocitac(vlastnik, entry.get("chat")):
+            return self._soubor_z_pocitace(vlastnik, rid, entry, query, user)
         if not proc or not proc.alive():
             if (query.get("nahled") or [""])[0] == "1":
                 owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
                 return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
             return self._json({"error": "Majitel má prostor vypnutý — stáhnout to půjde, až ho zapne."}, 409)
         return self._soubor_z_prostoru(user, rid, entry, proc, query)
+
+    _PC_SOUBORY = {}                      # (uid, cesta) → (čas, bajty)
+    _PC_SOUBORY_LOCK = threading.Lock()
+
+    def _soubor_z_pocitace(self, owner, rid, entry, query, kdo):
+        """Soubor ze sdíleného chatu, který běží na počítači majitele: leží u něj, ne na
+        serveru, proto si ho brána vyžádá přes most počítače (úkol `download`). Smí se jen
+        cesta, kterou Claude v tom chatu zmínil nebo zapsal (cteni.soubory_chatu)."""
+        import base64
+        from hub import cteni as _cteni
+        cesta = str((query.get("path") or [""])[0])[:2000]
+        prepis = relace.prepis_offline(owner, entry.get("chat"))
+        povolene = _cteni.soubory_chatu(prepis) if prepis else set()
+        if not cesta or cesta not in povolene or ".." in cesta.replace("\\", "/").split("/"):
+            return self._json({"error": "Tenhle soubor v chatu nevznikl."}, 404)
+        klic, ted = (int(owner["id"]), cesta), time.time()
+        with self._PC_SOUBORY_LOCK:
+            for k in [k for k, v in self._PC_SOUBORY.items() if ted - v[0] > 120]:
+                self._PC_SOUBORY.pop(k, None)
+            hit = self._PC_SOUBORY.get(klic)
+        if hit:
+            data, chyba = hit[1], ""
+        else:
+            res = self.server.pocitac.call(owner["id"], "download", {"path": cesta})
+            data, chyba = b"", ""
+            if res.get("ok"):
+                try:
+                    data = base64.b64decode(str((res.get("result") or {}).get("data") or ""))
+                except ValueError:
+                    chyba = "Soubor se z počítače nepřenesl celý."
+            else:
+                chyba = str(res.get("error") or "Soubor na počítači není.")
+            if data:
+                with self._PC_SOUBORY_LOCK:
+                    self._PC_SOUBORY[klic] = (ted, data)
+                    while sum(len(v[1]) for v in self._PC_SOUBORY.values()) > 60 * 1024 * 1024 and len(self._PC_SOUBORY) > 1:
+                        self._PC_SOUBORY.pop(min(self._PC_SOUBORY, key=lambda k: self._PC_SOUBORY[k][0]), None)
+        jmeno = os.path.basename(cesta)
+        if (query.get("info") or [""])[0] == "1":
+            return self._json({"ok": bool(data), "size": len(data), "name": jmeno, "error": chyba})
+        if not data:
+            return self._json({"error": chyba or "Soubor nejde přečíst."}, 404)
+        typ = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif",
+               ".bmp": "image/bmp"}.get(os.path.splitext(jmeno)[1].lower()) \
+            if (query.get("nahled") or [""])[0] == "1" else None
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", jmeno) or "soubor"
+        if self.command != "HEAD" and not typ:
+            relace._log(kdo, "stazeno", rid, soubor=cesta[-120:])
+        return self._send(200, b"" if self.command == "HEAD" else data, typ or "application/octet-stream", {
+            "Content-Disposition": ("inline" if typ else "attachment") + f"; filename=\"{ascii_name}\"; "
+                                   f"filename*=UTF-8''{urllib.parse.quote(jmeno)}",
+            "Content-Security-Policy": "default-src 'none'; sandbox", "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY", "Cache-Control": "no-store"})
 
     def _obrazek_z_disku(self, owner, entry, cesta):
         """Obrázek ze sdíleného chatu, když majiteli neběží prostor: brána ho přečte
@@ -2537,6 +2594,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             # který se v chatu objevil (přiložený, ze scratchpadu, zapsaný Claudem).
             if method not in ("GET", "HEAD"):
                 return self._json({"error": "Jen GET."}, 405)
+            if zrcadlo.drzi_pocitac(owner, entry.get("chat")):
+                return self._soubor_z_pocitace(owner, rid, entry, query, owner)
             if not (proc and proc.alive()):
                 return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
             return self._soubor_z_prostoru(owner, rid, entry, proc, query)
