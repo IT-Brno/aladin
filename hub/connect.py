@@ -482,6 +482,71 @@ def _server_state(name):
     return core._mcp_status(m.group(1))
 
 
+def _http_json_get(url, timeout=10):
+    """GET JSON přes https (nebo http na localhostu); None, když to nevyjde."""
+    req = urllib.request.Request(url, headers={"Accept": "application/json",
+                                               "User-Agent": "claude-code-hub"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read(512 * 1024).decode("utf-8") or "null")
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _auth_metadata_url(url):
+    """Adresa metadat přihlašovacího serveru, kterou prozradí sám MCP server.
+
+    `claude mcp login` se MCP serveru nezeptá — metadata hledá jen podle
+    vzorových cest v kořeni domény (/.well-known/…). Služba v podsložce
+    (alba-rosa.cz/faktury, /printflow) je má jinde a odkaz na ně posílá
+    v hlavičce WWW-Authenticate odpovědi 401; ten Claude Code při přihlášení
+    nečte a skončí na „Dynamic Client Registration rejected (HTTP 404)"
+    (/register v kořeni domény). Hub se proto zeptá sám a adresu Claude Codu
+    zapíše do registrace (oauth.authServerMetadataUrl). Prázdno = nic
+    zvláštního, Claude Code si poradí sám."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "claude-code-hub", "version": "1"}}}).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+        "User-Agent": "claude-code-hub"})
+    header = ""
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return ""                         # pustil bez přihlášení
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            header = exc.headers.get("WWW-Authenticate") or ""
+    except Exception:
+        return ""
+    m = re.search(r'resource_metadata\s*=\s*"([^"]+)"', header)
+    if not m or not m.group(1).startswith("https://"):
+        return ""
+    # Kde je Claude Code najde sám (kořen domény), nic se nepřepisuje.
+    u = urllib.parse.urlparse(url)
+    for prm_url in (f"{u.scheme}://{u.netloc}/.well-known/oauth-protected-resource{u.path.rstrip('/')}",
+                    f"{u.scheme}://{u.netloc}/.well-known/oauth-protected-resource"):
+        if (_http_json_get(prm_url) or {}).get("authorization_servers"):
+            return ""
+    prm = _http_json_get(m.group(1)) or {}
+    servers = prm.get("authorization_servers") or []
+    issuer = str(servers[0]).rstrip("/") if servers else ""
+    if not issuer.startswith("https://"):
+        return ""
+    p = urllib.parse.urlparse(issuer)
+    root, sub = f"{p.scheme}://{p.netloc}", p.path.strip("/")
+    tries = [f"{root}/.well-known/oauth-authorization-server" + (f"/{sub}" if sub else ""),
+             f"{issuer}/.well-known/oauth-authorization-server",
+             f"{root}/.well-known/openid-configuration" + (f"/{sub}" if sub else ""),
+             f"{issuer}/.well-known/openid-configuration"]
+    for meta in dict.fromkeys(tries):
+        data = _http_json_get(meta)
+        if data and data.get("authorization_endpoint") and data.get("token_endpoint"):
+            return meta
+    return ""
+
+
 def add_custom(label, url, client_id="", client_secret=""):
     """Vlastní napojení: registrace a podle odpovědi serveru buď hotovo
     (server přihlášení nechce), nebo přihlášení OAuth jako u Freela."""
@@ -505,13 +570,23 @@ def add_custom(label, url, client_id="", client_secret=""):
         return {"ok": False, "detail": "Do OAuth Client ID se dostal e-mail (nejspíš z "
                 "automatického vyplnění). Pole nech prázdné — server si klienta zaregistruje sám."}
     path = urllib.parse.urlparse(url).path.rstrip("/")
-    argv = [claude, "mcp", "add", "--transport", "sse" if path.endswith("/sse") else "http",
-            "-s", "user", name, url]
+    transport = "sse" if path.endswith("/sse") else "http"
+    meta = _auth_metadata_url(url) if url.startswith("https://") else ""
     env = None
-    if client_id:
-        # Vlastní klient má u služby předem zapsanou adresu pro přesměrování;
-        # bez pevného portu by Claude Code poslal pokaždé jiný a nesedělo by to.
-        argv += ["--client-id", client_id, "--callback-port", str(CUSTOM_CALLBACK_PORT)]
+    if meta:
+        # Metadata přihlášení mimo kořen domény — registrace s adresou na ně
+        # (viz _auth_metadata_url); bez ní `claude mcp login` skončí na 404.
+        oauth = {"authServerMetadataUrl": meta}
+        if client_id:
+            oauth.update(clientId=client_id, callbackPort=CUSTOM_CALLBACK_PORT)
+        argv = [claude, "mcp", "add-json", name,
+                json.dumps({"type": transport, "url": url, "oauth": oauth}), "-s", "user"]
+    else:
+        argv = [claude, "mcp", "add", "--transport", transport, "-s", "user", name, url]
+        if client_id:
+            # Vlastní klient má u služby předem zapsanou adresu pro přesměrování;
+            # bez pevného portu by Claude Code poslal pokaždé jiný a nesedělo by to.
+            argv += ["--client-id", client_id, "--callback-port", str(CUSTOM_CALLBACK_PORT)]
     if client_secret:
         # Secret jen v proměnné prostředí, ne v příkazové řádce (ps by ho ukázal).
         argv.append("--client-secret")
@@ -1664,11 +1739,36 @@ def _cleanup():
         login.cancel()
 
 
+def _dopln_metadata(name):
+    """Napojení přidané dřív (bez adresy metadat) dostane adresu dodatečně, ať
+    jde znovu přihlásit. Jen bez vlastního klienta — přeregistrace by mohla
+    zahodit jeho Client Secret."""
+    entry = (core._claude_json().get("mcpServers") or {}).get(name)
+    if not isinstance(entry, dict) or entry.get("type") not in ("http", "sse"):
+        return
+    url = str(entry.get("url") or "")
+    oauth = entry.get("oauth") if isinstance(entry.get("oauth"), dict) else {}
+    if not url.startswith("https://") or oauth.get("authServerMetadataUrl") or oauth.get("clientId"):
+        return
+    meta = _auth_metadata_url(url)
+    claude = _claude()
+    if not meta or not claude:
+        return
+    nove = {**entry, "oauth": {**oauth, "authServerMetadataUrl": meta}}
+    _run([claude, "mcp", "remove", name, "-s", "user"], 30)
+    r = _run([claude, "mcp", "add-json", name, json.dumps(nove), "-s", "user"], 30)
+    if r.returncode != 0:
+        _run([claude, "mcp", "add-json", name, json.dumps(entry), "-s", "user"], 30)
+        return
+    core.log(f"služby: {name} — doplněna adresa metadat přihlášení")
+
+
 def login_start(name):
     """Přihlášení existujícího účtu (Freelo, Canva, Meta reklamy)."""
     _cleanup()
     if name not in _user_servers():
         return {"ok": False, "detail": "Tenhle účet tu není."}
+    _dopln_metadata(name)
     try:
         login = _McpLogin(name)
     except (pty_backend.PtyUnavailable, OSError) as exc:
