@@ -2335,8 +2335,36 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": str(exc)}, 403)
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         if not proc or not proc.alive():
+            if (query.get("nahled") or [""])[0] == "1":
+                owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
+                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
             return self._json({"error": "Majitel má prostor vypnutý — stáhnout to půjde, až ho zapne."}, 409)
         return self._soubor_z_prostoru(user, rid, entry, proc, query)
+
+    def _obrazek_z_disku(self, owner, entry, cesta):
+        """Obrázek ze sdíleného chatu, když majiteli neběží prostor: brána ho přečte
+        přímo z jeho domova. Jen obrázek, který se v chatu opravdu objevil (přiložený,
+        ze scratchpadu, zapsaný Claudem), jen z jeho domova a bez tajných složek."""
+        from hub import cteni as _cteni, core as _core
+        from . import workspace
+        prepis = relace.prepis_offline(owner, entry.get("chat"))
+        real = os.path.realpath(os.path.expanduser(str(cesta or "")[:2000]))
+        typ = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif",
+               ".bmp": "image/bmp"}.get(os.path.splitext(real)[1].lower())
+        domov = os.path.realpath(workspace.home_for(owner)) + os.sep
+        if (not prepis or not typ or not real.startswith(domov)
+                or real not in {os.path.realpath(os.path.expanduser(p)) for p in _cteni.soubory_chatu(prepis)}
+                or any(c in _core._TAJNE for c in real[len(domov):].split(os.sep))
+                or not os.path.isfile(real) or os.path.getsize(real) > _core.MAX_STAHNOUT):
+            return self._json({"error": "Obrázek tu není."}, 404)
+        try:
+            with open(real, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            return self._json({"error": "Obrázek nejde přečíst."}, 404)
+        return self._send(200, data, typ, {"Content-Security-Policy": "default-src 'none'; sandbox",
+                                           "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"})
 
     def _soubor_z_prostoru(self, user, rid, entry, proc, query):
         """Proud souboru z majitelova hubu (sdílený chat: tab i veřejný odkaz).
@@ -2479,7 +2507,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             if method not in ("GET", "HEAD"):
                 return self._json({"error": "Jen GET."}, 405)
             if not (proc and proc.alive()):
-                return self._json({"error": "Majitel má prostor vypnutý."}, 409)
+                return self._obrazek_z_disku(owner, entry, (query.get("path") or [""])[0])
             return self._soubor_z_prostoru(owner, rid, entry, proc, {**query, "nahled": ["1"]})
         if route == "/gw/verejne/cteni":
             if method != "GET":
