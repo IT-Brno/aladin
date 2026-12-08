@@ -1213,7 +1213,7 @@ class Handler(BaseHTTPRequestHandler):
             # Telefon rád zvětší první písmeno („/S/…“) — i to je odkaz na chat.
             if route[:3].lower() == "/s/":
                 return self._verejny_chat_stranka(method, route)
-            if route in ("/gw/verejne/cteni", "/gw/verejne/poslat"):
+            if route in ("/gw/verejne/cteni", "/gw/verejne/poslat", "/gw/verejne/soubor", "/gw/verejne/priloha"):
                 return self._verejny_chat(route, method)
             # Sdílení chatu z appky na počítači (hub/server.py `relace`): token zařízení.
             if route == "/gw/relace/pc":
@@ -2336,10 +2336,16 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         if not proc or not proc.alive():
             return self._json({"error": "Majitel má prostor vypnutý — stáhnout to půjde, až ho zapne."}, 409)
+        return self._soubor_z_prostoru(user, rid, entry, proc, query)
+
+    def _soubor_z_prostoru(self, user, rid, entry, proc, query):
+        """Proud souboru z majitelova hubu (sdílený chat: tab i veřejný odkaz).
+        Hub pustí jen to, co se v chatu objevilo (`chat`), ne ze skrytých složek."""
         dotaz = urllib.parse.urlencode({"path": str((query.get("path") or [""])[0])[:2000],
                                         "chat": str(entry.get("chat") or ""),
                                         "info": "1" if (query.get("info") or [""])[0] == "1" else "",
                                         "nahled": "1" if (query.get("nahled") or [""])[0] == "1" else ""})
+        method = self.command
         conn = http.client.HTTPConnection("127.0.0.1", proc.port, timeout=60)
         try:
             conn.request(method, "/api/soubor?" + dotaz,
@@ -2438,7 +2444,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         for b in blocks or []:
             k = b.get("kind")
             if k == "me":
-                out.append({"kind": "me", "text": str(b.get("text") or "")[:20000], "ts": b.get("ts", "")})
+                out.append({"kind": "me", "text": str(b.get("text") or "")[:20000], "ts": b.get("ts", ""),
+                            "images": [str(p)[:600] for p in (b.get("images") or [])[:8]]})
             elif k == "say":
                 out.append({"kind": "say", "text": str(b.get("text") or "")[:60000], "ts": b.get("ts", "")})
             elif k == "tool":
@@ -2447,9 +2454,11 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
     def _verejny_chat(self, route, method):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if route == "/gw/verejne/poslat":
+        if route in ("/gw/verejne/poslat", "/gw/verejne/priloha"):
             if method != "POST" or self.headers.get("X-Aladin-Odkaz") != "1":
                 return self._json({"error": "Jen ze stránky odkazu."}, 403)
+            if int(self.headers.get("Content-Length") or 0) > 20 * 1024 * 1024:
+                return self._json({"error": "Soubor je moc velký (nejvýš 10 MB)."}, 413)
             form = self._read_form()
             token = str(form.get("t") or "")
         else:
@@ -2464,6 +2473,14 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         info = {"titulek": entry.get("titulek") or "Chat", "majitel": owner.get("name") or owner["email"].split("@")[0],
                 "psat": bool(odkaz.get("psat"))}
+        if route == "/gw/verejne/soubor":
+            # Náhled obrázku z chatu pro hosta s odkazem: hub majitele pustí jen soubor,
+            # který se v chatu objevil (přiložený, ze scratchpadu, zapsaný Claudem).
+            if method not in ("GET", "HEAD"):
+                return self._json({"error": "Jen GET."}, 405)
+            if not (proc and proc.alive()):
+                return self._json({"error": "Majitel má prostor vypnutý."}, 409)
+            return self._soubor_z_prostoru(owner, rid, entry, proc, {**query, "nahled": ["1"]})
         if route == "/gw/verejne/cteni":
             if method != "GET":
                 return self._json({"error": "Jen GET."}, 405)
@@ -2484,7 +2501,24 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 res = _cteni.read(path, start, tail=not start)
                 res["pracuje"] = False
             return self._json({**info, "blocks": self._verejne_bloky(res.get("blocks")), "next": res.get("next", 0),
-                               "ready": res.get("ready", True), "pracuje": bool(res.get("pracuje"))})
+                               "ready": res.get("ready", True), "pracuje": bool(res.get("pracuje")),
+                               "model": str(res.get("model") or "")})
+        if route == "/gw/verejne/priloha":
+            # Příloha od hosta: uloží se do prostoru majitele a stránka ji připojí ke zprávě.
+            if not odkaz.get("psat"):
+                return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)
+            if not relace.host_smi_poslat(token, self._client_ip()):
+                return self._json({"error": "Posíláš moc rychle, chvilku počkej."}, 429)
+            if not (proc and proc.alive()):
+                return self._json({"error": "Majitel má prostor vypnutý — příloha by nikam nedošla."}, 409)
+            try:
+                res = mcp._hub_call(self, owner, "sdilet_priloha",
+                                    {"chat": entry["chat"], "name": str(form.get("name") or "")[:120],
+                                     "data": str(form.get("data") or "")}, timeout=60)
+            except mcp.ToolError as exc:
+                return self._json({"error": str(exc)}, 502)
+            relace._log(owner, "odkaz-priloha", rid, ip=self._client_ip())
+            return self._json({"ok": True, **(res if isinstance(res, dict) else {})})
         # poslat
         if not odkaz.get("psat"):
             return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)

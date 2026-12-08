@@ -47,15 +47,28 @@
   .chyba { max-width: 760px; margin: 0 auto 6px; color: var(--red); font-size: 13px; }
   .jmeno { max-width: 420px; margin: 22vh auto 0; display: flex; flex-direction: column; gap: 12px; padding: 0 16px; }
   .jmeno p { margin: 0; color: var(--dim); }
+  header .m { color: var(--dim); font-size: 12px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+  .imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .imgs a { display: block; line-height: 0; }
+  .imgs img { max-width: min(100%, 420px); max-height: 320px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); }
+  .me .imgs { justify-content: flex-end; }
+  .say a { color: inherit; text-decoration: underline; }
+  .priloha { background: var(--card); color: var(--fg); border: 1px solid var(--border); width: 42px; padding: 9px 0; font-size: 18px; line-height: 1; }
+  .prilohy { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .prilohy span { background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; }
+  .prilohy span.nahrava { opacity: .55; }
+  .prilohy b { cursor: pointer; margin-left: 6px; color: var(--dim); }
 </style>
 </head>
 <body>
-<header><span class="t" id="titulek">Sdílený chat</span><span class="k" id="kdo"></span></header>
+<header><span class="t" id="titulek">Sdílený chat</span><span class="m" id="model" hidden></span><span class="k" id="kdo"></span></header>
 <main id="main"><div class="flow" id="flow"></div></main>
 <footer id="pata" hidden>
   <div class="chyba" id="chyba" hidden></div>
   <div class="jako" id="jako"></div>
-  <div class="pole"><textarea id="text" rows="1" placeholder="Napiš zprávu… (Enter odešle)"></textarea><button id="poslat">Odeslat</button></div>
+  <div class="prilohy" id="prilohy" hidden></div>
+  <div class="pole"><button class="priloha" id="priloha" type="button" title="Přiložit soubor nebo obrázek" aria-label="Přiložit soubor nebo obrázek">📎</button><textarea id="text" rows="1" placeholder="Napiš zprávu… (Enter odešle)"></textarea><button id="poslat">Odeslat</button></div>
+  <input type="file" id="vyber" multiple hidden>
 </footer>
 <script>
 'use strict';
@@ -73,11 +86,35 @@ function jmeno() { try { return localStorage.getItem(KLIC) || ''; } catch (_) { 
 function ulozJmeno(v) { try { localStorage.setItem(KLIC, v); } catch (_) { /* soukromé okno */ } }
 
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
+const OBR = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+const OBR_RE = /(?:~|\/)[^\s`"'<>()\]]*?\.(?:png|jpe?g|gif|webp|svg|avif|bmp)(?![\w])/gi;
+function obrUrl(cesta) { return '/gw/verejne/soubor?t=' + encodeURIComponent(TOKEN) + '&path=' + encodeURIComponent(cesta); }
+/* Obrázky, které Claude zmínil cestou (nebo ![popis](cesta)), se ukážou rovnou; server
+   pustí jen to, co se v tomhle chatu opravdu objevilo. */
+function obrazky(cesty) {
+  const uniq = [...new Set(cesty)].slice(0, 8);
+  if (!uniq.length) return null;
+  const box = document.createElement('div');
+  box.className = 'imgs';
+  for (const c of uniq) {
+    const a = document.createElement('a');
+    a.href = obrUrl(c); a.target = '_blank'; a.rel = 'noopener';
+    const img = document.createElement('img');
+    img.src = obrUrl(c); img.alt = c.split('/').pop(); img.loading = 'lazy';
+    img.onerror = () => a.remove();
+    a.appendChild(img); box.appendChild(a);
+  }
+  return box;
+}
+function cestyObrazku(text) { return [...String(text || '').matchAll(OBR_RE)].map((m) => m[0]); }
+function odkazy(h) {
+  return h.replace(/(https?:\/\/[^\s<>]*[^\s<>.,;:!?)\]])/g, (u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>');
+}
 function md(text) {
-  const kusy = String(text || '').split(/```/);
+  const kusy = String(text || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').split(/```/);
   return kusy.map((k, i) => {
     if (i % 2) return '<pre><code>' + esc(k.replace(/^[a-z0-9_-]*\n/i, '')) + '</code></pre>';
-    return esc(k).split(/\n{2,}/).map((p) => '<p>' + p
+    return esc(k).split(/\n{2,}/).map((p) => '<p>' + odkazy(p)
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/\n/g, '<br>') + '</p>').join('');
@@ -98,8 +135,12 @@ function pridej(blocks) {
         el.appendChild(k);
         el.appendChild(document.createTextNode(b.text.slice(m[0].length)));
       } else el.textContent = b.text;
+      const mi = obrazky((b.images || []).filter((p) => OBR.test(p)));
+      if (mi) el.appendChild(mi);
     } else if (b.kind === 'say') {
       el.className = 'say'; el.innerHTML = md(b.text);
+      const si = obrazky(cestyObrazku(b.text));
+      if (si) el.appendChild(si);
     } else if (b.kind === 'tool') {
       el.className = 'tool'; el.textContent = '⚙ ' + (b.name || 'nástroj');
     } else continue;
@@ -126,6 +167,11 @@ async function nacti() {
     if (d.neplati) { konec(d.error || 'Odkaz neplatí.'); return; }
     if (d.titulek) { $('titulek').textContent = d.titulek; document.title = d.titulek + ' · Aladin'; }
     if (d.majitel) $('kdo').textContent = 'sdílí ' + d.majitel;
+    const mm = /(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2})(?!\d))?)?/i.exec(d.model || '');
+    if (mm) {
+      $('model').textContent = mm[1][0].toUpperCase() + mm[1].slice(1).toLowerCase() + (mm[2] ? ' ' + mm[2] + (mm[3] ? '.' + mm[3] : '') : '');
+      $('model').title = 'Model, kterým Claude odpovídá'; $('model').hidden = false;
+    }
     psat = !!d.psat;
     if (d.blocks) { pracujeUkaz(false); pridej(d.blocks); }
     if (typeof d.next === 'number') odkud = d.next;
@@ -172,8 +218,54 @@ function zeptejSeNaJmeno() {
   inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
 }
 
+const prilohy = [];                       // {name, path}; path je prázdná, dokud se nahrává
+function kresliPrilohy() {
+  const box = $('prilohy');
+  box.textContent = '';
+  box.hidden = !prilohy.length;
+  for (const a of prilohy) {
+    const chip = document.createElement('span');
+    chip.className = a.path ? '' : 'nahrava';
+    chip.textContent = a.name;
+    const x = document.createElement('b');
+    x.textContent = '×'; x.title = 'Odebrat';
+    x.onclick = () => { prilohy.splice(prilohy.indexOf(a), 1); kresliPrilohy(); };
+    chip.appendChild(x);
+    box.appendChild(chip);
+  }
+}
+const base64 = (file) => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).split(',')[1] || '');
+  r.onerror = () => fail(new Error('Soubor se nepodařilo přečíst.'));
+  r.readAsDataURL(file);
+});
+async function pridejSoubory(files) {
+  if (!psat) return;
+  for (const f of files) {
+    if (f.size > 10 * 1024 * 1024) { $('chyba').textContent = '„' + f.name + '“ je větší než 10 MB.'; $('chyba').hidden = false; continue; }
+    const a = {name: f.name || 'obrazek.png', path: ''};
+    prilohy.push(a); kresliPrilohy();
+    try {
+      const r = await fetch('/gw/verejne/priloha', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Aladin-Odkaz': '1'},
+        body: JSON.stringify({t: TOKEN, name: a.name, data: await base64(f)})});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error || !d.path) throw new Error(d.error || 'Přílohu se nepodařilo nahrát.');
+      a.path = d.path;
+      $('chyba').hidden = true;
+    } catch (e) {
+      prilohy.splice(prilohy.indexOf(a), 1);
+      $('chyba').textContent = e.message; $('chyba').hidden = false;
+    }
+    kresliPrilohy();
+  }
+}
+
 async function odeslat() {
-  const t = $('text').value.trim();
+  if (prilohy.some((a) => !a.path)) { $('chyba').textContent = 'Počkej, příloha se ještě nahrává.'; $('chyba').hidden = false; return; }
+  const puvodni = $('text').value.trim();
+  const cesty = prilohy.map((a) => a.path);
+  const t = cesty.length ? (puvodni ? puvodni + ' ' : 'Příloha: ') + cesty.join(' ') : puvodni;
   if (!t) return;
   $('poslat').disabled = true;
   $('chyba').hidden = true;
@@ -183,6 +275,7 @@ async function odeslat() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || d.error) throw new Error(d.error || 'Zprávu se nepodařilo odeslat.');
     $('text').value = '';
+    prilohy.length = 0; kresliPrilohy();
     pracujeUkaz(true);
   } catch (e) {
     $('chyba').textContent = e.message;
@@ -191,6 +284,18 @@ async function odeslat() {
   $('poslat').disabled = false;
   $('text').focus();
 }
+
+$('priloha').onclick = () => $('vyber').click();
+$('vyber').onchange = () => { pridejSoubory([...$('vyber').files]); $('vyber').value = ''; };
+$('text').addEventListener('paste', (e) => {
+  const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+  if (files.length) { e.preventDefault(); pridejSoubory(files); }
+});
+document.addEventListener('dragover', (e) => { if (psat) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const files = e.dataTransfer && [...e.dataTransfer.files];
+  if (psat && files && files.length) { e.preventDefault(); pridejSoubory(files); }
+});
 
 $('poslat').onclick = odeslat;
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); odeslat(); } });
