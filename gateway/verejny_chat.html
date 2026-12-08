@@ -36,7 +36,8 @@
                  background: var(--kontrast); color: var(--kontrast-na); font-weight: 600; }
   .pole button:disabled { opacity: .45; cursor: default; }
   .pole .priloha { background: var(--bg-card); color: var(--fg); border: 1px solid var(--border); width: 42px; padding: 9px 0; font-size: 18px; line-height: 1; }
-  .jako { max-width: 760px; margin: 0 auto 6px; font-size: 12.5px; color: var(--dim); }
+  .jako { font-size: 12.5px; color: var(--dim); white-space: nowrap; }
+  header.vh .jako:empty { display: none; }
   .jako a { color: var(--fg); cursor: pointer; text-decoration: underline; }
   .vc-chyba { max-width: 760px; margin: 0 auto 6px; color: var(--red); font-size: 13px; }
   .prilohy { max-width: 760px; margin: 0 auto 6px; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -58,11 +59,10 @@
 </head>
 <body>
 <!--SPRITE-->
-<header class="vh"><svg class="ico logo"><use href="#i-aladin"/></svg><span class="t" id="titulek">Sdílený chat</span><span class="m" id="model" hidden></span><span class="k" id="kdo"></span></header>
+<header class="vh"><svg class="ico logo"><use href="#i-aladin"/></svg><span class="t" id="titulek">Sdílený chat</span><span class="m" id="model" hidden></span><span class="k" id="kdo"></span><span class="jako" id="jako"></span></header>
 <div id="telo"><div class="cteni-scroll" id="scroll"><div class="cteni-flow" id="flow"></div></div></div>
 <footer class="vp" id="pata" hidden>
   <div class="vc-chyba" id="chyba" hidden></div>
-  <div class="jako" id="jako"></div>
   <div class="prilohy" id="prilohy" hidden></div>
   <div class="pole"><button class="priloha" id="priloha" type="button" title="Přiložit soubor nebo obrázek" aria-label="Přiložit soubor nebo obrázek">📎</button><textarea id="text" rows="1" placeholder="Napiš zprávu… (Enter odešle)"></textarea><button id="poslat">Odeslat</button></div>
   <input type="file" id="vyber" multiple hidden>

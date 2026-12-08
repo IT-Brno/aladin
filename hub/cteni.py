@@ -333,7 +333,10 @@ VYSTUP_PRIPONY = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "od
                   "tsv", "zip", "7z", "rar", "tgz", "tar", "gz", "mp3", "mp4", "wav", "m4a", "webm",
                   "mov", "ics", "vcf", "epub", "rtf", "stl", "3mf", "gcode", "glb")
 _VYSTUP_RE = re.compile(r"(?<![\w.~/-])((?:~|/)[^\s'\"`<>|;&(){}*?$]*\.(?:" + "|".join(VYSTUP_PRIPONY)
-                        + r"))(?![\w.])", re.IGNORECASE)
+                        + r"))(?!\w)(?!\.\w)", re.IGNORECASE)
+
+
+_VYSTUP_HRUBA = re.compile(rb"\.(?:" + b"|".join(x.encode() for x in VYSTUP_PRIPONY) + rb")\b", re.IGNORECASE)
 
 
 def vystupy_prikazu(prikaz):
@@ -423,6 +426,18 @@ def soubory_chatu(path):
             for line in fh:
                 if b"hub-images" in line or b"claude-tmp" in line:
                     _obrazky_v_radku(line, out)
+                if b'"type":"text"' in line.replace(b'"type": "text"', b'"type":"text"') \
+                        and b'"assistant"' in line and _VYSTUP_HRUBA.search(line):
+                    # Soubor, na který Claude v odpovědi odkazuje celou cestou (PDF z Pythonu
+                    # apod.) — chat ho tak ukazuje i ve sdíleném tabu a na odkazu.
+                    try:
+                        e2 = json.loads(line)
+                        m2 = e2.get("message") if isinstance(e2, dict) else None
+                        for c2 in (m2.get("content") if isinstance(m2, dict) else None) or ():
+                            if isinstance(c2, dict) and c2.get("type") == "text":
+                                out.update(vystupy_prikazu(c2.get("text")))
+                    except ValueError:
+                        pass
                 if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
                                                   and b'"Bash"' not in line):
                     continue
