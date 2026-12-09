@@ -354,6 +354,17 @@ def vystupy_prikazu(prikaz, obrazky=False):
             out.append(cesta)
         if len(out) >= 10:
             break
+    if obrazky:
+        # `cd /složka && … "$PWD/obr.png"` nebo jen `obr.png` — složka z posledního `cd`.
+        txt = str(prikaz or "")[:20000]
+        cd = re.findall(r"\bcd\s+[\"']?(/[^\s\"';&|]+)", txt)
+        if cd:
+            slozka = cd[-1].rstrip("/")
+            for m in re.finditer(r"(?<![\w./~-])(?:\$PWD/|\./)?([\w.-]+\.(?:" + "|".join(_OBR_TEXT_PRIPONY)
+                                 + r"))(?![\w/])", txt, re.IGNORECASE):
+                cesta = slozka + "/" + m.group(1)
+                if cesta not in out and len(out) < 20:
+                    out.append(cesta)
     return out
 
 
