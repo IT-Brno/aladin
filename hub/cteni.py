@@ -336,7 +336,11 @@ _VYSTUP_RE = re.compile(r"(?<![\w.~/-])((?:~|/)[^\s'\"`<>|;&(){}*?$]*\.(?:" + "|
                         + r"))(?!\w)(?!\.\w)", re.IGNORECASE)
 
 
-_VYSTUP_HRUBA = re.compile(rb"\.(?:" + b"|".join(x.encode() for x in VYSTUP_PRIPONY) + rb")\b", re.IGNORECASE)
+_OBR_TEXT_PRIPONY = ("png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp")
+_OBR_TEXT_RE = re.compile(r"(?<![\w.~/-])((?:~|/)[^\s'\"`<>|;&(){}*?$]*\.(?:" + "|".join(_OBR_TEXT_PRIPONY)
+                          + r"))(?!\w)(?!\.\w)", re.IGNORECASE)
+_VYSTUP_HRUBA = re.compile(rb"\.(?:" + b"|".join(x.encode() for x in VYSTUP_PRIPONY + _OBR_TEXT_PRIPONY) + rb")\b",
+                           re.IGNORECASE)
 
 
 def vystupy_prikazu(prikaz):
@@ -436,6 +440,8 @@ def soubory_chatu(path):
                         for c2 in (m2.get("content") if isinstance(m2, dict) else None) or ():
                             if isinstance(c2, dict) and c2.get("type") == "text":
                                 out.update(vystupy_prikazu(c2.get("text")))
+                                # obrázek zmíněný celou cestou (scratchpad v /tmp apod.)
+                                out.update(m[:500] for m in _OBR_TEXT_RE.findall(str(c2.get("text"))[:20000]))
                     except ValueError:
                         pass
                 if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
