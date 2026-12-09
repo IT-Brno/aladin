@@ -1249,6 +1249,9 @@
     volba('tray', 'Ikonka v liště dole',
       'Je vidět, že appka běží, i se zavřeným oknem. Klik na ni okno otevře, ' +
       'v nabídce je i Ukončit.');
+    volba('maskot', 'Aladin na ploše',
+      'Malý džin pobíhá po spodku obrazovky, když Claude pracuje, a v bublině ukazuje, ' +
+      'na čem. Klik otevře okno, pravým tlačítkem ho schováš. Zatím jen Linux.');
     volba('bez_spanku', 'Nenechat počítač usnout, dokud appka běží',
       'I se zavřeným víkem, kde to systém dovolí. Spánek vyvolaný ručně (nabídka, tlačítko) ' +
       'žádná aplikace zakázat nemůže.');

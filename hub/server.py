@@ -1856,6 +1856,7 @@ class Handler(BaseHTTPRequestHandler):
                            "usporny": core.CONFIG.get("usporny") or "",
                            "mcp_lina": core.CONFIG.get("mcp_lina", True) is not False,
                            "tray": core.CONFIG.get("tray", True) is not False,
+                           "maskot": bool(core.CONFIG.get("maskot")),
                            # Server, na kterém má appka účet, a jestli se má
                            # otevírat rovnou tam. Token sem nepatří — stránka
                            # ho nepotřebuje a /api/state se kreslí všude.
@@ -2387,7 +2388,7 @@ class Handler(BaseHTTPRequestHandler):
                        "newtab", "extra_projects", "show_archived",
                        "agents", "default_agent", "project_agents",
                        "remote_keep_running", "dev_mode", "memory_autosave",
-                       "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray",
+                       "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
                        "uspat_taby_min", "mcp_lina", "usporny")
             updates = {k: v for k, v in payload.items() if k in allowed}
@@ -2425,7 +2426,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Nic k uložení."}, 400)
             try:
                 core.save_config(updates)
-                if "bez_spanku" in updates or "tray" in updates:
+                if "bez_spanku" in updates or "tray" in updates or "maskot" in updates:
                     pozadi.sync()
                 if "mcp_lina" in updates:
                     from . import mcp_lina
@@ -2632,6 +2633,24 @@ class Handler(BaseHTTPRequestHandler):
                 restart._spawn()
             threading.Thread(target=otevri, daemon=True).start()
             return self._json({"ok": True})
+        if name == "maskot-stav":
+            # Aladin na ploše (hub/maskot.py): v kterém chatu Claude pracuje
+            # a co zrovna dělá (poslední nástroj z přepisu).
+            from . import maskot, mcp_tools
+            taby = []
+            for s in list(HUB.sessions.values()):
+                if getattr(s, "exited", False):
+                    continue
+                if not (s.kind == "project" or s.kind.startswith("slash:")):
+                    continue
+                try:
+                    cesta = core.transcript_for(s)
+                    prace = bool(cesta and mcp_tools._pracuje(cesta))
+                    co = maskot.co_dela(cesta) if prace else ""
+                except Exception:
+                    prace, co = False, ""
+                taby.append({"id": s.id, "nazev": s.title or "", "pracuje": prace, "co": co})
+            return self._json({"taby": taby})
         if name == "konec-info":
             # Ikonka v liště se před ukončením ptá: kolik chatů se zavře a jestli
             # v některém Claude zrovna pracuje (hub/tray.py, _potvrd_konec).

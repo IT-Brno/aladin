@@ -621,7 +621,7 @@
       </button>
       <div class="composer-box">
         <div class="composer-atts" hidden></div>
-        <textarea class="composer-input" rows="1" spellcheck="false"
+        <textarea class="composer-input" rows="1" spellcheck="false" name="hub-zprava-search"
                   autocomplete="off" autocorrect="on" autocapitalize="sentences" aria-autocomplete="none" data-form-type="other" data-1p-ignore data-lpignore="true"
                   placeholder="Napiš, s čím ti má Claude pomoct… (Enter odešle, Shift+Enter nový řádek)"></textarea>
         <div class="composer-bar">
@@ -678,6 +678,9 @@
     tab.pane.insertBefore(askRoot, root);
 
     const input = root.querySelector('.composer-input');
+    // iOS Safari ignores autocomplete=off and guesses the field type from its
+    // surroundings (offered contact AutoFill). A neutral name + id stops it.
+    input.id = 'hub-zprava-' + Math.random().toString(36).slice(2, 8);
     // Diktování a hovor s Claudem (hlas.js) — jen s napojeným ElevenLabs.
     if (global.HubHlas) {
       global.HubHlas.mic(root.querySelector('.composer-mic'), input, {notice: io.notice});

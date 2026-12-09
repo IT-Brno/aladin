@@ -3630,7 +3630,7 @@
           <!-- Číst a nemoct odepsat je půlka věci: co se tu napíše, dostane
                Claude jako první zprávu, jakmile se konverzace otevře. -->
           <div class="cteni-write">
-            <textarea class="cteni-input" rows="1" spellcheck="false"
+            <textarea class="cteni-input" rows="1" spellcheck="false" name="hub-zprava-search"
                   autocomplete="off" autocorrect="on" autocapitalize="sentences" aria-autocomplete="none" data-form-type="other" data-1p-ignore data-lpignore="true"
                       placeholder="Napiš a Claude v konverzaci pokračuje… (Enter odešle)"></textarea>
             <button class="cteni-send" title="Odeslat (Enter)">↑</button>
@@ -3658,6 +3658,7 @@
     /* Napsat a pokračovat je jedno gesto: okno se zavře, konverzace se otevře
        v tabu a Claude na napsané začne dělat hned. */
     const pole = q('.cteni-input');
+    if (pole) pole.id = 'hub-zprava-' + Math.random().toString(36).slice(2, 8);
     // Na telefonu se dlouhá výzva zalomí do dvou řádků a spodek se ořízne.
     if (window.matchMedia('(max-width: 520px)').matches) {
       pole.placeholder = 'Napiš zprávu…';
@@ -3728,7 +3729,7 @@
           <div class="cteni-scroll"><div class="cteni-flow"></div></div>
           <div class="relace-pisou" hidden></div>
           <div class="cteni-write">
-            <textarea class="cteni-input" rows="1" spellcheck="false" autocomplete="off"
+            <textarea class="cteni-input" rows="1" spellcheck="false" autocomplete="off" name="hub-zprava-search"
                       data-form-type="other" data-1p-ignore data-lpignore="true"></textarea>
             <button class="cteni-attach" title="Přiložit soubor nebo obrázek" type="button"><svg class="ico"><use href="#i-image"/></svg></button>
             <button class="cteni-mic composer-mic" title="Diktovat česky — klikni, mluv, klikni znovu" type="button" hidden><svg class="ico"><use href="#i-mic"/></svg></button>
@@ -3782,6 +3783,7 @@
     }
     const scroll = q('.cteni-scroll');
     const pole = q('.cteni-input');
+    if (pole) pole.id = 'hub-zprava-' + Math.random().toString(36).slice(2, 8);
     const stav = q('.relace-stav');
     const pravo = q('.relace-pravo');
     const modelChip = q('.relace-model');

@@ -7,6 +7,8 @@ Běh na pozadí: appka nemusí skončit se zavřením okna a počítač nemusí 
   chaty by si přepisovaly konverzace.
 * `tray` (výchozí zapnuto) — ikonka v oznamovací oblasti panelu (hub/tray.py):
   appka je vidět i se zavřeným oknem, klik okno otevře, v nabídce je Ukončit.
+* `maskot` (výchozí vypnuto) — Aladin na ploše (hub/maskot.py): džin pobíhá po
+  spodku obrazovky, když Claude pracuje, a v bublině ukazuje, co dělá.
 * `bez_spanku` — dokud appka běží, počítač neusne (ani při zavření víka, kde to
   systém dovolí). Linux: zámek `systemd-inhibit`, macOS: `caffeinate`,
   Windows: `SetThreadExecutionState`. Ručně vyvolaný spánek (nabídka, tlačítko)
@@ -345,15 +347,37 @@ def ikonka(zapnout):
         _ikonka["proc"] = None
 
 
+# ── Aladin na ploše (hub/maskot.py) ───────────────────────────────────────────
+_maskot = {"proc": None}
+
+
+def maskot(zapnout):
+    p = _maskot["proc"]
+    bezi = p is not None and p.poll() is None
+    if zapnout and not bezi and _ikonka["url"]:
+        from . import maskot as m
+        _maskot["proc"] = m.spust(_ikonka["url"])
+        if _maskot["proc"]:
+            core.log("maskot: Aladin na ploše spuštěn")
+    elif not zapnout and bezi:
+        try:
+            p.terminate()
+        except OSError:
+            pass
+        _maskot["proc"] = None
+
+
 def sync():
     """Srovná běžící stav s nastavením (po startu a po změně nastavení)."""
     spanek(bool(core.CONFIG.get("bez_spanku")))
     ikonka(core.CONFIG.get("tray", True) is not False)
+    maskot(bool(core.CONFIG.get("maskot")))
 
 
 def konec():
     """Úplné ukončení appky (i z pozadí)."""
     spanek(False)
     ikonka(False)
+    maskot(False)
     smaz()
     threading.Timer(0.4, lambda: os._exit(0)).start()
