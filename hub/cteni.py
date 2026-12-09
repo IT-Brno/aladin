@@ -321,7 +321,7 @@ def _do_prehledu(name, vstup):
     if name in ("Edit", "Write", "NotebookEdit") and (v.get("file_path") or v.get("notebook_path")):
         return {"soubor": str(v.get("file_path") or v.get("notebook_path"))[:500]}
     if name == "Bash":
-        vystupy = vystupy_prikazu(v.get("command"))
+        vystupy = vystupy_prikazu(v.get("command"), obrazky=True)
         return {"vystupy": vystupy} if vystupy else {}
     return {}
 
@@ -343,10 +343,12 @@ _VYSTUP_HRUBA = re.compile(rb"\.(?:" + b"|".join(x.encode() for x in VYSTUP_PRIP
                            re.IGNORECASE)
 
 
-def vystupy_prikazu(prikaz):
-    """Celé cesty k výstupním souborům zmíněné v příkazu (nejvýš 10)."""
+def vystupy_prikazu(prikaz, obrazky=False):
+    """Celé cesty k výstupním souborům zmíněné v příkazu (nejvýš 10); `obrazky` přidá i obrázky."""
     out = []
-    for m in _VYSTUP_RE.finditer(str(prikaz or "")[:20000]):
+    for m in (_VYSTUP_RE.finditer(str(prikaz or "")[:20000]) if not obrazky else
+              sorted(list(_VYSTUP_RE.finditer(str(prikaz or "")[:20000])) +
+                     list(_OBR_TEXT_RE.finditer(str(prikaz or "")[:20000])), key=lambda x: x.start())):
         cesta = m.group(1)[:500]
         if cesta not in out and len(cesta) > 2:
             out.append(cesta)

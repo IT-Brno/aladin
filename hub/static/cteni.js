@@ -1146,7 +1146,7 @@
     /* Soubory ke stažení v jedné odpovědi: výstupy pro člověka (proCloveka)
        dostanou na konci odpovědi výraznou kartu. `overene` = výstupy příkazů,
        o kterých server potvrdil, že soubor opravdu je. */
-    let tah = {soubory: [], karta: null};
+    let tah = {soubory: [], obrazky: [], karta: null};
     const overene = [];
     function doTahu(cesta) {
       if (!cesta || tah.soubory.includes(cesta) || naMiste.has(cesta)) return;
@@ -1275,6 +1275,11 @@
       // Soubor se ukáže u každé odpovědi, která na něj odkazuje (v nové odpovědi ho člověk hledá znovu).
       const soubory = cestySouboru(text);
       // Soubor z karty ke stažení zmíněný jen jménem — taky na místo.
+      // Obrázek z příkazu (skript ho vytvořil) zmíněný v textu jen jménem — náhled na místo.
+      for (const c of tah.obrazky) {
+        if (!obrazky.includes(c) && !naMiste.has(c) && String(text).includes(jmenoSouboru(c)) &&
+            blokSCestou(box, c)) obrazky.push(c);
+      }
       for (const c of tah.soubory) {
         if (!OBRAZEK.test(c) && !soubory.includes(c) && !naMiste.has(c) &&
             String(text).includes(jmenoSouboru(c))) soubory.push(c);
@@ -1302,6 +1307,7 @@
        po doběhnutí opravdu existují. */
     function overVystupy(box, cesty) {
       for (const cesta of cesty) {
+        if (OBRAZEK.test(cesta)) continue;
         Promise.resolve(st.info(cesta)).then((info) => {
           if (!info || !info.ok) return;
           if (!overene.includes(cesta)) overene.push(cesta);
@@ -2791,7 +2797,7 @@
         if (!/^\[hub\] /.test(b.text || '') && b.text) {
           pr.zadani.push({text: b.text.trim().split('\n')[0].slice(0, 140)});
           pr.kroky = [];
-          tah = {soubory: [], karta: null};
+          tah = {soubory: [], obrazky: [], karta: null};
           zadaniZ = pr.zadani[pr.zadani.length - 1];
           zmenaPrehledu();
         }
@@ -2980,7 +2986,10 @@
         const box = udelejNastroj(b);
         if (jeGoogleNastroj(b.name)) box._google = {name: b.name, vstup: b.detail || ''};
         box.classList.add('ceka');
-        if (b.vystupy && b.vystupy.length) { box._vystupy = b.vystupy; box._tah = tah; }
+        if (b.vystupy && b.vystupy.length) {
+          box._vystupy = b.vystupy; box._tah = tah;
+          for (const c of b.vystupy) if (OBRAZEK.test(c) && !tah.obrazky.includes(c)) tah.obrazky.push(c);
+        }
         if (b.id) tools.set(b.id, box);
         mount.appendChild(box);
         return;
