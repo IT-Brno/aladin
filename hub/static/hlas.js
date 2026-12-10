@@ -49,7 +49,7 @@
     if (hovorStav.on) hovorKonec();
     return ready().then((ok) => {
       const lze = !!(stav && stav.cteni);
-      document.querySelectorAll('.hlas-cti').forEach((b) => { b.hidden = !lze; });
+      document.querySelectorAll('.hlas-cti').forEach((b) => nastavHlas(b, !lze));
       document.querySelectorAll('[data-hlas="mic"]').forEach((b) => { b.hidden = !ok || !umiMikrofon(); });
       document.querySelectorAll('[data-hlas="hovor"]').forEach((b) => { b.hidden = !ok || !lze || !umiMikrofon(); });
       return ok;
@@ -461,6 +461,13 @@
     dalsi(notice);
   }
 
+  /* Skrýt / ukázat tlačítko 🔊 a dát bublině třídu místo CSS :has(), které se
+     vyhodnocovalo u každé zprávy při každé změně stránky (hub.css, .ma-hlas). */
+  function nastavHlas(b, skryt) {
+    b.hidden = skryt;
+    if (b.parentElement) b.parentElement.classList.toggle('ma-hlas', !skryt);
+  }
+
   /* Tlačítko 🔊 k bublině s odpovědí. */
   function tlacitko(box, text, notice) {
     const b = document.createElement('button');
@@ -472,9 +479,10 @@
                   '<svg class="ico hlas-i-stop"><use href="#i-stop"/></svg>';
     b.hidden = true;
     // Jen s ElevenLabs a vybraným hlasem.
-    ready().then(() => { b.hidden = !(stav && stav.cteni); });
+    ready().then(() => nastavHlas(b, !(stav && stav.cteni)));
     b.onclick = (ev) => { ev.stopPropagation(); speak(text, b, notice); };
     box.appendChild(b);
+    box.classList.add('hlas-box');
     return b;
   }
 
