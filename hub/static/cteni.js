@@ -3171,19 +3171,22 @@
       }
       naKonec();                            // vždycky na konci konverzace
       // Sloveso od Claude Code je anglické („Bloviating") — jen pro pokročilé.
-      prace.querySelector('.cteni-slovo').textContent =
-        ((pokrocile() && st.sloveso) || PRACE_SLOVA[Math.floor((Date.now() - odKdy) / 7000) % PRACE_SLOVA.length]) + '…';
+      // Zapisovat jen při změně: i stejný text je změna DOM a v okně se tím
+      // pokaždé přepočítaly styly celé stránky (~80 ms, několikrát za vteřinu).
+      const nastavText = (uzel, text) => { if (uzel.textContent !== text) uzel.textContent = text; };
+      nastavText(prace.querySelector('.cteni-slovo'),
+        ((pokrocile() && st.sloveso) || PRACE_SLOVA[Math.floor((Date.now() - odKdy) / 7000) % PRACE_SLOVA.length]) + '…');
       if (st.sekund !== null && st.sekund !== undefined) odKdy = Date.now() - st.sekund * 1000;
       else if (!odKdy) odKdy = Date.now();
-      prace.querySelector('.cteni-tok').textContent =
-        st.tokeny && pokrocile() ? '↓ ' + st.tokeny + ' tokenů' : '';
+      nastavText(prace.querySelector('.cteni-tok'),
+        st.tokeny && pokrocile() ? '↓ ' + st.tokeny + ' tokenů' : '');
       // Po pár minutách klidná věta, že to pořád běží. Bez ní lidi po čtvrt
       // hodině mysleli, že se zaseklo, a zadali totéž do dalších tabů (Adam,
       // 21. 10. 2026 — tři taby se stejným úkolem).
       const napis = () => {
         if (!prace) return;
         const ms = Date.now() - odKdy;
-        prace.querySelector('.cteni-cas').textContent = cas(ms);
+        nastavText(prace.querySelector('.cteni-cas'), cas(ms));
         let klid = prace.querySelector('.cteni-klid');
         if (ms >= DLOUHA_PRACE && !klid) {
           klid = el('span', 'cteni-klid',
