@@ -63,6 +63,7 @@ class Cisla(Zaklad):
         self.assertEqual(wa.telefon("+420 777 123 456"), "420777123456")
         self.assertEqual(wa.telefon("abc"), "")
         self.assertEqual(wa.telefon("123"), "")
+        self.assertEqual(wa.telefon("739 885 372"), "420739885372")
 
     def test_cislo_jen_pro_generala(self):
         with self.assertRaises(PermissionError):

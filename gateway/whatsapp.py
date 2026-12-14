@@ -101,6 +101,10 @@ def zaznam(akce, slug="", kdo="", **extra):
 def telefon(text):
     """Číslice telefonu (s předvolbou, bez +), nebo '' když to číslo není."""
     cisla = re.sub(r"\D", "", str(text or ""))
+    if len(cisla) == 9 and cisla[0] in "6789":
+        # A Czech number typed without +420: WhatsApp always reports it with the
+        # prefix, so without it the bridge took the paired number for a stranger.
+        cisla = "420" + cisla
     return cisla if TELEFON.fullmatch(cisla) else ""
 
 

@@ -855,6 +855,9 @@ setup_whatsapp_bridge() {
         chown "$HUB_USER:$HUB_USER" "$firmy/.whatsapp-token"
         chmod 600 "$firmy/.whatsapp-token"
     fi
+    # The repo belongs to root and npm runs as the hub user: without its own
+    # node_modules npm ci dies on EACCES and the bridge never gets a unit.
+    install -d -m 755 -o "$HUB_USER" -g "$HUB_USER" "$dir/node_modules"
     if [ ! -d "$dir/node_modules/baileys" ] || $REPO_CHANGED; then
         (cd "$dir" && quiet as_hub npm ci --omit=dev --no-audit --no-fund) \
             || { warn "npm ci pro WhatsApp bridge selhalo, přeskakuji"; return 0; }
