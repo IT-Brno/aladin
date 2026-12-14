@@ -76,6 +76,17 @@ async function deliver(slug, sock, replies, incoming) {
   }
 }
 
+const groupNames = new Map()
+
+async function groupName(s, jid) {
+  if (!groupNames.has(jid)) {
+    const meta = await s.sock.groupMetadata(jid).catch(() => null)
+    if (!meta?.subject) return ''
+    groupNames.set(jid, meta.subject)
+  }
+  return groupNames.get(jid)
+}
+
 async function onMessage(slug, s, m) {
   if (Number(m.messageTimestamp) < BOOTED_AT - 60) return // backlog replayed on connect
   const ev = buildEvent(m, s.botIds)
@@ -83,6 +94,7 @@ async function onMessage(slug, s, m) {
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
   const typing = setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000)
   try {
+    if (ev.skupina) ev.skupina_nazev = await groupName(s, ev.skupina)
     const out = await gateway({ op: 'udalost', firma: slug, udalost: ev })
     if (out.odpovedi?.length) {
       await s.sock.readMessages([m.key]).catch(() => {})

@@ -101,15 +101,28 @@ class Provoz(base.Zaklad):
         self.assertIn("skupinového chatu", system)
         self.assertEqual(text, "Eva: co je nového?")
 
+    def test_oznaceni_clenem_povoli_skupinu(self):
+        ev = {"typ": "skupina", "od": TEL_C, "chat": GRP, "skupina": GRP, "text": "ahoj", "oznacen": True}
+        self.assertTrue(wp.udalost("a", ev)["odpovedi"])
+        self.assertTrue(wp.whatsapp.skupina_povolena("a", GRP))
+
+    def test_general_se_ptá_na_skupiny(self):
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        wp.udalost("a", {"typ": "skupina", "od": TEL_CIZI, "chat": GRP, "skupina": GRP,
+                         "skupina_nazev": "Akce", "text": "sraz v pátek", "jmeno": "Petr"})
+        self.assertIn("sraz v pátek", wp._prehled_skupin("a"))
+        self.assertIn("Akce", wp._prehled_skupin("a"))
+
     def test_skupina_pridal_cizi_opusti(self):
         r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_CIZI})
         self.assertEqual(r["opustit"], GRP)
-        self.assertEqual(wp.udalost("a", sk(TEL_C, "ahoj"))["odpovedi"], [])
+        self.assertEqual(wp.udalost("a", sk(TEL_CIZI, "ahoj"))["odpovedi"], [])
 
-    def test_skupina_neznamy_pridavatel_neodchazi_a_mlci(self):
+    def test_skupina_neznamy_pridavatel_mlci_dokud_neoznaci_clen(self):
         r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": ""})
         self.assertEqual(r["opustit"], "")
-        self.assertEqual(wp.udalost("a", sk(TEL_C, "ahoj"))["odpovedi"], [])
+        self.assertEqual(wp.udalost("a", sk(TEL_C, "ahoj", oznacen=False))["odpovedi"], [])
+        self.assertEqual(self.texty(wp.udalost("a", sk(TEL_C, "ahoj"))), ["Odpověď."])
 
     def test_povol_a_zakaz_ve_skupine(self):
         out = wp.udalost("a", sk(TEL_K, "/povol", oznacen=False))

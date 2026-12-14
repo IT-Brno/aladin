@@ -18,8 +18,8 @@ Pravidla, na kterých to stojí:
 * **Číslo není heslo**: ověřuje se jednorázovým kódem z hubu.
 
 Registr leží mimo trezory (FIRMY_DIR/.whatsapp.json), podle id účtů, a mění ho
-jen tenhle modul. Texty zpráv se nikam neukládají; záznam (whatsapp.jsonl) je
-bez obsahu.
+jen tenhle modul. Soukromé zprávy se nikam neukládají a záznam (whatsapp.jsonl) je bez obsahu. Zprávy z povolených skupin
+drží wa_provoz (kvůli dotazům na to, co se v nich psalo), nejdéle 30 dní.
 """
 import contextlib
 import fcntl
@@ -318,6 +318,9 @@ def povolit_skupinu(slug, jid, tel_povolujiciho):
         return None
     with _locked():
         data = _load()
+        vypnute = data["blokace"].get(slug, {}).get("vypnute", [])
+        if jid in vypnute:
+            vypnute.remove(jid)
         data["skupiny"].setdefault(slug, {})[jid] = {"povolil": int(user["id"]),
                                                       "cas": int(time.time())}
         _save(data)
@@ -329,6 +332,10 @@ def zakazat_skupinu(slug, jid):
     with _locked():
         data = _load()
         data["skupiny"].get(slug, {}).pop(jid, None)
+        # Remember it was switched off on purpose, so a mere tag does not switch it back on.
+        vypnute = data["blokace"].setdefault(slug, {"cisla": [], "skupiny": []}).setdefault("vypnute", [])
+        if jid and jid not in vypnute:
+            vypnute.append(jid)
         _save(data)
     zaznam("skupina-vypnuta", slug)
 
@@ -408,7 +415,11 @@ def rozhodni(slug, udalost):
         return {"akce": "prikaz", "prikaz": "povol", "argument": jid, "uid": int(clen["id"]),
                 "kapitan": firmy.role(clen, slug) == "kapitan"}
     if not skupina_povolena(slug, jid):
-        return {"akce": "ticho"}
+        # Tagging the bot by a verified member is consent enough: no need to re-add it or type /povol.
+        tag = udalost.get("oznacen") or udalost.get("odpoved_botovi")
+        tag = tag and jid not in _load()["blokace"].get(slug, {}).get("vypnute", [])
+        if not (clen and tag and povolit_skupinu(slug, jid, od)):
+            return {"akce": "ticho"}
     if prikaz and prikaz[0] == "zakaz" and clen:
         return {"akce": "prikaz", "prikaz": "zakaz", "argument": jid, "uid": int(clen["id"]),
                 "kapitan": firmy.role(clen, slug) == "kapitan"}
