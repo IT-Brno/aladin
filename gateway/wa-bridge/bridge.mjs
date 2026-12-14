@@ -120,7 +120,8 @@ async function onGroupUpdate(slug, s, u) {
   const pridavatel = senderPhone({ participantPn: u.authorPn, participant: u.author })
   try {
     const out = await gateway({ op: 'udalost', firma: slug,
-      udalost: { druh: 'pridan', skupina: u.id, pridavatel } })
+      udalost: { druh: 'pridan', skupina: u.id, skupina_nazev: await groupName(s, u.id), pridavatel } })
+    if (out.odpovedi?.length) await deliver(slug, s.sock, out.odpovedi)
     if (out.opustit) {
       log(`[${slug}] přidal cizí, odcházím ze skupiny ${u.id}`)
       await s.sock.groupLeave(out.opustit).catch((e) => log('groupLeave', e.message))

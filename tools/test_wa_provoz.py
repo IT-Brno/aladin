@@ -54,10 +54,44 @@ class Provoz(base.Zaklad):
     def texty(self, out):
         return [o["text"] for o in out["odpovedi"]]
 
-    def test_cizi_cislo_ticho_a_claude_se_nevola(self):
-        out = wp.udalost("a", dm(TEL_CIZI, "ahoj"))
-        self.assertEqual(out, {"odpovedi": [], "opustit": ""})
+    def test_cizi_cislo_jen_zadost_a_claude_se_nevola(self):
+        out = wp.udalost("a", dict(dm(TEL_CIZI, "ahoj"), jmeno="Petr"))
+        self.assertEqual([o["komu"] for o in out["odpovedi"]], [TEL_CIZI + "@s.whatsapp.net", TEL_K + "@s.whatsapp.net"])
+        self.assertIn("ano 1", self.texty(out)[1])
+        # druhá zpráva už správce neotravuje
+        self.assertEqual(wp.udalost("a", dm(TEL_CIZI, "halo"))["odpovedi"], [])
         self.assertEqual(self.dotazy, [])
+
+    def test_spravce_potvrdi_a_clovek_muze_psat(self):
+        wp.udalost("a", dm(TEL_CIZI, "ahoj"))
+        self.assertEqual(wp.udalost("a", dm(TEL_C, "ano"))["odpovedi"][0]["komu"], TEL_C + "@s.whatsapp.net")
+        self.assertFalse(wp.whatsapp.povoleny_host(TEL_CIZI, "a"))   # člen nerozhoduje
+        out = wp.udalost("a", dm(TEL_K, "Ano"))
+        self.assertIn("může psát", self.texty(out)[0])
+        self.assertEqual(out["odpovedi"][1]["komu"], TEL_CIZI + "@s.whatsapp.net")
+        self.assertEqual(self.texty(wp.udalost("a", dm(TEL_CIZI, "díky"))), ["Odpověď."])
+        self.assertEqual(self.texty(wp.udalost("a", sk(TEL_CIZI, "a tady?"))), ["Odpověď."])
+
+    def test_spravce_zamitne(self):
+        wp.udalost("a", dm(TEL_CIZI, "ahoj"))
+        wp.udalost("a", dm(TEL_K, "ne 1"))
+        self.assertEqual(wp.udalost("a", dm(TEL_CIZI, "prosím"))["odpovedi"], [])
+
+    def test_dalsi_spravce_potvrzuje_a_jeho_skupina_je_hned_povolena(self):
+        wp.udalost("a", dm(TEL_K, "/spravce +420 777 555 555 Tomáš Novák"))
+        self.assertEqual(wa.dalsi_spravci("a"), {"420777555555": "Tomáš Novák"})
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": "420777555555"})
+        self.assertTrue(wa.skupina_povolena("a", GRP))
+        wp.udalost("a", dm(TEL_CIZI, "ahoj"))
+        wp.udalost("a", dm("420777555555", "ano"))
+        self.assertTrue(wa.povoleny_host(TEL_CIZI, "a"))
+        wp.udalost("a", dm("420777555555", "/spravce +420777666666"))  # only the general adds admins
+        self.assertNotIn("420777666666", wa.dalsi_spravci("a"))
+
+    def test_general_ulozi_cislo_bez_kodu_clen_ne(self):
+        self.assertEqual(wa.ulozit_cislo_spravce(KAPITAN, "+420 777 000 010"), "420777000010")
+        with self.assertRaises(PermissionError):
+            wa.ulozit_cislo_spravce(base.CLEN, "420777000011")
 
     def test_clovek_z_firmy_dostane_odpoved_a_pamet(self):
         self.assertEqual(self.texty(wp.udalost("a", dm(TEL_C, "ahoj"))), ["Odpověď."])
@@ -76,8 +110,8 @@ class Provoz(base.Zaklad):
         kod = wa.zacit_overeni(base.OBEMA, "420777000009")
         out = wp.udalost("a", dm("420777000009", "/kod " + kod))
         self.assertIn("propojené", self.texty(out)[0])
-        out = wp.udalost("a", dm(TEL_CIZI, "/kod 123456"))
-        self.assertEqual(out["odpovedi"], [])
+        wp.udalost("a", dm(TEL_CIZI, "/kod 123456"))
+        self.assertFalse(wa.ucet_podle_cisla(TEL_CIZI, "a"))
 
     def test_kapitan_blokuje_a_odblokuje_cislo(self):
         out = wp.udalost("a", dm(TEL_K, "/zakaz +" + TEL_C))
@@ -113,14 +147,24 @@ class Provoz(base.Zaklad):
         self.assertIn("sraz v pátek", wp._prehled_skupin("a"))
         self.assertIn("Akce", wp._prehled_skupin("a"))
 
-    def test_skupina_pridal_cizi_opusti(self):
+    def test_skupina_od_ciziho_se_zepta_spravce(self):
+        r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_CIZI, "skupina_nazev": "Akce"})
+        self.assertEqual(r["opustit"], "")
+        self.assertEqual([o["komu"] for o in r["odpovedi"]], [GRP, TEL_K + "@s.whatsapp.net"])
+        self.assertEqual(wp.udalost("a", sk(TEL_CIZI, "halo"))["odpovedi"], [])
+        r = wp.udalost("a", dm(TEL_K, "ano"))
+        self.assertEqual(r["odpovedi"][1]["komu"], GRP)
+        self.assertEqual(self.texty(wp.udalost("a", sk(TEL_CIZI, "halo"))), ["Odpověď."])
+
+    def test_skupina_zamitnuta_bot_odejde(self):
+        wp.udalost("a", sk(TEL_CIZI, "halo"))
+        r = wp.udalost("a", dm(TEL_K, "ne"))
+        self.assertEqual(r["opustit"], GRP)
         r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_CIZI})
         self.assertEqual(r["opustit"], GRP)
-        self.assertEqual(wp.udalost("a", sk(TEL_CIZI, "ahoj"))["odpovedi"], [])
 
-    def test_skupina_neznamy_pridavatel_mlci_dokud_neoznaci_clen(self):
-        r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": ""})
-        self.assertEqual(r["opustit"], "")
+    def test_skupina_od_neznameho_staci_oznaceni_clenem(self):
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": ""})
         self.assertEqual(wp.udalost("a", sk(TEL_C, "ahoj", oznacen=False))["odpovedi"], [])
         self.assertEqual(self.texty(wp.udalost("a", sk(TEL_C, "ahoj"))), ["Odpověď."])
 

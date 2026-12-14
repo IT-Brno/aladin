@@ -322,7 +322,7 @@
      blokace. Rozhoduje brána — tady se jen kreslí a posílá. */
   function whatsapp() {
     const box = section('WhatsApp',
-      'Firma má jedno číslo bota. Cizí čísla bot ignoruje; do skupiny ho smí přidat jen ověřený člen firmy. ' +
+      'Firma má jedno číslo bota. Na nové číslo nebo skupinu se nejdřív zeptá generála firmy, odpoví se jen ano nebo ne. ' +
       'Ve skupinách a hostům odpovídá Claude bez nástrojů a bez přístupu k Obsidianu.');
     const body = el('div');
     box.appendChild(body);
@@ -359,6 +359,7 @@
       return row;
     };
     let timer = null;
+    let kod = '';                       // zůstává na obrazovce, bublina zmizí dřív, než se dá opsat
 
     function moje(d) {
       const sec = el('div');
@@ -379,13 +380,27 @@
       }
       const row = el('div', 'set-row');
       const tel = input('Tvé číslo, např. +420 777 123 456');
+      if (Object.values(d.prehled || {}).length) {
+        // Generals are signed in already, no code round trip needed.
+        const s = el('button', 'btn primary', 'Uložit číslo');
+        s.onclick = () => run({akce: 'spravce', telefon: tel.value.trim()}, 'Uloženo, žádosti ti bot pošle na WhatsApp.');
+        row.append(tel, s);
+        sec.append(row, el('div', 'set-note',
+          'Kdo botovi napíše poprvé, na toho se bot zeptá tebe. Odpovíš ano nebo ne.'));
+        return sec;
+      }
       const b = el('button', 'btn primary', 'Získat kód');
       b.onclick = async () => {
         const out = await run({akce: 'overit', telefon: tel.value.trim()});
-        if (out && out.kod) io.toast('Kód ' + out.kod + ' pošli botovi na WhatsApp jako: /kod ' + out.kod);
+        if (out && out.kod) { kod = out.kod; await kresli(); }
       };
       row.append(tel, b);
       sec.appendChild(row);
+      if (kod && m.ceka) {
+        const k = el('div', 'set-title', '/kod ' + kod);
+        k.style.userSelect = 'all';
+        sec.appendChild(k);
+      }
       const bots = d.boty.map((x) => x.nazev + ': +' + x.telefon).join(' · ');
       sec.appendChild(el('div', 'set-note',
         (m.ceka ? 'Kód čeká na odeslání (platí 10 minut). ' : '') +
@@ -426,6 +441,21 @@
         img.style.cssText = 'background:#fff;padding:8px;border-radius:8px;display:block;margin:8px 0';
         sec.appendChild(img);
       }
+      sec.appendChild(el('div', 'set-title', 'Další správci'));
+      for (const [tel, jmeno] of Object.entries(c.spravci || {})) {
+        const r = el('div', 'set-row');
+        const x = el('button', 'btn ghost', 'Odebrat');
+        x.onclick = () => run({akce: 'spravce-odebrat', firma: slug, telefon: tel}, 'Správce je odebraný.');
+        r.append(el('span', null, '+' + tel), el('small', null, jmeno), x);
+        sec.appendChild(r);
+      }
+      const novy = el('div', 'set-row');
+      const nTel = input('Číslo, např. +420 777 123 456');
+      const nJmeno = input('Jméno');
+      const add = el('button', 'btn', 'Přidat správce');
+      add.onclick = () => run({akce: 'spravce-pridat', firma: slug, telefon: nTel.value.trim(), jmeno: nJmeno.value.trim()}, 'Správce je přidaný.');
+      novy.append(nTel, nJmeno, add);
+      sec.appendChild(novy);
       sec.appendChild(check('Do cizích skupin nevstupovat — když mě přidá někdo mimo firmu, odejdu', c.odejit_z_cizich !== false,
         (v) => run({akce: 'volby', firma: slug, odejit_z_cizich: v}, 'Uloženo.')));
       sec.appendChild(check('Ve skupinách odpovídat jen členům firmy', c.skupiny_jen_firma,

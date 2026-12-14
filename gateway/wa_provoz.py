@@ -60,6 +60,7 @@ Generál se mě může soukromě ptát, co se psalo ve skupinách.
 /pomoc – tahle nápověda
 
 Jen pro generála firmy:
+/spravce +420… Jméno – přidá dalšího správce; /odebrat +420… ho odebere
 /zakaz – ve skupině ji vypne; /zakaz +420… zablokuje číslo
 /povol – ve skupině ji povolí; /povol +420… zruší blokaci
 Číslo si propojíš v hubu (Nastavení → WhatsApp), pak mi sem pošleš /kod 123456."""
@@ -253,9 +254,24 @@ def _prikaz(slug, ev, rozh):
     uid = rozh["uid"]
     user = whatsapp._ucet(uid) or {}
     skupina = ev.get("typ") == "skupina"
-    klic = ev.get("skupina") if skupina else f"u{uid}"
+    klic = ev.get("skupina") if skupina else (f"u{uid}" if uid else "h" + whatsapp.telefon(ev.get("od")))
     if prikaz in ("pomoc", "help", "start"):
         return NAPOVEDA
+    if prikaz in ("spravce", "odebrat"):
+        casti = arg.split()
+        # the number may be typed with spaces; whatever follows it is the name
+        i = next((i for i, c in enumerate(casti) if any(z.isalpha() for z in c)), len(casti))
+        tel, jmeno = whatsapp.telefon("".join(casti[:i])), " ".join(casti[i:])
+        if not tel:
+            return f"Napiš to s číslem: /{prikaz} +420777123456 Jméno"
+        try:
+            if prikaz == "odebrat":
+                whatsapp.odebrat_spravce(user, slug, tel)
+                return f"+{tel} už není správce."
+            whatsapp.pridat_spravce(user, slug, tel, jmeno)
+            return f"+{tel} je správce: může mě přidávat do skupin a potvrzovat žádosti."
+        except (PermissionError, ValueError) as exc:
+            return str(exc)
     if prikaz == "nova":
         _zapomen(slug, klic)
         if skupina:
@@ -267,7 +283,7 @@ def _prikaz(slug, ev, rozh):
         if skupina:
             r += "\nTato skupina je povolená."
         else:
-            r += f"\nTvůj účet: {user.get('email', '')}"
+            r += f"\nTvůj účet: {user.get('email', '')}" if user else "\nPustil tě správce."
         r += f"\nLimit: {e.get('limit_hodina') or whatsapp.LIMIT_HODINA} zpráv za hodinu."
         return r
     if prikaz in ("povol", "zakaz"):
@@ -294,6 +310,54 @@ def _prikaz(slug, ev, rozh):
     return "Tenhle příkaz neznám. Zkus /pomoc."
 
 
+# ── žádosti neznámých čísel ──────────────────────────────────────────────────
+def _jid(tel):
+    return f"{tel}@s.whatsapp.net"
+
+
+def _rozhodnout(slug, rozh):
+    """Správce odpověděl ano / ne. Vrací (odpověď správci, zpráva do chatu nebo None, opustit)."""
+    cekaji = whatsapp.cekajici(slug)
+    if rozh["n"]:
+        cekaji = [c for c in cekaji if c[1]["n"] == rozh["n"]]
+    if len(cekaji) != 1:
+        seznam = "\n".join(f"{e['n']}: {_popis(t, e)}" for t, e in whatsapp.cekajici(slug))
+        return "Napiš ano nebo ne s číslem žádosti:\n" + seznam, None, ""
+    tel, _ = cekaji[0]
+    e = whatsapp.rozhodnout_zadost(slug, tel, rozh["ano"], rozh["kdo"])
+    if not e:
+        return "Ta žádost už je vyřízená.", None, ""
+    kdo = _popis(tel, e)
+    skupina = tel.endswith("@g.us")
+    if not rozh["ano"]:
+        return f"Dobře, {kdo} nepouštím.", None, tel if skupina else ""
+    if skupina:
+        return (f"Hotovo, {kdo} je povolená. Vypneš ji tam přes /zakaz.",
+                {"komu": tel, "text": "Správce mě tu povolil. Když mě označíte, odpovím.", "citovat": False}, "")
+    return (f"Hotovo, {kdo} může psát. Zrušíš to přes /zakaz +{tel}.",
+            {"komu": e["chat"] or _jid(tel), "text": "Správce tě pustil, můžeš psát.", "citovat": False}, "")
+
+
+def _popis(klic, e):
+    if klic.endswith("@g.us"):
+        return f"skupina „{e['jmeno'] or 'bez názvu'}“"
+    return f"{e['jmeno']} (+{klic})"
+
+
+def _pozadat_skupinu(slug, jid, nazev, out):
+    """Unknown group: tell it once that the general was asked, and ask them."""
+    n = whatsapp.zalozit_zadost(slug, jid, nazev, jid)
+    if not n:
+        return
+    out["odpovedi"].append({"komu": jid, "citovat": False,
+                            "text": "Poslal jsem žádost správci, ozvu se, až mě tu povolí."})
+    nazev = " ".join(str(nazev or "").split())[:60] or "bez názvu"
+    for spravce in whatsapp.cisla_spravcu(slug):
+        out["odpovedi"].append({"komu": _jid(spravce), "citovat": False, "text":
+                                f"Chtějí mě ve skupině „{nazev}“ (firma {_nazev_firmy(slug)}). "
+                                f"Povolit? Odpověz „ano {n}“ nebo „ne {n}“."})
+
+
 # ── hlavní vstup ─────────────────────────────────────────────────────────────
 def udalost(slug, ev):
     """Zpracuje událost z bridge. Vrací {"odpovedi": [{"komu", "text", "citovat"}],
@@ -305,6 +369,8 @@ def udalost(slug, ev):
         r = whatsapp.pridal_bota(slug, str(ev.get("skupina") or ""), ev.get("pridavatel"))
         if r["akce"] == "odejit":
             out["opustit"] = str(ev.get("skupina") or "")
+        elif r["akce"] == "zadost":
+            _pozadat_skupinu(slug, str(ev.get("skupina") or ""), ev.get("skupina_nazev"), out)
         return out
 
     rozh = whatsapp.rozhodni(slug, ev)
@@ -323,6 +389,23 @@ def udalost(slug, ev):
         uid = whatsapp.over_kod(slug, ev.get("od"), rozh.get("argument"))
         if uid:
             odpovez("Hotovo, číslo je propojené s tvým účtem. Napiš mi cokoliv, nebo /pomoc.")
+    elif akce == "zadost":
+        tel = whatsapp.telefon(ev.get("od"))
+        n = whatsapp.zalozit_zadost(slug, tel, ev.get("jmeno"), komu)
+        if n:
+            odpovez("Díky za zprávu. Poslal jsem žádost správci, ozvu se, až ji potvrdí.")
+            jmeno = " ".join(str(ev.get("jmeno") or "Někdo").split())[:60]
+            for spravce in whatsapp.cisla_spravcu(slug):
+                out["odpovedi"].append({"komu": _jid(spravce), "citovat": False, "text":
+                                        f"{jmeno} (+{tel}) chce psát botovi firmy {_nazev_firmy(slug)}. "
+                                        f"Pustit? Odpověz „ano {n}“ nebo „ne {n}“."})
+    elif akce == "zadost_skupina":
+        _pozadat_skupinu(slug, str(ev.get("skupina") or ""), ev.get("skupina_nazev"), out)
+    elif akce == "rozhodnout":
+        spravci, cloveku, out["opustit"] = _rozhodnout(slug, rozh)
+        odpovez(spravci)
+        if cloveku:
+            out["odpovedi"].append(cloveku)
     elif akce == "prikaz":
         odpovez(_prikaz(slug, ev, rozh), citovat=True)
     elif akce == "limit":
@@ -332,12 +415,13 @@ def udalost(slug, ev):
             odpovez("Dnes jsem toho zvládl hodně, zkus to prosím později.", citovat=True)
     elif akce in ("clovek", "skupina") and text:
         skupina = akce == "skupina"
-        klic = ev.get("skupina") if skupina else f"u{rozh['uid']}"
+        klic = ev.get("skupina") if skupina else (
+            f"u{rozh['uid']}" if rozh["uid"] else "h" + whatsapp.telefon(ev.get("od")))
         jmeno = str(ev.get("jmeno") or "někdo") if skupina else "Ty"
         kdo = ""
         if not skupina:
             u = whatsapp._ucet(rozh["uid"]) or {}
-            kdo = u.get("name") or u.get("email") or "člen firmy"
+            kdo = u.get("name") or u.get("email") or str(ev.get("jmeno") or "člověk, kterého pustil správce")[:60]
         system = POKYNY.format(firma=_nazev_firmy(slug),
                                kontext=KONTEXT_SKUPINA if skupina else KONTEXT_DM.format(kdo=kdo))
         dotaz = f"{jmeno}: {text}" if skupina else text

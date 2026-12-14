@@ -188,6 +188,12 @@ main() {
     sudo -u hub XDG_RUNTIME_DIR="/run/user/$uid" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
         systemctl --user restart claude-hub-gateway >>"$LOG" 2>&1
+    # The checkout happens before install.sh, so it sees "nothing changed" and
+    # would leave the WhatsApp bridge running the old code.
+    # shellcheck disable=SC2024
+    sudo -u hub XDG_RUNTIME_DIR="/run/user/$uid" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+        systemctl --user try-restart wa-bridge >>"$LOG" 2>&1
     status true "Aktualizováno na ${latest#v}." "${latest#v}" "${latest#v}"
 }
 
