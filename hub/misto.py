@@ -100,6 +100,39 @@ def uloz_chat(chat, m):
             core.log(f"místo chatu se nepodařilo uložit: {exc}", "warn")
 
 
+def presun_serveru(stary, novy):
+    """Server na nové adrese: místa chatů i otevřených tabů se přepíšou."""
+    with _LOCK:
+        data = _nacti_chaty()
+        zmena = False
+        for v in data.values():
+            if isinstance(v, dict) and str(v.get("server") or "").rstrip("/") == stary:
+                v["server"] = novy
+                zmena = True
+        if zmena:
+            tmp = CHATY + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh)
+            os.replace(tmp, CHATY)
+    try:
+        jmena = os.listdir(DIR)
+    except OSError:
+        return
+    for jmeno in jmena:
+        if not jmeno.endswith(".json"):
+            continue
+        cesta = os.path.join(DIR, jmeno)
+        try:
+            with open(cesta, encoding="utf-8") as fh:
+                m = json.load(fh)
+            if isinstance(m, dict) and str(m.get("server") or "").rstrip("/") == stary:
+                with open(cesta + ".tmp", "w", encoding="utf-8") as fh:
+                    json.dump({**m, "server": novy}, fh)
+                os.replace(cesta + ".tmp", cesta)
+        except (OSError, ValueError):
+            continue
+
+
 def zapis_tab(tag, m):
     """Místo tabu pro most ke serveru. Vrací zapsané místo."""
     m = _cisty(m)

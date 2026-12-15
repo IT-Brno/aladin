@@ -676,6 +676,9 @@ write_site() {
     proxy="$(cat <<EOF
     client_max_body_size 25m;
 
+    # Vlastní doplňky (třeba veřejný web na /web/) — install.sh je nepřepisuje.
+    include /etc/nginx/claude-hub.d/*.conf;
+
     # Veřejné stránky o aplikaci a ochraně soukromí — Google je chce, aby šlo
     # zveřejnit přihlášení OAuth. Bez přihlášení brány, rovnou ze zdroje.
     location = /o-aplikaci {
@@ -770,6 +773,7 @@ setup_nginx() {
     # webů na stejném serveru a dvě definice téže proměnné nginx odmítne.
     echo 'map $http_upgrade $hub_connection_upgrade { default upgrade; "" close; }' \
         >/etc/nginx/conf.d/hub-upgrade.conf
+    install -d -m 755 /etc/nginx/claude-hub.d
     # Nová konfigurace, která neprojde kontrolou, by v souboru zůstala a nginx
     # by padl až při dalším restartu — proto záloha a návrat.
     local site=/etc/nginx/sites-available/claude-hub

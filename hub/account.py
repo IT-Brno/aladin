@@ -346,7 +346,38 @@ def _offline_reason(exc, base):
     return f"Server {host} není dostupný ({reason})."
 
 
-def _call(path, token="", payload=None, method=None, base=None, timeout=TIMEOUT):
+def presun(stary, novy):
+    """Server se přestěhoval na jinou adresu (stará odpoví 410 s `presun`): účet,
+    token i místa chatů se přepíšou na novou, ať nikdo nic nenastavuje znovu.
+    Token se tím nikam nového nedostane — stará adresa ho dostává s každým voláním.
+    Vrací novou adresu, nebo "" (neplatná / nic k přepsání)."""
+    stary, novy = normalize(stary), normalize(novy)
+    if not stary or not novy or stary == novy or not novy.startswith("https://"):
+        return ""
+    zmena = {}
+    if _base() == stary:
+        zmena["gw_server"] = novy
+    servery = core.CONFIG.get("gw_servers") or []
+    if any(isinstance(e, dict) and normalize(e.get("server")) == stary for e in servery):
+        zmena["gw_servers"] = [{**e, "server": novy} if isinstance(e, dict) and normalize(e.get("server")) == stary
+                               else e for e in servery
+                               if not (isinstance(e, dict) and normalize(e.get("server")) == novy)]
+    vychozi = core.CONFIG.get("misto_vychozi")
+    if isinstance(vychozi, dict) and normalize(vychozi.get("server")) == stary:
+        zmena["misto_vychozi"] = {**vychozi, "server": novy}
+    if not zmena:
+        return ""
+    core.save_config(zmena)
+    try:
+        from . import misto
+        misto.presun_serveru(stary, novy)
+    except Exception as exc:                     # místa chatů nesmí zastavit přihlášení
+        core.log_error("přesun serveru: místa chatů", exc)
+    core.log(f"server {_host(stary)} se přestěhoval na {_host(novy)} — přihlášení přeneseno")
+    return novy
+
+
+def _call(path, token="", payload=None, method=None, base=None, timeout=TIMEOUT, _znovu=True):
     """Zavolá bránu. Vrací (data, chyba, druh) — chyba je hotová věta pro člověka."""
     base = base or _base()
     if not base:
@@ -370,7 +401,11 @@ def _call(path, token="", payload=None, method=None, base=None, timeout=TIMEOUT)
             detail = json.loads(exc.read().decode("utf-8", "replace"))
             note = detail.get("error") or ""
         except Exception:
-            note = ""
+            detail, note = {}, ""
+        if exc.code == 410 and _znovu and isinstance(detail, dict) and detail.get("presun"):
+            novy = presun(base, str(detail["presun"]))
+            if novy:
+                return _call(path, token, payload, method, novy, timeout, _znovu=False)
         if exc.code == 401:
             return None, note or "Přihlášení vypršelo.", AUTH
         if exc.code in (502, 503, 504):
