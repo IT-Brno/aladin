@@ -212,6 +212,19 @@ def _codes(raw):
     return [c for c in data if isinstance(c, str)] if isinstance(data, list) else []
 
 
+def kanon(email):
+    """E-mail ve tvaru, podle kterého poznáme jednoho člověka: malá písmena, bez „+štítku“,
+    u Gmailu i bez teček (jan.novak+x@googlemail.com = jannovak@gmail.com)."""
+    email = (email or "").strip().lower()
+    mistni, _, domena = email.rpartition("@")
+    if not mistni:
+        return email
+    mistni = mistni.split("+", 1)[0]
+    if domena in ("gmail.com", "googlemail.com"):
+        mistni, domena = mistni.replace(".", ""), "gmail.com"
+    return f"{mistni}@{domena}"
+
+
 class Accounts:
     """Účty a přihlašovací tokeny. Bezpečné volat z více vláken (RLock)."""
 
@@ -294,6 +307,8 @@ class Accounts:
             raise ValueError("E-mail nevypadá jako e-mail.")
         if len(password or "") < 10:
             raise ValueError("Heslo musí mít aspoň 10 znaků.")
+        if self.get(email):
+            raise ValueError(f"{email}: tenhle člověk tu účet už má.")
         salt = secrets.token_bytes(16)
         with self._lock:
             try:
@@ -418,6 +433,14 @@ class Accounts:
                 "SELECT id, email, name, role, vault, claude_auth, created,"
                 " disabled, verejny FROM users WHERE email = ?",
                 ((email or "").strip().lower(),)).fetchone()
+            if not row:      # stejný člověk jinak napsaným e-mailem (tečky, +štítek)
+                k = kanon(email)
+                for r in self.db.execute(
+                        "SELECT id, email, name, role, vault, claude_auth, created,"
+                        " disabled, verejny FROM users"):
+                    if kanon(r["email"]) == k:
+                        row = r
+                        break
         return dict(row) if row else None
 
     def by_id(self, user_id):

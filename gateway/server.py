@@ -1306,6 +1306,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_pristup_predplatne(method, user)
             if route == "/gw/spotreba":
                 return self._gw_spotreba(method, user)
+            if route == "/gw/ucty":
+                return self._gw_ucty(method, user)
             # Místo na disku po lidech a zvonek s oznámeními (uloziste.py, oznameni.py).
             if route == "/gw/uloziste":
                 return self._gw_uloziste(method, user)
@@ -3159,6 +3161,18 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 out["rezim"] = rezim()
             out["needs_restart"] = proc.auth_mark != workspace.auth_mark(owner)
         return out
+
+    def _gw_ucty(self, method, user):
+        """Statistiky → Uživatelé: kdo se kdy zaregistroval a naposledy přihlásil (jen správce)."""
+        if user.get("role") != "admin":
+            return self._json({"error": "Přehled uživatelů vidí správci."}, 403)
+        if method != "GET":
+            return self._json({"error": "Jen GET."}, 405)
+        lide = [{"email": r["email"], "name": r["name"], "role": r["role"], "created": r["created"],
+                 "naposledy": r["naposledy"], "zarizeni": r["zarizeni"],
+                 "disabled": bool(r["disabled"]), "verejny": bool(r["verejny"])}
+                for r in self.accounts.prehled()]
+        return self._json({"lide": lide, "ted": time.time()})
 
     def _gw_spotreba(self, method, user):
         """Statistiky → Tým: spotřeba po lidech. Admin vidí všechny a nastavuje

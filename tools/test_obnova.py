@@ -79,3 +79,17 @@ class Google(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Dvojity(unittest.TestCase):
+    def test_stejny_clovek_jinym_zapisem_uz_ucet_ma(self):
+        from gateway.accounts import Accounts, kanon
+        import tempfile, os
+        d = tempfile.mkdtemp()
+        a = Accounts(os.path.join(d, "a.db"))
+        a.add("jan.novak@gmail.com", "heslo-heslo-1")
+        self.assertEqual(kanon("Jan.Novak+test@googlemail.com"), kanon("jannovak@gmail.com"))
+        self.assertTrue(a.get("jannovak+x@gmail.com"))
+        with self.assertRaises(ValueError):
+            a.add("j.a.n.novak+2@gmail.com", "heslo-heslo-1")
+        a.add("jiny@gmail.com", "heslo-heslo-1")

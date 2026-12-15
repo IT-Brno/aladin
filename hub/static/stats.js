@@ -606,6 +606,33 @@
     s.appendChild(list);
     box.appendChild(s);
 
+    // Správce: kdo se kdy zaregistroval a naposledy přihlásil.
+    if (admin) {
+      try {
+        const r = await fetch('/gw/ucty', {credentials: 'same-origin'});
+        const u = r.ok ? await r.json() : null;
+        if (u && u.lide && root) {
+          const kdy = (t) => t ? new Date(t * 1000).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'nikdy';
+          const novych = u.lide.filter((x) => x.created > u.ted - 7 * 86400).length;
+          const uc = section('Uživatelé a registrace',
+            `${u.lide.length} účtů, z toho ${u.lide.filter((x) => x.verejny).length} z registrace, nových za 7 dní: ${novych}. Nejnovější nahoře.`);
+          const rows = el('div', 'st-tym-rows');
+          for (const x of u.lide.slice(0, 60)) {
+            const row = el('div', 'st-tym-row');
+            const n = el('span', 'st-row-name', x.name || x.email);
+            n.title = x.email;
+            row.appendChild(n);
+            row.appendChild(el('span', 'st-tym-preslo', (x.disabled ? 'zablokovaný · ' : '') + (x.verejny ? 'registrace' : x.role)));
+            row.appendChild(el('span', 'st-tym-preslo', 'od ' + kdy(x.created)));
+            row.appendChild(el('span', 'st-tym-preslo', 'přihlášen ' + kdy(x.naposledy)));
+            rows.appendChild(row);
+          }
+          uc.appendChild(rows);
+          box.appendChild(uc);
+        }
+      } catch (_) { /* přehled je bonus, statistiky se nerozbijí */ }
+    }
+
     // Správce: kdo je jak blízko skutečnému limitu předplatného.
     const sPlan = lide.filter((r) => r.plan && r.plan.ok);
     if (admin && sPlan.length) {
