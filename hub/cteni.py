@@ -906,8 +906,8 @@ def _bloky_z(path, hotovo):
 # Veřejný odkaz ukazuje celý chat: čte se po oknech od konce k začátku, a když
 # se přepis vyčerpá, pokračuje předchozím chatem, z něhož tenhle vznikl (kompakt,
 # větev), a odkaz nabídne i všechny větve rodiny.
-OKNO_PRED = 3 * 1024 * 1024
-MAX_OKNO_PRED = 96 * 1024 * 1024
+OKNO_PRED = 24 * 1024 * 1024
+MAX_OKNO_PRED = 192 * 1024 * 1024
 
 
 def read_pred(path, konec=0, velikost=OKNO_PRED):

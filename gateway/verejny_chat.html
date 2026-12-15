@@ -240,10 +240,12 @@ async function nactiStarsi() {
     sc.scrollTop = nahore + (sc.scrollHeight - vyska);     // čtenář zůstane tam, kde byl
     if (d.zacatek > 0) z.konec = d.zacatek; else zdroje.shift();
   } catch (e) {
+    z.chyba = true;
     toast(e.message || 'Nepovedlo se načíst starší část.');
   }
   tl.disabled = false; tl.textContent = '↑ Načíst starší část chatu';
   tl.hidden = !zdroje.length;
+  if (zdroje.length && $('scroll').scrollTop < 300 && !z.chyba) setTimeout(() => { if (!nactiBezi) $('scroll').dispatchEvent(new Event('scroll')); }, 50);
 }
 $('starsiTl').onclick = nactiStarsi;
 // Při rolování k hornímu okraji se starší část dočítá sama.
