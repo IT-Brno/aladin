@@ -1904,7 +1904,10 @@ class Handler(BaseHTTPRequestHandler):
             odkaz = " Založ si ho přes „Nemáš účet?“." if registrace.zapnuto() else " Požádej správce, ať ti ho založí."
             return chyba(f"K e-mailu {email} tu žádný účet není." + odkaz)
         print(f"přihlášení přes Google: účet #{user['id']}", flush=True)
-        return self._po_hesle(user, "Google · " + self.headers.get("User-Agent", "")[:50])
+        # Bez kódu z aplikace: Google si člověka ověřil sám (heslo i jeho vlastní
+        # dvoufázové ověření), tak se to počítá za oba kroky (přání Jury 15. 12. 2026).
+        token = self.accounts.issue_token(user, "Google · " + self.headers.get("User-Agent", "")[:50], mfa=True)
+        return self._login_done(token, user)
 
     def _pozvanka(self, method):
         """Odkaz z pozvánky: nový člověk si nastaví heslo a pokračuje rovnou

@@ -3,8 +3,9 @@ Přihlášení přes Google (OpenID Connect, kód + PKCE).
 
 Google jen potvrdí, že e-mail patří tomu, kdo se přihlašuje. Účet musí na
 serveru už být (pozvánka, registrace) a hledá se podle ověřeného e-mailu;
-nový se tudy nezakládá. Ověření v telefonu (kód z aplikace) zůstává, má-li ho
-účet zapnuté — Google heslo nahrazuje, ne druhý krok.
+nový se tudy nezakládá. Kód z aplikace se po Googlu nechce: Google si člověka
+ověřil sám (heslo a jeho vlastní dvoufázové ověření), takže přihlášení přes
+Google platí za oba kroky. Kdo se přihlašuje heslem, kód zadává dál.
 
 Klíče klienta leží v `google-login.json` (0600): {"client_id", "client_secret"}.
 Bez souboru se tlačítko na přihlášení neukáže.
