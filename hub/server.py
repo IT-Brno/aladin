@@ -607,6 +607,7 @@ class Hub:
         self.clients = 0
         self.conns = set()               # otevřená okna — komu poslat hlášku
         self.last_empty_at = None
+        self.na_serveru = False          # okno odešlo na server (claude-hub.py, wait_for_page)
         self._next_id = 1
         self._lock = threading.Lock()
 
@@ -2147,6 +2148,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = account.handoff(timeout=8)
                 if action == "connect" and res.get("url"):
                     core.save_config({"server_mode": True})
+                if res.get("url"):
+                    HUB.na_serveru = True
                 return self._json(res)
             if action == "servers":
                 return self._json({"servers": account.servers()})
@@ -2160,7 +2163,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == "sdilene-otevrit":
                 # Okno přejde na server rovnou do sdíleného chatu (aktivní server se nemění).
                 rid = str(payload.get("id") or "")
-                return self._json(account.handoff_na(payload.get("server", ""), "/?relace=" + rid))
+                res = account.handoff_na(payload.get("server", ""), "/?relace=" + rid)
+                if res.get("url"):
+                    HUB.na_serveru = True
+                return self._json(res)
             if action == "spaces":
                 return self._json(account.spaces(payload.get("server") or ""))
             if action == "space":
@@ -2179,6 +2185,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(res)
             if action == "local":
                 core.save_config({"server_mode": False})
+                HUB.na_serveru = False
                 return self._json({"ok": True})
             return self._json(account.status(
                 timeout=5 if payload.get("quick") else account.TIMEOUT))

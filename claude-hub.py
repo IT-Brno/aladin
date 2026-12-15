@@ -224,6 +224,12 @@ def _window_open(proc):
     return proc is not None and proc.poll() is None
 
 
+def _okno_hlidane(proc):
+    """Dá se podle procesu poznat, že se okno zavřelo? Ne, když žádný nemáme,
+    nebo skončil hned bez chyby (okno předal už běžící appce či prohlížeči)."""
+    return proc is not None and proc.poll() not in (None, 0)
+
+
 def wait_for_page(proc=None, grace=10, startup=60):
     """Stay alive while the page is open. The page — not the browser process — is
     the signal.
@@ -244,8 +250,16 @@ def wait_for_page(proc=None, grace=10, startup=60):
         time.sleep(0.4)
         if hub.clients > 0:
             continue
-        if core.CONFIG.get("server_mode") and _window_open(proc):
-            continue
+        # Okno odešlo na server (serverový režim, nebo sdílený chat na serveru):
+        # tahle stránka se k hubu nepřipojí, ale okno je pořád otevřené a cesta
+        # zpátky na počítač vede sem. Okno appky (desktop/) často nemáme jak
+        # hlídat — druhé spuštění ho předá běžící appce a hned skončí, nebo hub
+        # pustila appka sama (proc je None). Pak hub zůstává a končí se přes
+        # ikonku v liště; dřív tu po 10 s skončil a návrat na počítač hlásil
+        # „Failed to fetch“ na všem (Ema, 15. 12. 2026).
+        if core.CONFIG.get("server_mode") or getattr(hub, "na_serveru", False):
+            if _window_open(proc) or not _okno_hlidane(proc):
+                continue
         if hub.last_empty_at is None:
             # Stránka se ještě nepřipojila. V serverovém režimu to nevadí —
             # okno šlo rovnou na bránu —, jinak je to okno, které nenaběhlo.
