@@ -1575,8 +1575,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if action == "overit":
                 result = {"kod": whatsapp.zacit_overeni(user, form.get("telefon"))}
-            elif action == "spravce":
-                result = {"telefon": whatsapp.ulozit_cislo_spravce(user, form.get("telefon"))}
+            elif action == "muj-telefon":
+                result = {"telefon": whatsapp.ulozit_cislo(user, form.get("telefon"))}
             elif action == "spravce-pridat":
                 result = {"telefon": whatsapp.pridat_spravce(user, slug, form.get("telefon"), form.get("jmeno"))}
             elif action == "spravce-odebrat":

@@ -320,6 +320,30 @@
   /* WhatsApp firmy (gateway/whatsapp.py, wa_provoz.py): každý si ověří své číslo
      kódem; generál firmy spáruje číslo bota (QR), nastaví volby, skupiny a
      blokace. Rozhoduje brána — tady se jen kreslí a posílá. */
+  function telefonUctu(cislo, poUlozeni) {
+    const box = el('div');
+    const row = el('div', 'set-row');
+    const tel = el('input', 'set-input');
+    tel.placeholder = 'Telefonní číslo, např. +420 777 123 456';
+    tel.value = cislo ? '+' + cislo : '';
+    const b = el('button', 'btn primary', 'Uložit');
+    b.onclick = async () => {
+      const r = await fetch('/gw/whatsapp', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
+        body: JSON.stringify({akce: 'muj-telefon', telefon: tel.value.trim()}),
+      });
+      const data = await r.json().catch(() => ({}));
+      io.toast(r.ok ? 'Číslo je uložené.' : data.error || 'Server teď neodpovídá, zkus to za chvíli.');
+      if (r.ok && poUlozeni) await poUlozeni();
+    };
+    row.append(tel, b);
+    box.append(row, el('div', 'set-note',
+      'Podle čísla tě bot na WhatsAppu pozná a soukromě ti odpoví i z Obsidianu, který smíš vidět. ' +
+      'Zkontroluj ho: kdo to číslo drží, dostane totéž.'));
+    return box;
+  }
+
   function whatsapp() {
     const box = section('WhatsApp',
       'Firma má jedno číslo bota. Na nové číslo nebo skupinu se nejdřív zeptá generála firmy, odpoví se jen ano nebo ne. ' +
@@ -359,52 +383,11 @@
       return row;
     };
     let timer = null;
-    let kod = '';                       // zůstává na obrazovce, bublina zmizí dřív, než se dá opsat
-
     function moje(d) {
       const sec = el('div');
       sec.appendChild(el('div', 'set-title', 'Moje číslo'));
       const m = d.moje || {};
-      if (m.overeno) {
-        const row = el('div', 'set-row');
-        row.append(el('span', null, '+' + m.telefon + ' je ověřené'), el('small', null, 'bot tě pozná a odpovídá ti'));
-        const b = el('button', 'btn ghost', 'Odpojit');
-        b.onclick = () => run({akce: 'zrusit-moje'}, 'Číslo je odpojené.');
-        row.appendChild(b);
-        sec.appendChild(row);
-        return sec;
-      }
-      if (!d.boty.length) {
-        sec.appendChild(el('div', 'set-note', 'Žádná z tvých firem zatím nemá číslo bota.'));
-        return sec;
-      }
-      const row = el('div', 'set-row');
-      const tel = input('Tvé číslo, např. +420 777 123 456');
-      if (Object.values(d.prehled || {}).length) {
-        // Generals are signed in already, no code round trip needed.
-        const s = el('button', 'btn primary', 'Uložit číslo');
-        s.onclick = () => run({akce: 'spravce', telefon: tel.value.trim()}, 'Uloženo, žádosti ti bot pošle na WhatsApp.');
-        row.append(tel, s);
-        sec.append(row, el('div', 'set-note',
-          'Kdo botovi napíše poprvé, na toho se bot zeptá tebe. Odpovíš ano nebo ne.'));
-        return sec;
-      }
-      const b = el('button', 'btn primary', 'Získat kód');
-      b.onclick = async () => {
-        const out = await run({akce: 'overit', telefon: tel.value.trim()});
-        if (out && out.kod) { kod = out.kod; await kresli(); }
-      };
-      row.append(tel, b);
-      sec.appendChild(row);
-      if (kod && m.ceka) {
-        const k = el('div', 'set-title', '/kod ' + kod);
-        k.style.userSelect = 'all';
-        sec.appendChild(k);
-      }
-      const bots = d.boty.map((x) => x.nazev + ': +' + x.telefon).join(' · ');
-      sec.appendChild(el('div', 'set-note',
-        (m.ceka ? 'Kód čeká na odeslání (platí 10 minut). ' : '') +
-        'Kód pošli z tohoto čísla botovi (' + bots + ') ve tvaru /kod 123456.'));
+      sec.appendChild(telefonUctu(m.telefon, kresli));
       return sec;
     }
 
@@ -2205,6 +2188,13 @@
     box.appendChild(body);
     // Na serveru je účet a předplatné uvnitř bloku Claude (predplatne.js); na počítači samostatně.
     if (!naServeru) box.appendChild(claudeUcet());
+    else {
+      const telefon = el('div');
+      box.appendChild(telefon);
+      fetch('/gw/whatsapp', {credentials: 'same-origin'}).then((r) => r.json()).then((d) => {
+        telefon.append(el('div', 'set-title', 'Telefon (WhatsApp)'), telefonUctu((d.moje || {}).telefon));
+      }).catch(() => {});
+    }
 
     function busy(text) {
       body.textContent = '';

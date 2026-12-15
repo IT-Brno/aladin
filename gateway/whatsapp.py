@@ -274,21 +274,30 @@ def ucet_podle_cisla(tel, slug):
 
 
 # ── správce a lidé, které pustil ─────────────────────────────────────────────
-def ulozit_cislo_spravce(user, tel):
-    """Generál si své číslo ukládá bez kódu: je přihlášený v hubu a jde o jeho firmu."""
+def ulozit_cislo(user, tel):
+    """Telefon v nastavení účtu, bez ověřovacího kódu: podle něj bot pozná, kdo píše, a co smí vidět.
+    Zapsat jde jen vlastní účet; prázdné číslo propojení zruší."""
+    uid = str(int(user["id"]))
+    if not str(tel or "").strip():
+        with _locked():
+            data = _load()
+            data["propojeni"].pop(uid, None)
+            _save(data)
+        zaznam("propojeni-zruseno", "", user.get("email", ""))
+        return ""
     tel = telefon(tel)
     if not tel:
         raise ValueError("To není telefonní číslo (předvolba a číslice).")
-    if not any(firmy.role(user, s) == "kapitan" for s in firmy.slugs()):
-        raise PermissionError("Bez kódu si číslo uloží jen generál firmy.")
-    uid = str(int(user["id"]))
     with _locked():
         data = _load()
         if any(e.get("telefon") == tel and e.get("overeno") and u != uid for u, e in data["propojeni"].items()):
-            raise ValueError("Tohle číslo už je spojené s jiným účtem.")
+            raise ValueError("Tohle číslo už má v nastavení jiný účet.")
         data["propojeni"][uid] = {"telefon": tel, "overeno": int(time.time())}
+        for cast in ("povoleni", "zadosti"):
+            for lide in data[cast].values():
+                lide.pop(tel, None)
         _save(data)
-    zaznam("cislo-spravce", "", user.get("email", ""))
+    zaznam("cislo-ulozeno", "", user.get("email", ""))
     return tel
 
 

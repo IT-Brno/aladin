@@ -1,0 +1,126 @@
+"""
+Čtení Obsidianu pro soukromý chat na WhatsAppu.
+
+Brána sestaví seznam poznámek, které ten člověk smí vidět (stejná pravidla jako
+v jeho prostoru), a `claude -p` k nim dostane jen tyhle tři nástroje. Skript
+spuštěný jako MCP server umí číst výhradně soubory ze seznamu, takže ani
+podstrčený pokyn nedostane nic navíc.
+"""
+import json
+import os
+import sys
+import unicodedata
+
+MAX_CTENI = 60_000
+MAX_VELIKOST = 512 * 1024
+
+
+def povolene(user):
+    """{"<obsidian>/<cesta>.md": skutečná cesta} — jen co účet smí číst."""
+    from . import firmy, poznamky, shared, workspace
+
+    out = {}
+
+    def projit(popis, koren, smi):
+        koren = os.path.realpath(koren)
+        for slozka, podslozky, soubory in os.walk(koren):     # neprochází odkazy
+            podslozky[:] = [d for d in podslozky if not d.startswith(".")]
+            for jmeno in soubory:
+                cesta = os.path.join(slozka, jmeno)
+                if jmeno.startswith(".") or not jmeno.lower().endswith(".md") or os.path.islink(cesta):
+                    continue
+                if os.path.realpath(cesta) != cesta or os.path.getsize(cesta) > MAX_VELIKOST:
+                    continue
+                rel = os.path.relpath(cesta, koren).replace(os.sep, "/")
+                if smi(rel):
+                    out[f"{popis}/{rel}"] = cesta
+
+    projit("osobní", os.path.join(workspace.home_for(user), "Obsidian"), lambda rel: True)
+    for f in firmy.firmy_for(user):
+        slug = f["zkratka"]
+        skryte = poznamky.hidden_for(user, firma=slug)
+
+        def smi(rel, slug=slug, skryte=skryte):
+            if any(rel == h or rel.startswith(h + "/") for h in skryte):
+                return False
+            return poznamky.allowed_path(user, rel, slug)
+
+        projit(f"firma {f['nazev']}".replace("/", "-"), f["cesta"], smi)
+    for v in shared.vaults_for(user):
+        projit(f"sdílený {v['slug']}", shared.vault_dir(v["slug"]), lambda rel: True)
+    return out
+
+
+# ── MCP server (stdio) ───────────────────────────────────────────────────────
+def _bez_hacku(text):
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))
+
+
+def _cti(cesta):
+    with open(cesta, encoding="utf-8", errors="replace") as fh:
+        return fh.read(MAX_CTENI)
+
+
+def nastroj(soubory, jmeno, args):
+    if jmeno == "seznam":
+        cast = _bez_hacku(str(args.get("cast") or ""))
+        nazvy = sorted(n for n in soubory if cast in _bez_hacku(n))
+        return "\n".join(nazvy[:800]) or "Nic."
+    if jmeno == "hledat":
+        slova = _bez_hacku(str(args.get("dotaz") or "")).split()
+        if not slova:
+            return "Chybí dotaz."
+        nalezy = []
+        for nazev, cesta in soubory.items():
+            try:
+                text = _cti(cesta)
+            except OSError:
+                continue
+            kde = _bez_hacku(nazev + "\n" + text)
+            shod = sum(s in kde for s in slova)
+            if shod:
+                i = max(_bez_hacku(text).find(slova[0]), 0)
+                nalezy.append((-shod, nazev, " ".join(text[max(i - 80, 0):i + 240].split())))
+        return "\n\n".join(f"{n}\n{u}" for _, n, u in sorted(nalezy)[:15]) or "Nic nenalezeno."
+    if jmeno == "cti":
+        cesta = soubory.get(str(args.get("cesta") or ""))
+        return _cti(cesta) if cesta else "Taková poznámka není."
+    return "Neznámý nástroj."
+
+
+def _schema(jmeno, popis, pole):
+    return {"name": jmeno, "description": popis,
+            "inputSchema": {"type": "object", "properties": {pole: {"type": "string"}}}}
+
+
+NASTROJE = [_schema("hledat", "Najde poznámky podle slov; vrátí cesty a úryvky.", "dotaz"),
+            _schema("cti", "Přečte poznámku podle cesty z hledat nebo seznam.", "cesta"),
+            _schema("seznam", "Vypíše cesty poznámek, volitelně jen ty obsahující `cast`.", "cast")]
+
+
+def main(manifest):
+    with open(manifest, encoding="utf-8") as fh:
+        soubory = json.load(fh)
+    for radek in sys.stdin:
+        try:
+            zprava = json.loads(radek)
+        except ValueError:
+            continue
+        mid, metoda, params = zprava.get("id"), zprava.get("method"), zprava.get("params") or {}
+        if mid is None:
+            continue
+        if metoda == "initialize":
+            vysledek = {"protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                        "capabilities": {"tools": {}}, "serverInfo": {"name": "poznamky", "version": "1"}}
+        elif metoda == "tools/list":
+            vysledek = {"tools": NASTROJE}
+        elif metoda == "tools/call":
+            text = nastroj(soubory, params.get("name"), params.get("arguments") or {})
+            vysledek = {"content": [{"type": "text", "text": text}]}
+        else:
+            vysledek = {}
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": vysledek}), flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -38,8 +38,9 @@ class Provoz(base.Zaklad):
     def setUp(self):
         super().setUp()
         self._zeptat, self._nazev = wp._zeptat_se, wp._nazev_firmy
+        self._povolene, wp.wa_poznamky.povolene = wp.wa_poznamky.povolene, lambda user: {}
         self.dotazy = []
-        wp._zeptat_se = lambda slug, system, hist, text: (self.dotazy.append((system, hist, text)) or "Odpověď.")
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
         wp._nazev_firmy = lambda slug: "Firma A"
         wp._HISTORIE.clear()
         wp._STAV.clear()
@@ -49,6 +50,7 @@ class Provoz(base.Zaklad):
 
     def tearDown(self):
         wp._zeptat_se, wp._nazev_firmy = self._zeptat, self._nazev
+        wp.wa_poznamky.povolene = self._povolene
         super().tearDown()
 
     def texty(self, out):
@@ -88,17 +90,27 @@ class Provoz(base.Zaklad):
         wp.udalost("a", dm("420777555555", "/spravce +420777666666"))  # only the general adds admins
         self.assertNotIn("420777666666", wa.dalsi_spravci("a"))
 
-    def test_general_ulozi_cislo_bez_kodu_clen_ne(self):
-        self.assertEqual(wa.ulozit_cislo_spravce(KAPITAN, "+420 777 000 010"), "420777000010")
-        with self.assertRaises(PermissionError):
-            wa.ulozit_cislo_spravce(base.CLEN, "420777000011")
+    def test_cislo_v_uctu_bez_kodu_a_jedno_cislo_jeden_ucet(self):
+        self.assertEqual(wa.ulozit_cislo(base.CLEN, "+420 777 000 010"), "420777000010")
+        self.assertEqual(wa.ucet_podle_cisla("420777000010", "a")["id"], base.CLEN["id"])
+        with self.assertRaises(ValueError):
+            wa.ulozit_cislo(KAPITAN, "420777000010")
+        wa.ulozit_cislo(base.CLEN, "")
+        self.assertIsNone(wa.ucet_podle_cisla("420777000010", "a"))
+
+    def test_poznamky_jen_pro_soukromy_chat_s_uctem(self):
+        wp.udalost("a", dm(TEL_C, "co víme o klientovi?"))
+        self.assertIn("Obsidianu", self.dotazy[-1][0])
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        wp.udalost("a", sk(TEL_C, "co víme?"))
+        self.assertNotIn("Obsidianu", self.dotazy[-1][0].split("bez přístupu")[0].split("Pravidla")[0])
 
     def test_clovek_z_firmy_dostane_odpoved_a_pamet(self):
         self.assertEqual(self.texty(wp.udalost("a", dm(TEL_C, "ahoj"))), ["Odpověď."])
         wp.udalost("a", dm(TEL_C, "a ještě"))
         self.assertEqual(self.dotazy[1][1], [("Ty", "ahoj"), ("Asistent", "Odpověď.")])
         self.assertIn("soukromě", self.dotazy[0][0])
-        self.assertIn("Nemáš žádné nástroje", self.dotazy[0][0])
+        self.assertIn("umíš jen číst", self.dotazy[0][0])
 
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
