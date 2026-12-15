@@ -242,6 +242,15 @@ def _skupina_zapomenout(slug, jid):
             _skupiny_ulozit(slug, data)
 
 
+SMAZAT = re.compile(r"(prosím\s+)?(smaž|smazat|smaž to|smaž ji|smaž tu zprávu|smaž anketu|vymaž to|delete)(\s+prosím)?[.!\s]*",
+                    re.I)
+
+
+def _smazat_prikaz(ev, text):
+    """„smaž“ napsané jako odpověď na vlastní zprávu bota."""
+    return bool(ev.get("citovano_id") and ev.get("citovano_botovo") and SMAZAT.fullmatch(text.strip()))
+
+
 def _s_citaci(ev, text):
     """Zpráva ve skupině i s tím, na kterou odpovídá."""
     c = ev.get("citovano")
@@ -469,7 +478,7 @@ def _pozadat_skupinu(slug, jid, nazev, out):
 def udalost(slug, ev):
     """Zpracuje událost z bridge. Vrací {"odpovedi": [{"komu", "text", "citovat"}],
     "opustit": jid | ""}. Bridge nic dalšího nerozhoduje."""
-    out = {"odpovedi": [], "opustit": ""}
+    out = {"odpovedi": [], "opustit": "", "smazat": []}
     if not whatsapp.cislo_firmy(slug):
         return out
     if ev.get("druh") == "pridan":
@@ -521,6 +530,9 @@ def udalost(slug, ev):
         if time.time() - _LIMIT_OZNAMENO.get(klic, 0) > 3600:
             _LIMIT_OZNAMENO[klic] = time.time()
             odpovez("Dnes jsem toho zvládl hodně, zkus to prosím později.", citovat=True)
+    elif akce in ("clovek", "skupina") and text and _smazat_prikaz(ev, text):
+        # „smaž“ jako odpověď na zprávu bota: bot smaže svou zprávu (i anketu), nikoho se neptá
+        out["smazat"].append({"komu": komu, "id": str(ev["citovano_id"])})
     elif akce in ("clovek", "skupina") and text:
         skupina = akce == "skupina"
         klic = ev.get("skupina") if skupina else (

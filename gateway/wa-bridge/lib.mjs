@@ -61,9 +61,9 @@ export function quotedOf(m, names = new Map()) {
   const text = String(
     q.conversation || q.extendedTextMessage?.text || q.imageMessage?.caption ||
     q.videoMessage?.caption || q.documentMessage?.caption || '').trim()
-  if (!text) return null
   const d = digitsOf(ctx.participant)
-  return { od: names.get(d) || '', text: text.slice(0, 1500) }
+  if (!text && !ctx.stanzaId) return null
+  return { od: names.get(d) || '', text: text.slice(0, 1500), id: String(ctx.stanzaId || '') }
 }
 
 // "@4091463… adam se ba neco ptal" -> mentions of the bot vanish, mentions of other people
@@ -116,6 +116,12 @@ export function buildEvent(m, botIds, names = new Map()) {
     ev.text = stripMention(cleanMentions(text, m, botIds, names))
     const q = quotedOf(m, names)
     if (q) ev.citovano = q
+  }
+  // Reply to one of the bot's own messages (the gateway may delete it on "smaž").
+  const ctx = contextOf(m)
+  if (ctx.stanzaId && ctx.participant && addressedToBot(m, botIds).odpoved_botovi) {
+    ev.citovano_id = String(ctx.stanzaId)
+    ev.citovano_botovo = true
   }
   return ev
 }

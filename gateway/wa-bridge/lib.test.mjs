@@ -66,5 +66,15 @@ test('group message carries the quoted text and names mentioned people', () => {
   }
   const ev = buildEvent(m, BOT, names)
   assert.equal(ev.text, 'Toto myslim a @Adam Uher')
-  assert.deepEqual(ev.citovano, { od: 'Adam Uher', text: 'Aladine mame tu nejaky nehovoty tasky ?' })
+  assert.deepEqual(ev.citovano, { od: 'Adam Uher', text: 'Aladine mame tu nejaky nehovoty tasky ?', id: '' })
+})
+
+test('reply to a bot message carries its id so the bot can delete it', () => {
+  const m = { key: { remoteJid: '1@g.us', participant: '420777123456@s.whatsapp.net' }, pushName: 'Jiří',
+    message: { extendedTextMessage: { text: 'smaž to',
+      contextInfo: { stanzaId: 'ABC123', participant: BOT[0], quotedMessage: { pollCreationMessage: { name: 'Kdy sraz?' } } } } } }
+  const ev = buildEvent(m, BOT)
+  assert.equal(ev.citovano_id, 'ABC123')
+  assert.equal(ev.citovano_botovo, true)
+  assert.equal(ev.odpoved_botovi, true)
 })

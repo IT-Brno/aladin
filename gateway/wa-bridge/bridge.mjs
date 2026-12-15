@@ -109,6 +109,10 @@ async function onMessage(slug, s, m) {
       await s.sock.readMessages([m.key]).catch(() => {})
       await deliver(slug, s.sock, out.odpovedi, m)
     }
+    for (const d of out.smazat || []) { // delete the bot's own message (people reply "smaž" to it)
+      await s.sock.sendMessage(d.komu, { delete: { remoteJid: d.komu, fromMe: true, id: d.id } })
+        .catch((e) => log('smazat', e.message))
+    }
     if (out.opustit) {
       log(`[${slug}] opouštím skupinu ${out.opustit}`)
       await s.sock.groupLeave(out.opustit).catch((e) => log('groupLeave', e.message))

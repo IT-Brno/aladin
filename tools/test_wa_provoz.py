@@ -152,6 +152,15 @@ class Provoz(base.Zaklad):
         self.assertEqual(ankety, [{"otazka": "Kdy sraz?", "moznosti": ["Pondělí", "Úterý", "Středa"], "vice": False}])
         self.assertEqual(wp._ankety("[[anketa: jen | jedna]]"), ("", []))   # aspoň 2 možnosti
 
+    def test_smaz_jako_odpoved_na_zpravu_bota(self):
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        n = len(self.dotazy)
+        out = wp.udalost("a", sk(TEL_C, "smaž to") | {"odpoved_botovi": True, "citovano_id": "ABC123", "citovano_botovo": True})
+        self.assertEqual(out["smazat"], [{"komu": GRP, "id": "ABC123"}])
+        self.assertEqual(len(self.dotazy), n)                    # Claude se neptal
+        out = wp.udalost("a", sk(TEL_C, "smaž to") | {"odpoved_botovi": True})
+        self.assertEqual(out["smazat"], [])                       # bez citované zprávy bota nic
+
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
         wp.udalost("a", dm(TEL_C, "/nova"))
