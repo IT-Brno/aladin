@@ -8,10 +8,13 @@ Veřejná registrace: kdokoli si na /registrace založí účet sám.
 * v nabídkách „s kým sdílet“ nevidí nikoho a tým nevidí jeho
   (shared.people, Nastavení → Přístup); přístup „všichni na serveru“ na něj
   neplatí (accounts.access_detail),
-* Claude jede na klíči API brány (`central`) — **ne** na předplatném týmu:
-  předplatné Claude patří jednomu člověku a dělit ho s cizími lidmi
-  podmínky Anthropicu nedovolují. Klíč API se platí po tokenech, proto má
-  každý účet týdenní limit se stopkou (gateway/spotreba.py),
+* Claude jede na zkoušku na klíči API brány (`central`) — **ne** na
+  předplatném týmu: předplatné Claude patří jednomu člověku a dělit ho
+  s cizími lidmi podmínky Anthropicu nedovolují. Klíč API se platí po
+  tokenech, proto má každý účet zkušební týdenní limit se stopkou
+  (gateway/spotreba.py). Kdo chce víc, připojí si vlastní předplatné
+  (průvodce, Nastavení → Účet → Claude) — pak jede na něm a stopka pro něj
+  neplatí (`stopka`),
 * prostor má stejné stropy paměti jako ostatní (gateway/isolation.py).
 
 Postup: jméno + e-mail + souhlas → účet bez známého hesla → e-mail s odkazem
@@ -122,6 +125,29 @@ def uklid(accounts, now=None):
     return pryc
 
 
+def stopka(out, user):
+    """Stopka pro prostor (`/gw/spotreba/stopka`) u účtu z registrace.
+
+    Zkušební limit hlídá jen klíč API brány: kdo si připojil vlastní
+    předplatné Claude, jede na něm a stopka pro něj neplatí. Kdo limit
+    vyčerpal, dostane místo „počkej“ nabídku předplatné připojit
+    (`pripojit` — hub otevře Nastavení → Účet → Claude)."""
+    from . import shared, workspace
+    if not shared.verejny(user) or not isinstance(out, dict):
+        return out
+    if workspace.claude_state(user)["mode"] == "predplatne":
+        return {**out, "stopka": None, "vlastni_predplatne": True}
+    st = out.get("stopka")
+    if isinstance(st, dict) and st.get("text"):
+        kdy = st.get("kdy") or ""
+        st = {**st, "pripojit": True,
+              "text": "Zkušební týdenní limit Aladina je vyčerpaný. Připoj si svoje předplatné Claude "
+                      "(Pro nebo Max) v Nastavení → Účet → Claude a pokračuj hned, bez limitu"
+                      + (f" — nebo počkej, limit se uvolní {kdy}." if kdy else ".")}
+        out = {**out, "stopka": st}
+    return out
+
+
 def _texty(odkaz, server, email, jmeno, uz_ma=False):
     import html as _h
     e = _h.escape
@@ -143,7 +169,8 @@ def _texty(odkaz, server, email, jmeno, uz_ma=False):
                 f"1. Otevři odkaz a nastav si heslo:\n{odkaz}\n\n"
                 "2. Pak si v mobilu zapneš ověření kódem (Google Authenticator, Microsoft "
                 "Authenticator nebo na iPhonu aplikace Hesla).\n\n"
-                "3. Aladin tě provede nastavením a krátkou prohlídkou.\n\n"
+                "3. Aladin tě provede nastavením a krátkou prohlídkou. Na zkoušku máš týdenní limit; "
+                "bez limitu pojedeš, když si připojíš svoje předplatné Claude (Pro nebo Max).\n\n"
                 f"Přihlašuješ se e-mailem {email}. Odkaz platí 7 dní. Když ses neregistroval(a), "
                 "nic nedělej — účet bez hesla se za pár dní sám smaže.\n\nAladin")
         telo = (f"<p style=\"margin:0 0 16px\">{e(oslovení)} díky za registraci do Aladina na "
@@ -247,7 +274,8 @@ def page(error="", hotovo=False, form=None, podminky="/ochrana-soukromi"):
 </div>"""
     return f"""<form class=card method=post action="/registrace">
 <h1>Založit účet</h1>
-<p class=sub>Aladin je pracovní prostor s Claudem. Účet je zdarma, s týdenním limitem.</p>
+<p class=sub>Aladin je pracovní prostor s Claudem. Účet je zdarma, na zkoušku s týdenním limitem —
+bez limitu pojedeš, když si připojíš svoje předplatné Claude.</p>
 <label>Jméno</label>
 <input name=jmeno autocomplete=name maxlength=80 required value="{e(str(form.get('jmeno') or ''))}" autofocus>
 <label>E-mail</label>

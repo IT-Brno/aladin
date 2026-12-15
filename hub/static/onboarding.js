@@ -39,9 +39,15 @@
      (prostor je má), zato se hodí stažení appky, rozšíření a telefonu. Na konci
      začne prohlídka Aladina (prohlidka.js). */
   const STEPS_PROSTOR = ['vitej', 'funkce', 'propojeni', 'vzhled', 'stazeni', 'hotovo'];
+  // Účet z veřejné registrace jede na zkoušku s limitem — hned po uvítání
+  // nabídka vlastního předplatného Claude.
+  const STEPS_VEREJNY = ['vitej', 'claude', 'funkce', 'propojeni', 'vzhled', 'stazeni', 'hotovo'];
 
   function steps() {
-    if (chosen.prostor) return STEPS_PROSTOR;
+    if (chosen.prostor) {
+      const u = (state.config && state.config.gateway_user) || {};
+      return u.verejny ? STEPS_VEREJNY : STEPS_PROSTOR;
+    }
     if (chosen.place === 'server') return STEPS_SERVER;
     const f = chosen.funkce;
     const s = ['vitej', 'funkce', 'pocitac', 'propojeni', 'vzhled'];
@@ -52,7 +58,7 @@
     return s;
   }
   // Kroky, které jdou přeskočit jednotlivě (nic se v nich neuloží).
-  const PRESKOCITELNE = new Set(['funkce', 'pocitac', 'propojeni', 'vzhled', 'projekty', 'pamet', 'zaloha', 'stazeni']);
+  const PRESKOCITELNE = new Set(['funkce', 'pocitac', 'propojeni', 'vzhled', 'projekty', 'pamet', 'zaloha', 'stazeni', 'claude']);
 
   /* ── kostra ─────────────────────────────────────────────────────────────── */
   function el(tag, cls, text) {
@@ -143,7 +149,7 @@
     next.disabled = false;
     next.onclick = goNext;             // krok `server` si ho přebije svým
     next.textContent = step === steps().length - 1 ? 'Začít' : 'Dál';
-    ({vitej, funkce, pocitac, propojeni, vzhled, projekty, pamet, zaloha, hotovo, server, stazeni})[steps()[step]](box);
+    ({vitej, funkce, pocitac, propojeni, vzhled, projekty, pamet, zaloha, hotovo, server, stazeni, claude})[steps()[step]](box);
   }
 
   function head(title, sub) {
@@ -164,7 +170,7 @@
       list.appendChild(el('li', 'ok', 'chaty, soubory a poznámky máš na serveru — dostaneš se k nim z počítače i z telefonu'));
       list.appendChild(el('li', 'ok', 'Claude umí pracovat s tvými službami (Google, kalendář…), když mu je připojíš'));
       if (u.verejny) {
-        list.appendChild(el('li', 'ok', 'účet je zdarma s týdenním limitem; kolik ti zbývá, uvidíš ve Statistikách (menu vpravo nahoře)'));
+        list.appendChild(el('li', 'ok', 'na zkoušku zdarma s týdenním limitem — bez limitu pojedeš na svém předplatném Claude (další krok)'));
       }
       box.appendChild(list);
       box.appendChild(el('p', 'onb-lead', 'Za minutku nastavíš, co potřebuješ, a pak tě Aladin krátce provede. ' +
@@ -511,6 +517,32 @@
       list.appendChild(row);
     }
     box.appendChild(list);
+  }
+
+  /* Na čem Claude pojede (jen účet z registrace): zkušební limit na klíči
+     serveru, nebo vlastní předplatné Claude. Připojení je stejné jako
+     v Nastavení → Účet → Claude (predplatne.js, serverBlock). */
+  function claude(box) {
+    head('Na čem Claude pojede', 'Zkoušet můžeš hned. Na víc práce si připoj svoje předplatné.');
+    const tiles = el('div', 'onb-funkce');
+    const t1 = el('div', 'onb-fce');
+    const c1 = el('span', 'onb-fce-t');
+    c1.append(el('b', null, 'Zkušební limit — hned, zdarma'),
+              el('small', null, 'Claude jede na účtu serveru s týdenním limitem. Kolik ti zbývá, uvidíš ve Statistikách.'));
+    t1.appendChild(c1);
+    const t2 = el('div', 'onb-fce on');
+    const c2 = el('span', 'onb-fce-t');
+    c2.append(el('b', null, 'Tvoje předplatné Claude — bez limitu Aladina'),
+              el('small', null, 'Máš Claude Pro nebo Max? Připoj ho níž: otevře se přihlášení Claude, klikneš na ' +
+                 'Authorize a vložíš kód. Claude pak v Aladinovi jede na tvém předplatném.'));
+    t2.appendChild(c2);
+    tiles.append(t1, t2);
+    box.appendChild(tiles);
+    if (global.HubPredplatne && global.HubPredplatne.serverBlock) {
+      box.appendChild(global.HubPredplatne.serverBlock({...io, state}));
+    }
+    box.appendChild(el('div', 'onb-note', 'Předplatné nemáš nebo ho připojíš později? Klikni na Dál — ' +
+      'připojit ho jde kdykoli v Nastavení → Účet → Claude.'));
   }
 
   /* Aplikace do počítače, rozšíření a telefon (stazeni.js) — nic z toho není potřeba. */

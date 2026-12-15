@@ -137,6 +137,25 @@ class Registrace(unittest.TestCase):
         self.assertEqual(registrace.uklid(self.a, now=time.time() + 30 * 86400), [])
         self.assertTrue(self.a.verify("novy@seznam.cz", "nove-heslo-12345"))
 
+    def test_stopka_zkusebni_limit_a_vlastni_predplatne(self):
+        from gateway import workspace
+        self.reg()
+        u = self.a.get("novy@seznam.cz")
+        clen = self.a.get("clen@firma.cz")
+        out = {"radek": {"x": 1}, "stopka": {"do": 1, "kdy": "v pondělí", "text": "Správce ti nastavil…"}}
+        with mock.patch.object(workspace, "claude_state", return_value={"mode": "api"}):
+            st = registrace.stopka(out, u)["stopka"]
+            self.assertTrue(st["pripojit"])
+            self.assertIn("předplatné Claude", st["text"])
+            self.assertIn("v pondělí", st["text"])
+            self.assertEqual(registrace.stopka(out, clen), out)        # tým beze změny
+            self.assertEqual(registrace.stopka({"stopka": None}, u), {"stopka": None})
+        with mock.patch.object(workspace, "claude_state", return_value={"mode": "predplatne"}):
+            vlastni = registrace.stopka(out, u)
+            self.assertIsNone(vlastni["stopka"])
+            self.assertTrue(vlastni["vlastni_predplatne"])
+            self.assertEqual(registrace.stopka(out, clen)["stopka"], out["stopka"])
+
     def test_stranka(self):
         self.assertIn('action="/registrace"', registrace.page())
         registrace.uloz(zapnuto=False)

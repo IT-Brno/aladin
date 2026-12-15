@@ -7499,6 +7499,11 @@ async function main() {
   $('btn-settings').onclick = () => HubSettings.open({...hubIO(), state: STATE});
   $('btn-stats').onclick = () => HubStats.open(hubIO());
   $('btn-stazeni').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'stazeni'});
+  // Zkušební limit vyčerpaný (stopka s `pripojit`): Nastavení → Účet, kde se
+  // připojí vlastní předplatné Claude (predplatne.js, serverBlock).
+  document.addEventListener('hub-pripojit-predplatne', () => {
+    if (!document.querySelector('.set-modal')) HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
+  });
   $('btn-menu').onclick = (ev) => topbarMenu(ev.currentTarget);
   $('btn-home').onclick = goHome;
   setInterval(renderGreeting, 5 * 60 * 1000);

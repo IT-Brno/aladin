@@ -927,8 +927,13 @@
     function draw(st) {
       body.textContent = '';
       body.className = '';
+      // Účet z veřejné registrace nejede na firemním účtu, ale na zkušebním limitu.
+      const gu = (io.state && io.state.config && io.state.config.gateway_user) || {};
+      const popis = st.mode === 'api' && gu.verejny
+        ? 'Claude v prostoru jede na zkušebním týdenním limitu Aladina. Bez limitu pojedeš na svém předplatném — přidej ho níž.'
+        : MODES[st.mode];
       body.appendChild(el('div', st.mode === 'zadne' ? 'set-warn' : 'set-ok',
-        (st.mode === 'zadne' ? '! ' : '✓ ') + MODES[st.mode]));
+        (st.mode === 'zadne' ? '! ' : '✓ ') + popis));
       const vic = Array.isArray(st.predplatna);
       if (st.mode === 'predplatne' && st.expires && !vic) {
         body.appendChild(el('div', 'set-note',

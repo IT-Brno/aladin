@@ -3162,7 +3162,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if self.command == "POST":
             self._read_form()
         from . import spotreba
-        return self._json(spotreba.stopka_pro(self.accounts.list(), user))
+        return self._json(registrace.stopka(spotreba.stopka_pro(self.accounts.list(), user), user))
 
     def _gw_uloziste(self, method, user):
         """Nastavení → Úložiště: kolik kdo zabírá a čím, limity, úklid. Každý

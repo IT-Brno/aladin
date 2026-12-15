@@ -1239,6 +1239,8 @@
       const stop = io.stopka && io.stopka();
       if (stop && !codePrompt && !tab.ceka && !askingNow && !/^\s*[\/!]/.test(body) && !dialogDole()) {
         if (io.notice) io.notice(stop.text);
+        // Zkušební limit z registrace: rovnou nabídnout vlastní předplatné.
+        if (stop.pripojit) document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne'));
         return;
       }
       autoPredOdeslanim(input.value);
