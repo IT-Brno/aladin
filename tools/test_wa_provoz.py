@@ -146,6 +146,12 @@ class Provoz(base.Zaklad):
         self.assertGreater(len(hist), 100)                       # dřív jen 40 zpráv
         self.assertIn("celou dosavadní konverzaci", system)
 
+    def test_anketa_z_odpovedi_se_posle_jako_hlasovani(self):
+        text, ankety = wp._ankety("Hlasujte:\n[[anketa: Kdy sraz? | Pondělí | Úterý | Středa]]")
+        self.assertEqual(text, "Hlasujte:")
+        self.assertEqual(ankety, [{"otazka": "Kdy sraz?", "moznosti": ["Pondělí", "Úterý", "Středa"], "vice": False}])
+        self.assertEqual(wp._ankety("[[anketa: jen | jedna]]"), ("", []))   # aspoň 2 možnosti
+
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
         wp.udalost("a", dm(TEL_C, "/nova"))

@@ -68,6 +68,11 @@ async function pushState(slug, s) {
 
 async function deliver(slug, sock, replies, incoming) {
   for (const r of replies) {
+    if (r.anketa) { // WhatsApp poll: the people vote right in the chat
+      await sock.sendMessage(r.komu, { poll: { name: r.anketa.otazka, values: r.anketa.moznosti,
+        selectableCount: r.anketa.vice ? 0 : 1 } }).catch((e) => log('anketa', e.message))
+      continue
+    }
     const parts = chunk(r.text)
     for (let i = 0; i < parts.length; i++) {
       const opts = i === 0 && r.citovat && incoming ? { quoted: incoming } : {}
