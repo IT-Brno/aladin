@@ -625,6 +625,23 @@
             row.appendChild(el('span', 'st-tym-preslo', (x.disabled ? 'zablokovaný · ' : '') + (x.verejny ? 'registrace' : x.role)));
             row.appendChild(el('span', 'st-tym-preslo', 'od ' + kdy(x.created)));
             row.appendChild(el('span', 'st-tym-preslo', 'přihlášen ' + kdy(x.naposledy)));
+            if (x.email !== (u.ja || '')) {
+              const b = el('button', 'st-tym-limit prazdny', x.disabled ? 'odblokovat' : 'blokovat');
+              b.type = 'button';
+              b.onclick = async () => {
+                if (!x.disabled && !confirm(`Zablokovat ${x.name || x.email}? Hned ho to odhlásí.`)) return;
+                b.disabled = true;
+                try {
+                  const rr = await fetch('/gw/ucty', {method: 'POST', credentials: 'same-origin',
+                    headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
+                    body: JSON.stringify({email: x.email, akce: x.disabled ? 'povolit' : 'blokovat'})});
+                  const dd = await rr.json().catch(() => ({}));
+                  if (!rr.ok) throw new Error(dd.error || 'Nepovedlo se.');
+                  kresliTym(box);
+                } catch (err) { b.disabled = false; alert((err && err.message) || 'Nepovedlo se.'); }
+              };
+              row.appendChild(b);
+            }
             rows.appendChild(row);
           }
           uc.appendChild(rows);

@@ -3166,13 +3166,29 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         """Statistiky → Uživatelé: kdo se kdy zaregistroval a naposledy přihlásil (jen správce)."""
         if user.get("role") != "admin":
             return self._json({"error": "Přehled uživatelů vidí správci."}, 403)
+        if method == "POST":
+            form = self._read_form()
+            if not self._account_post_ok():
+                return self._json({"error": "Účty jde měnit jen v hubu."}, 403)
+            email = str(form.get("email") or "").strip().lower()
+            akce = str(form.get("akce") or "")
+            if akce not in ("blokovat", "povolit"):
+                return self._json({"error": "Neznámá akce."}, 400)
+            if email == str(user.get("email") or "").lower():
+                return self._json({"error": "Sám sebe zablokovat nejde."}, 400)
+            try:
+                self.accounts.set_disabled(email, akce == "blokovat")
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+            print(f"účty: {user.get('email')} → {akce} {email}", flush=True)
+            return self._json({"ok": True})
         if method != "GET":
-            return self._json({"error": "Jen GET."}, 405)
+            return self._json({"error": "Jen GET nebo POST."}, 405)
         lide = [{"email": r["email"], "name": r["name"], "role": r["role"], "created": r["created"],
                  "naposledy": r["naposledy"], "zarizeni": r["zarizeni"],
                  "disabled": bool(r["disabled"]), "verejny": bool(r["verejny"])}
                 for r in self.accounts.prehled()]
-        return self._json({"lide": lide, "ted": time.time()})
+        return self._json({"lide": lide, "ted": time.time(), "ja": user.get("email")})
 
     def _gw_spotreba(self, method, user):
         """Statistiky → Tým: spotřeba po lidech. Admin vidí všechny a nastavuje
