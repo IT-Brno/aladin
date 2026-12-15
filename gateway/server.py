@@ -1759,6 +1759,8 @@ class Handler(BaseHTTPRequestHandler):
                 kam = nxt if re.fullmatch(r"/\?relace=[A-Za-z0-9_-]{4,64}", nxt or "") else "/"
                 return self._redirect(
                     kam, extra={"Set-Cookie": self._set_cookie(token)})
+            if self._user():        # už přihlášený: rovnou do Aladina
+                return self._redirect("/")
             return self._send(200, login_page(),
                               "text/html; charset=utf-8")
         form = self._read_form()
@@ -1836,12 +1838,8 @@ class Handler(BaseHTTPRequestHandler):
         """Veřejná registrace (gateway/registrace.py). Účet vznikne bez
         známého hesla, heslo si člověk nastaví odkazem z e-mailu (/pozvanka)."""
         title = "Založit účet — Aladin"
-        ja = self._user()
-        if ja:      # už přihlášený nic zakládat nemá — druhý účet by znamenal i druhé 2FA
-            return self._send(200, _page(title, f"""
-<div class=card><h1>Účet už máš</h1>
-<p class=sub>Jsi přihlášený jako <b>{html.escape(ja.get("email", ""))}</b>. Druhý účet si zakládat nemusíš.</p>
-<a class=button href="/">Zpátky do Aladina</a></div>"""), HTML)
+        if self._user():    # přihlášený nic zakládat nemá (druhý účet = druhé 2FA)
+            return self._redirect("/")
         if method != "POST":
             return self._send(200, _page(title, registrace.page()), HTML)
         form = self._read_form()
@@ -1869,6 +1867,8 @@ class Handler(BaseHTTPRequestHandler):
         return ("https://" if self._https() else "http://") + self._public_host() + "/login/google/callback"
 
     def _google_start(self):
+        if self._user():
+            return self._redirect("/")
         try:
             url, state = google_login.start(self._google_redirect_uri())
         except ValueError as exc:
