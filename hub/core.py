@@ -3013,6 +3013,34 @@ def bundled_runtime():
     return os.path.isfile(os.path.join(sys.prefix, "HUB_RUNTIME"))
 
 
+def _console_text(raw):
+    """Výstup procesu jako text. PowerShell na Windows píše v kódové stránce
+    konzole (OEM), ne v UTF-8 — s jiným dekódováním z čar vznikaly samé „Ä“."""
+    if not raw:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    encodings = ["utf-8"]
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            encodings.append("cp%d" % ctypes.windll.kernel32.GetOEMCP())
+        except Exception:
+            pass
+    for enc in encodings:
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _tail(text, limit=500):
+    """Konec výstupu bez čar a prázdných řádků — důvod selhání bývá na konci."""
+    lines = [re.sub(r"[\u2500-\u257f─═]+", "", l).strip() for l in text.splitlines()]
+    return "\n".join(l for l in lines if l)[-limit:]
+
+
 def update_hub():
     """Stáhne nejnovější verzi a přeinstaluje ji. Nikdy nevyhazuje."""
     if SETUP_MODE:
@@ -3039,21 +3067,25 @@ def update_hub():
     if not os.path.isfile(installer):
         return {"ok": False, "detail": "Ve staženém zdroji chybí instalačka."}
     env = dict(os.environ)
-    if bundled_runtime():
+    if bundled_runtime() or IS_WINDOWS:
         # Hub z instalačky ke stažení jede na přibaleném Pythonu — ať na něj
         # hooky a zástupce míří i po aktualizaci (v systému jiný být nemusí).
+        # Na Windows vždy: hub běží na svém Pythonu a instalačka by jinak hlásila
+        # „Chybí Python 3.9+“, i když žádný systémový nemá a nepotřebuje.
         from . import setup
         env = setup.installer_env()
     try:
-        r = subprocess.run(argv, cwd=SRC_DIR, capture_output=True, text=True,
+        r = subprocess.run(argv, cwd=SRC_DIR, capture_output=True,
                            timeout=1800, env=env)
+        r.stdout = _console_text(r.stdout)
+        r.stderr = _console_text(r.stderr)
     except subprocess.TimeoutExpired:
         return {"ok": False, "detail": "Aktualizace trvala moc dlouho."}
     except Exception as exc:
         return {"ok": False, "detail": str(exc)[:300]}
     if r.returncode != 0:
         return {"ok": False,
-                "detail": ("Instalace selhala:\n" + (r.stderr or r.stdout))[:500]}
+                "detail": "Instalace selhala:\n" + _tail(r.stderr or r.stdout)}
     now = version()                # ze souboru, tedy to, co je fakticky nasazené
     changed = bool(now and now != was)
     return {"ok": True, "changed": changed, "was": was, "now": now or was,

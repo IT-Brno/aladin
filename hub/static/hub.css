@@ -6328,3 +6328,5 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
 .prl-x { font-size: 14px; line-height: 1.5; }
 .prl-foot { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
 .prl-foot .spacer { flex: 1; }
+
+.srv-browser { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }

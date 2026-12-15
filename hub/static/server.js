@@ -214,16 +214,21 @@
     creds.appendChild(pass);
     const loginRow = el('div', 'srv-row srv-actions');
     const login = el('button', 'btn primary', 'Přihlásit se');
-    // Passkey (otisk, obličej, PIN) jde jen v prohlížeči u adresy serveru —
-    // appka ho tam otevře a počká, až se přihlásíš a potvrdíš.
-    const browserLogin = el('button', 'btn ghost', 'Přihlásit v prohlížeči (passkey)');
-    browserLogin.title = 'Otevře přihlášení serveru v prohlížeči — tam můžeš použít passkey. Pak se vrátíš sem.';
     loginRow.appendChild(login);
-    loginRow.appendChild(browserLogin);
     creds.appendChild(loginRow);
     const loginErr = el('div', 'srv-status err');
     loginErr.hidden = true;
-    creds.appendChild(loginErr);
+    // Po ověření adresy se přihlášení otevře samo v prohlížeči: tam jde Google,
+    // passkey i heslo s kódem a nic se nevypisuje v appce (Jura, 15. 12. 2026).
+    const viaBrowser = el('div', 'srv-browser');
+    viaBrowser.hidden = true;
+    const browserLogin = el('button', 'btn primary', 'Přihlásit se v prohlížeči');
+    browserLogin.title = 'Otevře přihlášení serveru v prohlížeči — Google, passkey, nebo heslo. Pak se vrátíš sem.';
+    const withPassword = el('button', 'btn ghost', 'Radši heslem tady v appce');
+    viaBrowser.appendChild(browserLogin);
+    viaBrowser.appendChild(withPassword);
+    box.appendChild(viaBrowser);
+    box.appendChild(loginErr);   // vidět i při čekání na prohlížeč, kdy je formulář schovaný
     box.appendChild(creds);
 
     // Druhý krok přihlášení (kód z aplikace v mobilu).
@@ -244,14 +249,16 @@
       if (!value) { say(verdict, 'err', 'Zadej adresu serveru.'); addr.focus(); return; }
       check.disabled = true;
       creds.hidden = true;
+      viaBrowser.hidden = true;
       say(verdict, 'busy', 'Ověřuji ' + value + '…');
       try {
         const res = await io.api('account', {action: 'probe', server: value});
         if (res.ok) {
           verified = res.server;
-          say(verdict, 'ok', '✓ ' + res.host + ' je správná adresa, můžeš se přihlásit');
-          creds.hidden = false;
-          (email.value ? pass : email).focus();
+          say(verdict, 'ok', '✓ ' + res.host + ' je správná adresa');
+          viaBrowser.hidden = false;
+          creds.hidden = true;
+          if (opts.autoBrowser !== false) browserLogin.onclick();
         } else {
           verified = '';
           say(verdict, 'err', res.error || 'Server se nepodařilo ověřit.');
@@ -263,6 +270,13 @@
     }
 
     let cekani = 0;                // běžící čekání na přihlášení v prohlížeči
+    withPassword.onclick = () => {
+      cekani++;                    // přestat čekat na prohlížeč
+      viaBrowser.hidden = true;
+      say(loginErr, '', '');
+      creds.hidden = false;
+      (email.value ? pass : email).focus();
+    };
     browserLogin.onclick = async () => {
       if (!verified) return probe();
       const mine = ++cekani;
@@ -272,7 +286,7 @@
         const st = await io.api('account', {action: 'browser-start', server: verified});
         if (st.error) { say(loginErr, 'err', st.error); browserLogin.disabled = false; return; }
         if (io.open) io.open(st.url); else window.open(st.url, '_blank');
-        say(loginErr, 'busy', 'Přihlas se v prohlížeči (passkey, nebo heslo a kód) a potvrď. Čekám…');
+        say(loginErr, 'busy', 'Přihlas se v prohlížeči (Google, passkey, nebo heslo) a potvrď. Čekám…');
         for (let i = 0; i < 300 && mine === cekani; i++) {      // asi 10 minut
           await new Promise((r) => setTimeout(r, 2000));
           if (mine !== cekani) return;
