@@ -72,6 +72,7 @@ class FalesnyHub:
         s = FalesnaSession(len(self.sessions) + 1, title)
         self.sessions[s.id] = s
         self.otevreno.append((path, title, kw.get("prompt"), kw.get("model")))
+        self.navic = kw.get("navic")
         return s
 
     def broadcast(self, msg):
@@ -144,6 +145,24 @@ class Ulohy(unittest.TestCase):
         finally:
             N._bezi_jeste = orig
         self.assertEqual(N.seznam()[0]["behu"], 1)
+
+    def test_bez_cloveka_bezi_v_auto_ne_v_bypassu(self):
+        hub = FalesnyHub()
+        N.spust(self.nova(bez_cloveka=True)["id"], hub)
+        self.assertEqual(hub.navic, ["--permission-mode=auto"])
+        N.spust(self.nova(bez_cloveka=True, rezim="bypassPermissions")["id"], hub)
+        self.assertEqual(hub.navic, ["--permission-mode=bypassPermissions"])
+
+    def test_ukol_na_jiny_pocitac_nese_jeho_jmeno(self):
+        volani = []
+        orig = N._brana
+        N._brana = lambda op, args=None, computer="": volani.append((op, args)) or {"ok": True}
+        try:
+            N.spust(self.nova(pocitac="PC-NA-BYTE")["id"], FalesnyHub())
+        finally:
+            N._brana = orig
+        self.assertEqual(volani[0][0], "ukol-novy")
+        self.assertEqual(volani[0][1]["computer"], "PC-NA-BYTE")
 
     def test_smaz(self):
         u = self.nova()

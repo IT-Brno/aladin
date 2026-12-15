@@ -204,7 +204,7 @@
       const effort = vyber('Úsilí (effort)', [['', 'Výchozí'], ['low', 'Nízké'], ['medium', 'Střední'],
         ['high', 'Vysoké'], ['xhigh', 'Velmi vysoké'], ['max', 'Maximální']], u.effort);
       const rezim = vyber('Režim oprávnění', [['', 'Podle nastavení Claude Code'], ['default', 'Ptát se na vše'],
-        ['acceptEdits', 'Úpravy souborů bez ptaní'], ['bypassPermissions', 'Bez ptaní (bypass)']], u.rezim,
+        ['acceptEdits', 'Úpravy souborů bez ptaní'], ['auto', 'Sám, nebezpečné akce blokuje (auto)'], ['bypassPermissions', 'Bez ptaní (bypass)']], u.rezim,
         'Bypass jen po potvrzeném varování v nastavení hubu.');
       const bezBox = el('label', 'napl-den');
       const bezCb = el('input');
@@ -212,7 +212,7 @@
       bezCb.checked = !!u.bez_cloveka;
       bezBox.append(bezCb, el('span', null, 'Běží bez člověka: Claude se na nic neptá'));
       pole('Bez člověka', bezBox,
-        'Zapne bypass (když není zvolený jiný režim) a řekne Claudovi, ať se neptá ani nenabízí cloudové úlohy.');
+        'Zapne režim auto (když není zvolený jiný) a řekne Claudovi, ať se neptá ani nenabízí cloudové úlohy.');
 
       const ukaz = () => {
         const t = typ.value;

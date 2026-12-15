@@ -35,7 +35,7 @@ from . import core
 TYPY = ("hodinove", "denne", "pracovni", "tydne", "mesicne")
 DOHNAT_S = 12 * 3600          # propadlý běh se po startu doběhne, je-li čerstvější
 KAZDYCH_S = 30                # jak často hlídač kouká na hodiny
-REZIMY = ("", "default", "acceptEdits", "bypassPermissions")   # ""= podle nastavení Claude Code
+REZIMY = ("", "default", "acceptEdits", "auto", "bypassPermissions")   # ""= podle nastavení Claude Code
 EFFORTY = ("", "low", "medium", "high", "xhigh", "max")
 # Přepínač „běží bez člověka“: v naplánovaném tabu nikdo neodpoví, takže se
 # Claude nesmí na nic ptát (třeba na cloudovou úlohu u /loop).
@@ -299,7 +299,9 @@ def spust(uid, hub=None, rucne=True):
             # Jiný počítač: zadání se nechá bráně a otevře se tam, až bude online.
             text = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
             _brana("ukol-novy", {"title": u.get("nazev") or "Naplánovaná úloha", "text": text,
-                                 "folder": u.get("slozka") or "", "files": []}, u["pocitac"])
+                                 "folder": u.get("slozka") or "", "files": [],
+                                 # the gateway reads the target computer from the task itself
+                                 "computer": u["pocitac"]})
             u["posledni"] = int(time.time())
             u["behu"] = int(u.get("behu") or 0) + 1
             _uloz(ulohy)
@@ -312,7 +314,9 @@ def spust(uid, hub=None, rucne=True):
         navic = []
         rezim = u.get("rezim") or ""
         if u.get("bez_cloveka") and not rezim:
-            rezim = "bypassPermissions"
+            # Nobody can answer a permission prompt, but full bypass is not the default:
+            # "auto" runs on its own and still blocks dangerous actions.
+            rezim = "auto"
         if rezim in REZIMY and rezim:
             navic.append("--permission-mode=" + rezim)
         if u.get("effort") in EFFORTY and u.get("effort"):
