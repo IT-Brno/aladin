@@ -125,19 +125,74 @@ def _ofset_radku(path, n):
             pos += len(kus)
 
 
+MAX_RADEK = 2 * 1024 * 1024   # bajtů jednoho řádku v kopii (nginx před bránou bere 25 MB)
+MAX_RETEZEC = 200 * 1024        # delší text uvnitř řádku se v kopii zkrátí
+VYNECHANO = "[{co} zůstal jen na počítači ({kb} kB) — do kopie na serveru se nevešel]"
+
+
+def _velikost(radek):
+    """Kolik řádek zabere v požadavku (JSON escapuje uvozovky i diakritiku)."""
+    return len(json.dumps(radek))
+
+
+def _zmensit(radek):
+    """Řádek přepisu zmenšený pro kopii: obrázky a přílohy v base64 se nahradí
+    poznámkou, dlouhé texty zkrátí. Zůstane platný JSON se stejným uuid, takže
+    chat na serveru navazuje dál. Přepis na počítači se nemění."""
+    try:
+        data = json.loads(radek)
+    except ValueError:
+        data = None
+
+    def projdi(x):
+        if isinstance(x, dict):
+            zdroj = x.get("source") if isinstance(x.get("source"), dict) else None
+            if x.get("type") in ("image", "document") and zdroj and \
+                    len(str(zdroj.get("data") or "")) > MAX_RETEZEC // 4:
+                co = "Obrázek" if x["type"] == "image" else "Dokument"
+                return {"type": "text", "text": VYNECHANO.format(co=co, kb=len(str(zdroj["data"])) * 3 // 4 // 1024)}
+            return {k: projdi(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [projdi(v) for v in x]
+        if isinstance(x, str) and len(x) > MAX_RETEZEC:
+            return x[:MAX_RETEZEC] + "\n" + VYNECHANO.format(co="Zbytek textu", kb=(len(x) - MAX_RETEZEC) // 1024)
+        return x
+    if isinstance(data, dict):
+        mensi = json.dumps(projdi(data), ensure_ascii=False)
+        if _velikost(mensi) <= MAX_RADEK:
+            return mensi
+        # Pořád moc: jen kostra zprávy, ať řetěz uuid v chatu nepraskne.
+        kostra = {k: data[k] for k in ("type", "uuid", "parentUuid", "sessionId", "timestamp", "cwd",
+                                       "isSidechain", "userType", "version", "gitBranch") if k in data}
+        zprava = data.get("message") if isinstance(data.get("message"), dict) else {}
+        if zprava.get("role"):
+            kostra["message"] = {"role": zprava["role"], "content": [
+                {"type": "text", "text": VYNECHANO.format(co="Obsah zprávy", kb=len(radek) // 1024)}]}
+        return json.dumps(kostra, ensure_ascii=False)
+    return json.dumps({"type": "system", "content": VYNECHANO.format(co="Řádek", kb=len(radek) // 1024)},
+                      ensure_ascii=False)
+
+
 def _nove_radky(path, ofset, limit):
-    """Celé řádky od bajtu `ofset` (nejvýš ~limit bajtů) → (řádky, nový ofset).
-    Useknutý konec (Claude zrovna zapisuje) počká na příště."""
+    """Celé řádky od bajtu `ofset` (nejvýš ~limit bajtů v požadavku) → (řádky,
+    nový ofset). Useknutý konec (Claude zrovna zapisuje) počká na příště. Obří
+    řádek (obrázek v base64…) jde zmenšený — jinak by ho server odmítl celý
+    a s ním každou další dávku z počítače."""
     out, velikost = [], 0
     with open(path, "rb") as fh:
         fh.seek(ofset)
         for raw in fh:
             if not raw.endswith(b"\n"):
                 break
-            if velikost + len(raw) > limit and out:
+            radek = raw[:-1].decode("utf-8", "replace")
+            vaha = _velikost(radek)
+            if vaha > MAX_RADEK:
+                radek = _zmensit(radek)
+                vaha = _velikost(radek)
+            if velikost + vaha > limit and out:
                 break
-            out.append(raw[:-1].decode("utf-8", "replace"))
-            velikost += len(raw)
+            out.append(radek)
+            velikost += vaha
             ofset += len(raw)
     return out, ofset
 
@@ -388,7 +443,7 @@ def _kolo(jen=None):
         mapa[cid] = (path, size, ofset, len(radky), k)
         davka.append({"id": cid, "od": int(k.get("radky") or 0), "radky": radky,
                       "titulek": _titulek(path), "cwd": prenos._cwd_z_prepisu(path)})
-        velikost += sum(len(r) for r in radky)
+        velikost += sum(_velikost(r) for r in radky)
         if velikost >= DAVKA or len(davka) >= 40:
             break
     from . import pocitac
