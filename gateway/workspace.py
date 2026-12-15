@@ -381,6 +381,8 @@ def api_key(user=None):
     uid = (user or {}).get("id")
     if uid:
         paths.append(os.path.join(config.API_KEYS_DIR, str(uid)))
+    if uid and shared.verejny(user):
+        paths.append(config.REG_API_KEY_FILE)
     paths.append(config.API_KEY_FILE)
     for path in paths:
         try:

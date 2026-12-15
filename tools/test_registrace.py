@@ -156,6 +156,15 @@ class Registrace(unittest.TestCase):
             self.assertTrue(vlastni["vlastni_predplatne"])
             self.assertEqual(registrace.stopka(out, clen)["stopka"], out["stopka"])
 
+    def test_klic_jen_pro_registraci(self):
+        from gateway import config, workspace
+        self.reg()
+        for path, key in ((config.API_KEY_FILE, "spolecny"), (config.REG_API_KEY_FILE, "registracni")):
+            with open(path, "w") as fh:
+                fh.write(key)
+        self.assertEqual(workspace.api_key(self.a.get("novy@seznam.cz")), "registracni")
+        self.assertEqual(workspace.api_key(self.a.get("clen@firma.cz")), "spolecny")
+
     def test_stranka(self):
         self.assertIn('action="/registrace"', registrace.page())
         registrace.uloz(zapnuto=False)

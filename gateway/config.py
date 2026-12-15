@@ -58,6 +58,10 @@ IDLE_SLEEP = int(os.environ.get("HUB_GW_IDLE_SLEEP", str(30 * 60)))
 # Čte ho jen uživatel hub (0600); do prostoru přijde jako ANTHROPIC_API_KEY.
 API_KEY_FILE = os.environ.get("HUB_GW_API_KEY_FILE",
                               os.path.join(GATEWAY_DIR, "anthropic-api-key"))
+# Klíč jen pro účty z veřejné registrace (gateway/registrace.py) — jejich útrata
+# je tak v Anthropic Console zvlášť. Bez něj jedou na společném klíči.
+REG_API_KEY_FILE = os.environ.get("HUB_GW_REG_API_KEY_FILE",
+                                  os.path.join(GATEWAY_DIR, "anthropic-api-key-registrace"))
 # Klíče po účtech (claude-hub-admin apikey set --user). Soubor se jmenuje podle
 # čísla účtu, ne podle e-mailu — e-mail se do cesty nedostane. Kdo svůj klíč
 # nemá, dostane společný z API_KEY_FILE. Vlastní klíč na účet je jediný způsob,
