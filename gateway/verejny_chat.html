@@ -78,7 +78,7 @@
 <!--SPRITE-->
 <header class="vh"><svg class="ico logo"><use href="#i-aladin"/></svg><span class="t" id="titulek">Sdílený chat</span><span class="m" id="model" hidden></span><span class="k" id="kdo"></span><span class="jako" id="jako"></span></header>
 <div id="vetve" hidden></div>
-<div id="telo"><div class="cteni-scroll" id="scroll"><div id="starsi"></div><button class="starsi-tl" id="starsiTl" type="button" hidden>↑ Načíst starší část chatu</button><div class="cteni-flow" id="flow"></div></div></div>
+<div id="telo"><div class="cteni-scroll" id="scroll"><button class="starsi-tl" id="starsiTl" type="button" hidden>↑ Načíst starší část chatu</button><div id="starsi"></div><div class="cteni-flow" id="flow"></div></div></div>
 <footer class="vp" id="pata" hidden>
   <div class="vc-chyba" id="chyba" hidden></div>
   <div class="prilohy" id="prilohy" hidden></div>
@@ -246,6 +246,13 @@ async function nactiStarsi() {
   tl.hidden = !zdroje.length;
 }
 $('starsiTl').onclick = nactiStarsi;
+// Při rolování k hornímu okraji se starší část dočítá sama.
+let nactiBezi = false;
+$('scroll').addEventListener('scroll', async () => {
+  if (nactiBezi || !zdroje.length || $('scroll').scrollTop > 300) return;
+  nactiBezi = true;
+  try { await nactiStarsi(); } finally { nactiBezi = false; }
+}, {passive: true});
 
 function konec(text) {
   bezi = false;
