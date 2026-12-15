@@ -873,7 +873,9 @@ def _hub_config(user, home):
         "pwa_id": pwa_id(user),
         "gateway_user": {"email": user.get("email", ""),
                          "name": user.get("name", ""),
-                         "role": user.get("role", "user")},
+                         "role": user.get("role", "user"),
+                         # Z veřejné registrace: hub ho uvítá průvodcem a prohlídkou.
+                         "verejny": bool(user.get("verejny"))},
         # Tlačítko Nahlásit chybu / Podat návrh — klíč pro celou bránu, prostor
         # si ho sám nemění (hub/server.py to na bráně odmítne).
         "verxee_debug_klic": verxee_klic(),
@@ -887,7 +889,7 @@ def _hub_config(user, home):
         # Sdílené Obsidiany, kde je členem (svázané při startu), a kdo je
         # v týmu — z toho vybírá tools/sdilene.py.
         "shared_vaults": shared.vaults_for(user),
-        "people": shared.people(),
+        "people": shared.people(user),
         # Firmy, kde je členem (gateway/firmy.py) — přepínač v okně hubu
         # a taby firem. Dnešní firemní trezor je mezi nimi jako `firma`.
         "firmy": firmy.firmy_for(user),

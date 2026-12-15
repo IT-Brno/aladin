@@ -6670,6 +6670,8 @@ function topbarMenu(btn, opts) {
     {icon: DARK ? 'i-sun' : 'i-moon', label: DARK ? 'Světlý vzhled' : 'Tmavý vzhled',
      run: () => setTheme(!DARK, true)},
     {icon: 'i-chart', label: 'Statistiky', run: () => HubStats.open(hubIO())},
+    {icon: 'i-download', label: 'Stažení', run: () => HubSettings.open({...hubIO(), state: STATE, tab: 'stazeni'})},
+    {icon: 'i-bulb', label: 'Prohlídka Aladina', run: () => window.HubProhlidka && HubProhlidka.start()},
     {icon: 'i-refresh', label: 'Načíst znovu', run: () => reload()},
   );
   // Instalace na plochu (PWA) — jen v prohlížeči, ne když už hub běží z ikony.
@@ -7496,6 +7498,7 @@ async function main() {
   $('btn-theme').onclick = () => setTheme(!DARK, true);
   $('btn-settings').onclick = () => HubSettings.open({...hubIO(), state: STATE});
   $('btn-stats').onclick = () => HubStats.open(hubIO());
+  $('btn-stazeni').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'stazeni'});
   $('btn-menu').onclick = (ev) => topbarMenu(ev.currentTarget);
   $('btn-home').onclick = goHome;
   setInterval(renderGreeting, 5 * 60 * 1000);
@@ -7674,9 +7677,16 @@ async function startScreen(returned) {
   const onLocal = (opts) => {
     // Napoprvé se hub nastavuje tady, ne v instalačce — ta běží jednou a v
     // terminálu, takže po ní nebylo kde nastavení změnit.
+    const gu = (STATE.config && STATE.config.gateway_user) || null;
     if (!STATE.onboarded) HubOnboarding.open({...hubIO(), state: STATE});
-    // Úkoly, které tu nechal Claude ze serveru a čekají na spuštění.
-    else if (!STATE.config.gateway_user) HubPocitac.pending(hubIO(), opts);
+    // Nový člověk z veřejné registrace: úvodní průvodce v prostoru, pak prohlídka.
+    else if (gu && gu.verejny && !STATE.config.uvitani_hotovo) HubOnboarding.open({...hubIO(), state: STATE});
+    else {
+      // Prohlídka objednaná průvodcem před načtením znovu (prohlidka.js).
+      if (window.HubProhlidka) HubProhlidka.poNacteni();
+      // Úkoly, které tu nechal Claude ze serveru a čekají na spuštění.
+      if (!STATE.config.gateway_user) HubPocitac.pending(hubIO(), opts);
+    }
   };
   if (STATE.config.gateway_user || !HubServer.isAppWindow()) return onLocal();
 

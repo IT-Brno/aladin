@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hub import __version__, qr
 
 from . import webauthn
-from . import mcp_pc, prohlizece, zrcadlo, whatsapp, wa_provoz
+from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                slozky, totp, workspace)
 from .accounts import Accounts
@@ -856,6 +856,12 @@ nebo podle tvého e-mailu.</li>
 </style>"""
 
 
+def _registrace_odkaz():
+    if not registrace.zapnuto():
+        return ""
+    return '<p class=sub style="margin-top:14px">Nemáš účet? <a href="/registrace">Založ si ho</a>.</p>'
+
+
 def login_page(error=""):
     err = f'<div class=err>{html.escape(error)}</div>' if error else ''
     return _page("Přihlášení — Aladin", f"""
@@ -868,6 +874,7 @@ def login_page(error=""):
 <input name=password type=password autocomplete=current-password required>
 <button type=submit>Přihlásit se</button>
 {err}
+{_registrace_odkaz()}
 {LOGIN_HELP}
 </form>
 {PASSKEY_LOGIN_JS}""")
@@ -1141,6 +1148,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._login(method)
             if route == "/pozvanka":
                 return self._pozvanka(method)
+            if route == "/registrace":
+                return self._registrace(method)
             if route == "/logout":
                 return self._logout()
             if route == "/login/2fa":
@@ -1570,6 +1579,9 @@ class Handler(BaseHTTPRequestHandler):
         form = self._read_form()
         if not self._account_post_ok():
             return self._json({"error": "WhatsApp jde nastavit jen v hubu."}, 403)
+        if shared.verejny(user):
+            # Bot firmy je pro tým; účet z veřejné registrace si číslo nepřidá.
+            return self._json({"error": "WhatsApp bot je jen pro tým."}, 403)
         action = str(form.get("akce") or "")
         slug = str(form.get("firma") or "")
         try:
@@ -1794,6 +1806,20 @@ class Handler(BaseHTTPRequestHandler):
                   + ", ".join(locked), flush=True)
         note = (locked_now(wait) if locked else too_many(wait)) if wait else ""
         return note, left
+
+    def _registrace(self, method):
+        """Veřejná registrace (gateway/registrace.py). Účet vznikne bez
+        známého hesla, heslo si člověk nastaví odkazem z e-mailu (/pozvanka)."""
+        title = "Založit účet — Aladin"
+        if method != "POST":
+            return self._send(200, _page(title, registrace.page()), HTML)
+        form = self._read_form()
+        base = ("https://" if self._https() else "http://") + self._public_host()
+        try:
+            registrace.registrovat(self.accounts, form, base, self._client_ip())
+        except ValueError as exc:
+            return self._send(200, _page(title, registrace.page(str(exc), form=form)), HTML)
+        return self._send(200, _page(title, registrace.page(hotovo=True)), HTML)
 
     def _pozvanka(self, method):
         """Odkaz z pozvánky: nový člověk si nastaví heslo a pokračuje rovnou
@@ -2184,7 +2210,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         cizi = shared.spravovane(user)
         for v in cizi:
             v.pop("path", None)
-        return self._json({"vaults": vaults, "people": shared.people(), "gone": gone,
+        return self._json({"vaults": vaults, "people": shared.people(user), "gone": gone,
                            "spravovane": cizi})
 
     def _gw_relace(self, route, method, user):
@@ -2197,7 +2223,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if route == "/gw/relace":
             if method != "POST":
                 data = relace.seznam(user)
-                data["lide"] = [p for p in shared.people() if p["email"] != user["email"]]
+                data["lide"] = [p for p in shared.people(user) if p["email"] != user["email"]]
                 # Podkategorie firem, kam chat jde sdílet nebo uložit (gateway/firmy.py).
                 data["skupiny"] = firmy.skupiny_pro(user)
                 return self._json(data)
@@ -2528,7 +2554,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": "Nepřihlášeno."}, 401)
         if method != "POST":
             data = relace.seznam(user)
-            data["lide"] = [p for p in shared.people() if p["email"] != user["email"]]
+            data["lide"] = [p for p in shared.people(user) if p["email"] != user["email"]]
             data["skupiny"] = firmy.skupiny_pro(user)
             return self._json(data)
         form = self._read_form()
@@ -3857,7 +3883,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         nevidí. Změny jen ze stránky hubu (stejný původ + X-Hub-Account)."""
         if method == "GET":
             return self._json({"napojeni": mcp_sdilene.for_user(user),
-                               "people": shared.people(),
+                               "people": shared.people(user),
                                # Podkategorie firem, kam smí sdílet (gateway/firmy.py).
                                "skupiny": firmy.skupiny_pro(user)})
         if method != "POST":

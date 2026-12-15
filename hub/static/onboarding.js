@@ -35,8 +35,13 @@
   /* Na serveru je všechno nastavené v prostoru, tady se jen přihlásí. Vzhled
      a zbytek průvodce patří hubu na serveru, ne tomuhle počítači. */
   const STEPS_SERVER = ['vitej', 'server'];
+  /* V prostoru na serveru (hub běží na bráně): počítač ani paměť se tu nenastavují
+     (prostor je má), zato se hodí stažení appky, rozšíření a telefonu. Na konci
+     začne prohlídka Aladina (prohlidka.js). */
+  const STEPS_PROSTOR = ['vitej', 'funkce', 'propojeni', 'vzhled', 'stazeni', 'hotovo'];
 
   function steps() {
+    if (chosen.prostor) return STEPS_PROSTOR;
     if (chosen.place === 'server') return STEPS_SERVER;
     const f = chosen.funkce;
     const s = ['vitej', 'funkce', 'pocitac', 'propojeni', 'vzhled'];
@@ -47,7 +52,7 @@
     return s;
   }
   // Kroky, které jdou přeskočit jednotlivě (nic se v nich neuloží).
-  const PRESKOCITELNE = new Set(['funkce', 'pocitac', 'propojeni', 'vzhled', 'projekty', 'pamet', 'zaloha']);
+  const PRESKOCITELNE = new Set(['funkce', 'pocitac', 'propojeni', 'vzhled', 'projekty', 'pamet', 'zaloha', 'stazeni']);
 
   /* ── kostra ─────────────────────────────────────────────────────────────── */
   function el(tag, cls, text) {
@@ -85,6 +90,7 @@
     chosen.onServer = !!(state.config && state.config.gateway_user) ||
       !HubServer.isAppWindow();
     chosen.place = (!chosen.onServer && opts.place) || 'pc';
+    chosen.prostor = !!(state.config && state.config.gateway_user);
     chosen.connected = false;
     chosen.checked = false;
     chosen.backup = state.vault_git.is_repo ? 'git' : 'later';
@@ -137,7 +143,7 @@
     next.disabled = false;
     next.onclick = goNext;             // krok `server` si ho přebije svým
     next.textContent = step === steps().length - 1 ? 'Začít' : 'Dál';
-    ({vitej, funkce, pocitac, propojeni, vzhled, projekty, pamet, zaloha, hotovo, server})[steps()[step]](box);
+    ({vitej, funkce, pocitac, propojeni, vzhled, projekty, pamet, zaloha, hotovo, server, stazeni})[steps()[step]](box);
   }
 
   function head(title, sub) {
@@ -148,6 +154,23 @@
   /* ── kroky ──────────────────────────────────────────────────────────────── */
   function vitej(box) {
     head('Aladin', 'Chvilka nastavení a pak už jen práce.');
+    if (chosen.prostor) {
+      const u = state.config.gateway_user || {};
+      const jmeno = String(u.name || '').split(' ')[0];
+      box.appendChild(el('p', 'onb-lead', (jmeno ? `Vítej, ${jmeno}! ` : 'Vítej! ') +
+        'Aladin je tvůj pracovní prostor s Claudem. Píšeš mu jako kolegovi: napíše text, ' +
+        'odpoví na e-mail, projde dokument, udělá tabulku nebo web.'));
+      const list = el('ul', 'onb-check');
+      list.appendChild(el('li', 'ok', 'chaty, soubory a poznámky máš na serveru — dostaneš se k nim z počítače i z telefonu'));
+      list.appendChild(el('li', 'ok', 'Claude umí pracovat s tvými službami (Google, kalendář…), když mu je připojíš'));
+      if (u.verejny) {
+        list.appendChild(el('li', 'ok', 'účet je zdarma s týdenním limitem; kolik ti zbývá, uvidíš ve Statistikách (menu vpravo nahoře)'));
+      }
+      box.appendChild(list);
+      box.appendChild(el('p', 'onb-lead', 'Za minutku nastavíš, co potřebuješ, a pak tě Aladin krátce provede. ' +
+        'Každý krok jde přeskočit.'));
+      return;
+    }
 
     // Kde se bude pracovat — rozhoduje o celém zbytku, tak je to první otázka.
     if (!chosen.onServer) {
@@ -190,7 +213,8 @@
   function funkce(box) {
     head('Co chceš používat?', 'Vyber, co se ti hodí. Přidat nebo ubrat jde kdykoli v Nastavení.');
     const list = el('div', 'onb-funkce');
-    for (const [id, nazev, popis, vzdy] of FUNKCE) {
+    // V prostoru má Claude prohlížeč i paměť vždycky — volí se jen vývoj.
+    for (const [id, nazev, popis, vzdy] of FUNKCE.filter(([id]) => !chosen.prostor || id === 'chat' || id === 'vyvoj')) {
       const t = el('label', 'onb-fce' + (chosen.funkce.has(id) ? ' on' : ''));
       const cb = el('input');
       cb.type = 'checkbox';
@@ -489,8 +513,23 @@
     box.appendChild(list);
   }
 
+  /* Aplikace do počítače, rozšíření a telefon (stazeni.js) — nic z toho není potřeba. */
+  function stazeni(box) {
+    head('Aladin všude', 'Stáhni si, co se ti hodí. Nic z toho není potřeba — stačí tahle stránka.');
+    box.appendChild(global.HubStazeni.panel({state, toast: io.toast, kompaktni: true}));
+    box.appendChild(el('div', 'onb-note', 'Všechno najdeš kdykoli v Nastavení → Stažení.'));
+  }
+
   function hotovo(box) {
     head('Hotovo', 'Můžeme začít.');
+    if (chosen.prostor) {
+      const list = el('ul', 'onb-check');
+      list.appendChild(el('li', 'ok', 'režim: ' + (chosen.dev ? 'pro pokročilé (projekty, terminál)' : 'jednoduchý')));
+      list.appendChild(el('li', 'ok', 'vzhled, napojení i stažení změníš kdykoli v Nastavení'));
+      box.appendChild(list);
+      box.appendChild(el('p', 'onb-lead', 'Po kliknutí na Začít ti Aladin na pár krocích ukáže, co kde je.'));
+      return;
+    }
     const list = el('ul', 'onb-check');
     list.appendChild(el('li', 'ok', 'používáš: ' + FUNKCE.filter(([id]) => chosen.funkce.has(id))
       .map(([, nazev]) => nazev.toLowerCase()).join(', ')));
@@ -612,6 +651,16 @@
   }
 
   async function finish(skipped) {
+    if (chosen.prostor) {
+      try {
+        await io.api('config', {uvitani_hotovo: true, dev_mode: !!chosen.dev});
+      } catch (_) { /* nepovedlo se uložit — průvodce přesto zavíráme */ }
+      close();
+      // Režim mohl změnit, co je v panelu — prohlídka až po překreslení.
+      try { await io.reload(); } catch (_) { /* prohlídka i tak */ }
+      if (!skipped && global.HubProhlidka) setTimeout(() => global.HubProhlidka.start(), 500);
+      return;
+    }
     try {
       await io.api('config', {onboarded: true, dev_mode: !!chosen.dev});
     } catch (_) { /* nastavení se nepovedlo uložit — průvodce přesto zavíráme */ }

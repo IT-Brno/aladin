@@ -1881,7 +1881,9 @@ class Handler(BaseHTTPRequestHandler):
                            "verxee_debug_klic": core.CONFIG.get("verxee_debug_klic") or "",
                            # Vyplněné jen na instanci běžící na bráně — podle
                            # toho nastavení pozná, že je na serveru.
-                           "gateway_user": core.CONFIG.get("gateway_user") or None},
+                           "gateway_user": core.CONFIG.get("gateway_user") or None,
+                           # Úvodní průvodce v prostoru na serveru proběhl (onboarding.js).
+                           "uvitani_hotovo": bool(core.CONFIG.get("uvitani_hotovo"))},
                 "cloud": part("cloudové složky", core.cloud_folders, []),
                 "vaults": part("vaulty", core.obsidian_vaults, []),
                 "memory_link": core.memory_link_path(),
@@ -2390,7 +2392,7 @@ class Handler(BaseHTTPRequestHandler):
                        "remote_keep_running", "dev_mode", "memory_autosave",
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
-                       "uspat_taby_min", "mcp_lina", "usporny")
+                       "uspat_taby_min", "mcp_lina", "usporny", "uvitani_hotovo")
             updates = {k: v for k, v in payload.items() if k in allowed}
             if "usporny" in updates and updates["usporny"] not in ("", "on", "off"):
                 return self._json({"error": "Neplatný úsporný režim."}, 400)

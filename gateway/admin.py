@@ -630,6 +630,28 @@ def cmd_verxee(a, args):
           "(stop <e-mail> to uspíší).")
 
 
+def cmd_registrace(a, args):
+    """Veřejná registrace: stav, zapnutí/vypnutí, limity pro nové účty."""
+    from . import posta, registrace
+    zmeny = {"usd": args.usd, "tokeny": args.tokeny, "max": args.max}
+    if args.action == "zapnout":
+        if not posta.nastaveni():
+            raise ValueError("Bez schránky (claude-hub-admin smtp set) registrace e-mail s odkazem neodešle.")
+        zmeny["zapnuto"] = True
+    elif args.action == "vypnout":
+        zmeny["zapnuto"] = False
+    elif args.action == "uklid":
+        pryc = registrace.uklid(a)
+        print("Smazáno nepotvrzených: " + (", ".join(pryc) if pryc else "žádný"))
+    n = registrace.uloz(**zmeny) if any(v is not None for v in zmeny.values()) else registrace.nastaveni()
+    lide = registrace.verejni(a)
+    print(f"Registrace: {'zapnutá' if n['zapnuto'] else 'vypnutá'}  ·  účtů z registrace {len(lide)}/{n['max']}")
+    print(f"Nové účty: klíč API brány, týdně nejvýš {n['usd']:g} USD a {n['tokeny']:,} tokenů (se stopkou)"
+          .replace(",", " "))
+    for r in lide:
+        print(f"  {r['email']}  {r['name'] or ''}")
+
+
 def cmd_smtp(a, args):
     """Schránka, ze které brána posílá pozvánky (gateway/posta.py)."""
     from . import posta
@@ -1121,6 +1143,13 @@ def build_parser():
     vx.add_argument("action", choices=("status", "set", "remove"))
     vx.add_argument("klic", nargs="?", default="", help="klíč vxd_… z alba-rosa.cz/debug")
     vx.set_defaults(func=cmd_verxee)
+
+    rg = sub.add_parser("registrace", help="veřejná registrace na /registrace (limity, zapnutí)")
+    rg.add_argument("action", nargs="?", default="status", choices=("status", "zapnout", "vypnout", "uklid"))
+    rg.add_argument("--usd", type=float, default=None, help="týdenní strop v USD pro nové účty")
+    rg.add_argument("--tokeny", type=int, default=None, help="týdenní strop napsaných tokenů")
+    rg.add_argument("--max", type=int, default=None, help="kolik účtů z registrace smí být")
+    rg.set_defaults(func=cmd_registrace)
 
     sm = sub.add_parser("smtp", help="schránka, ze které chodí pozvánky e-mailem")
     sm.add_argument("action", choices=("status", "set", "test", "remove"))

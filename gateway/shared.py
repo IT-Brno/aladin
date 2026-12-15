@@ -127,11 +127,24 @@ def all_vaults():
     return [_public(slug, entry, None) for slug, entry in sorted(_load().items())]
 
 
-def people():
-    """Kdo je v týmu — z toho se vybírá, s kým sdílet."""
-    if not ACCOUNTS:
+def people(viewer=None):
+    """Kdo je v týmu — z toho se vybírá, s kým sdílet. Lidé z veřejné
+    registrace (accounts `verejny`) v týmu nejsou: oni nevidí nikoho a tým
+    nevidí je (správce je najde v Nastavení → Tým)."""
+    if not ACCOUNTS or verejny(viewer):
         return []
-    return [{"email": r["email"], "name": r["name"]} for r in ACCOUNTS.list() if not r["disabled"]]
+    return [{"email": r["email"], "name": r["name"]} for r in ACCOUNTS.list()
+            if not r["disabled"] and not r.get("verejny")]
+
+
+def verejny(user):
+    """Je účet z veřejné registrace? Slovník nemusí mít sloupec — rozhodne databáze."""
+    if not user:
+        return False
+    if "verejny" in user:
+        return bool(user["verejny"])
+    u = ACCOUNTS.get(user.get("email")) if ACCOUNTS and user.get("email") else None
+    return bool(u and u.get("verejny"))
 
 
 def _resolve(emails):

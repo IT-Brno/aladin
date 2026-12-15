@@ -266,7 +266,7 @@ def people(firma=LEGACY):
                  "spravce": m["id"] in data["spravci"]} for m in firmy.clenove(firma)]
     out = []
     for r in shared.ACCOUNTS.list():
-        if r["disabled"]:
+        if r["disabled"] or r.get("verejny"):
             continue
         level = shared.ACCOUNTS.company_level(r)
         out.append({"email": r["email"], "name": r["name"], "firma": level,

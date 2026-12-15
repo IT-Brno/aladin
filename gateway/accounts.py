@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS users (
     salt     BLOB NOT NULL,
     hash     BLOB NOT NULL,
     created  REAL NOT NULL,
-    disabled INTEGER NOT NULL DEFAULT 0
+    disabled INTEGER NOT NULL DEFAULT 0,
+    verejny  INTEGER NOT NULL DEFAULT 0     -- z veřejné registrace (gateway/registrace.py)
 );
 -- Passkey (WebAuthn) jako druhý krok přihlášení (gateway/webauthn.py).
 CREATE TABLE IF NOT EXISTS passkeys (
@@ -266,6 +267,10 @@ class Accounts:
         if "recovery" not in have:
             self.db.execute("ALTER TABLE users ADD COLUMN recovery TEXT NOT"
                             " NULL DEFAULT ''")
+        # Veřejná registrace (2.177.0): účet z /registrace žije oddělený od týmu.
+        if "verejny" not in have:
+            self.db.execute("ALTER TABLE users ADD COLUMN verejny INTEGER NOT"
+                            " NULL DEFAULT 0")
         tokens = {r["name"] for r in self.db.execute("PRAGMA table_info(tokens)")}
         if "mfa" not in tokens:
             # Tokeny z doby před 2FA mají 0 — s povinným ověřením neplatí.
@@ -282,7 +287,7 @@ class Accounts:
 
     # ── uživatelé ────────────────────────────────────────────────────────────
     def add(self, email, password, name="", role="user", vault="",
-            claude_auth="central"):
+            claude_auth="central", verejny=False):
         """Založí účet. Vrací id, nebo vyhodí ValueError."""
         email = (email or "").strip().lower()
         if "@" not in email:
@@ -294,10 +299,10 @@ class Accounts:
             try:
                 cur = self.db.execute(
                     "INSERT INTO users (email, name, role, vault, claude_auth,"
-                    " salt, hash, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    " salt, hash, created, verejny) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (email, name or "", _clean_role(role), (vault or "").strip(),
                      _clean_auth(claude_auth), salt, _hash(password, salt),
-                     time.time()))
+                     time.time(), 1 if verejny else 0))
             except sqlite3.IntegrityError:
                 raise ValueError(f"{email} už účet má.") from None
             return cur.lastrowid
@@ -411,7 +416,7 @@ class Accounts:
         with self._lock:
             row = self.db.execute(
                 "SELECT id, email, name, role, vault, claude_auth, created,"
-                " disabled FROM users WHERE email = ?",
+                " disabled, verejny FROM users WHERE email = ?",
                 ((email or "").strip().lower(),)).fetchone()
         return dict(row) if row else None
 
@@ -430,7 +435,7 @@ class Accounts:
         with self._lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT id, email, name, role, vault, claude_auth, created,"
-                " disabled, totp_secret != '' AS twofa FROM users ORDER BY email")]
+                " disabled, verejny, totp_secret != '' AS twofa FROM users ORDER BY email")]
 
     def _admin_count(self):
         return self.db.execute(
@@ -571,7 +576,8 @@ class Accounts:
         """Co o uživateli smí ven — nikdy salt ani hash."""
         return {"id": row["id"], "email": row["email"], "name": row["name"],
                 "role": row["role"], "vault": row["vault"],
-                "claude_auth": row["claude_auth"]}
+                "claude_auth": row["claude_auth"],
+                "verejny": int(row["verejny"]) if "verejny" in row.keys() else 0}
 
     def issue_token(self, user, label="", mfa=False):
         """Vydá token pro zařízení už prokázanému uživateli.
@@ -741,7 +747,14 @@ class Accounts:
             return "none"
         if user.get("role") == "admin":
             return "write"
+        if user.get("verejny"):
+            return "none"         # z veřejné registrace: do firemního Obsidianu nikdy
         with self._lock:
+            # Slovník účtu nemusí mít všechny sloupce — o veřejném rozhodne databáze.
+            pub = self.db.execute("SELECT verejny FROM users WHERE id = ?",
+                                  (user["id"],)).fetchone()
+            if pub and pub["verejny"]:
+                return "none"
             row = self.db.execute("SELECT level FROM company_access WHERE user_id = ?",
                                   (user["id"],)).fetchone()
         level = row["level"] if row else COMPANY_DEFAULT
@@ -753,7 +766,7 @@ class Accounts:
             rows = self.db.execute(
                 "SELECT u.id, u.email, u.name, u.role, c.level, c.by_email, c.updated"
                 " FROM users u LEFT JOIN company_access c ON c.user_id = u.id"
-                " WHERE u.disabled = 0 ORDER BY u.name COLLATE NOCASE, u.email").fetchall()
+                " WHERE u.disabled = 0 AND u.verejny = 0 ORDER BY u.name COLLATE NOCASE, u.email").fetchall()
         out = []
         for r in rows:
             level = "write" if r["role"] == "admin" else (r["level"] or COMPANY_DEFAULT)
@@ -773,6 +786,8 @@ class Accounts:
             raise ValueError("Takový účet tu není.")
         if target["role"] == "admin":
             raise ValueError("Admin má do firemního Obsidianu přístup vždycky.")
+        if target.get("verejny") and level != "none":
+            raise ValueError("Účet z veřejné registrace do firemního Obsidianu nesmí.")
         old = self.company_level(target)
         with self._lock:
             self.db.execute(
@@ -851,7 +866,10 @@ class Accounts:
                 return row["role"], "osobne"
             row = self.db.execute("SELECT role FROM space_access_all WHERE owner_id = ?",
                                   (owner_id,)).fetchone()
-        if row and row["role"] in SPACE_ROLES:
+            # „Všichni na serveru“ = tým, ne lidé z veřejné registrace.
+            verejny = self.db.execute("SELECT verejny FROM users WHERE id = ?",
+                                      (guest_id,)).fetchone()[0]
+        if row and row["role"] in SPACE_ROLES and not verejny:
             return row["role"], "vsem"
         return None, None
 

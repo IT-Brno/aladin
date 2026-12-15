@@ -178,6 +178,7 @@ def people(accounts, hubs=None):
         out.append({
             "id": r["id"], "email": r["email"], "name": r["name"] or "",
             "role": r["role"], "blokovany": bool(r["disabled"]),
+            "verejny": bool(r.get("verejny")),
             "overeni": bool(r["twofa"]),
             "firma": accounts.company_level(dict(r)) if not r["disabled"] else "none",
             "spravce": r["id"] in managers,

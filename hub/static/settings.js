@@ -35,9 +35,10 @@
     ['pamet',      'Paměť',     'i-book',     () => pamet(), 'dev'],
     ['ucet',       'Účet',      'i-user',     () => ucet()],
     // Firmy, lidé a přístupy ke klientům (gateway/firmy.py) — jen na bráně.
-    ['firmy',      'Firmy',     'i-folder',   () => firmy(), 'server'],
+    // `tym` = jen na bráně a ne pro účet z veřejné registrace (do firem a k botovi nepatří).
+    ['firmy',      'Firmy',     'i-folder',   () => firmy(), 'tym'],
     // WhatsApp firmy: číslo bota, skupiny, blokace a ověření vlastního čísla (gateway/wa_provoz.py).
-    ['whatsapp',   'WhatsApp',  'i-bell',     () => whatsapp(), 'server'],
+    ['whatsapp',   'WhatsApp',  'i-bell',     () => whatsapp(), 'tym'],
     ['hlas',       'Hlas',      'i-mic',      () => hlas()],
     // Export a import nastavení, skillů, napojení a konverzací do jednoho zipu (zaloha.py).
     ['zaloha',     'Záloha a přenos', 'i-save', () => zaloha()],
@@ -55,6 +56,10 @@
     ['oznameni',   'Oznámení lidem', 'i-bell', () => HubUloziste.oznameni(io), 'admin'],
     // Co počítač potřebuje (Git, Claude Code, Node…) a doinstalování (vybava.js).
     ['pocitac',    'Počítač',   'i-disk',     () => global.HubVybava.sekce({...io, state}), 'pc'],
+    // Aplikace do počítače, rozšíření do prohlížeče a telefon (stazeni.js) — pro všechny.
+    ['stazeni',    'Stažení',   'i-download', () => stazeni()],
+    // Úvodní průvodce a prohlídka Aladina znovu (onboarding.js, prohlidka.js).
+    ['pruvodce',   'Průvodce a prohlídka', 'i-bulb', () => pruvodce()],
     ['aktualizace','Aktualizace', 'i-up',     () => aktualizace()],
     ['logy',       'Logy',      'i-status',   () => logy(), 'dev'],
     ['ostatni',    'Ostatní',   'i-gear',     () => ostatni()],
@@ -64,7 +69,7 @@
   // Skupiny v panelu vlevo (pořadí sekcí zůstává, mění se jen nadpisy).
   const SKUPINY = {prehled: 'Předvolby', vzhled: 'Předvolby', projekty: 'Předvolby', agenti: 'Předvolby', pamet: 'Předvolby',
                    ucet: 'Předvolby', firmy: 'Předvolby', whatsapp: 'Předvolby', hlas: 'Předvolby', upozorneni: 'Předvolby', naplanovane: 'Přizpůsobit',
-                   panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma',
+                   panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma', stazeni: 'Platforma', pruvodce: 'Platforma',
                    aktualizace: 'Platforma', logy: 'Platforma', ostatni: 'Platforma'};
 
   /* Klíčová slova sekcí: hledání v Nastavení najde i volby uvnitř, ne jen názvy
@@ -77,6 +82,8 @@
     pamet: 'paměť obsidian poznámky brain vault',
     ucet: 'účet přihlášení heslo e-mail odhlásit google brána server 2fa token předplatné',
     firmy: 'firma firemní tým obsidian sdílené prostor',
+    stazeni: 'stáhnout stažení aplikace appka instalace windows mac linux android iphone telefon rozšíření prohlížeč chrome edge firefox opera',
+    pruvodce: 'průvodce prohlídka tutoriál nápověda návod začátek úvod jak na to',
     whatsapp: 'whatsapp zprávy telefon číslo qr',
     hlas: 'hlas diktování mikrofon elevenlabs předčítání řeč klíč',
     upozorneni: 'upozornění notifikace zvuk oznámení',
@@ -111,6 +118,26 @@
     input.setAttribute('data-1p-ignore', '');
     input.setAttribute('data-lpignore', 'true');
     input.setAttribute('data-form-type', 'other');
+  }
+
+  function stazeni() {
+    const box = section('Stažení', 'Aladin i mimo tuhle stránku: v počítači, vedle každé stránky v prohlížeči a v telefonu.');
+    box.appendChild(global.HubStazeni.panel({state, toast: io.toast}));
+    return box;
+  }
+
+  function pruvodce() {
+    const box = section('Průvodce a prohlídka', 'Projdi si znovu úvodní nastavení, nebo krátkou prohlídku toho, co kde je.');
+    const row = el('div', 'set-row');
+    const tour = el('button', 'btn primary', 'Prohlídka Aladina');
+    tour.type = 'button';
+    tour.onclick = () => { close(); setTimeout(() => global.HubProhlidka && global.HubProhlidka.start(), 150); };
+    const wiz = el('button', 'btn ghost', 'Úvodní nastavení');
+    wiz.type = 'button';
+    wiz.onclick = () => { close(); global.HubOnboarding.open({...io, state, prostor: !!(state.config && state.config.gateway_user)}); };
+    row.append(tour, wiz);
+    box.appendChild(row);
+    return box;
   }
 
   function section(title, note) {
@@ -192,7 +219,8 @@
     state = opts.state;
     if (opts.tab === 'napojeni' || opts.tab === 'pluginy') opts.tab = 'rozsireni';
     if (opts.tab === 'taby') opts.tab = 'panel';          // Tlačítka nových tabů jsou v Panelu a liště
-    if (opts.tab && SECTIONS.some(([id]) => id === opts.tab)) active = opts.tab;
+    // Otevřeno rovnou na sekci (Stažení z menu…): na úzkém okně hned ta sekce, ne seznam.
+    if (opts.tab && SECTIONS.some(([id]) => id === opts.tab)) { active = opts.tab; mobCtenar = true; }
     root = el('div', 'onb set-modal okno-velke');
     root.innerHTML = `
       <div class="onb-box">
@@ -249,7 +277,8 @@
     const u = (state && state.config && state.config.gateway_user) || null;
     const admin = !!(u && u.role === 'admin');
     return SECTIONS.filter(([, , , , flag]) => (flag !== 'dev' || dev) && (flag !== 'admin' || admin)
-                                              && (flag !== 'server' || !!u) && (flag !== 'pc' || !u));
+                                              && (flag !== 'server' || !!u) && (flag !== 'pc' || !u)
+                                              && (flag !== 'tym' || (!!u && !u.verejny)));
   }
 
   // Pro pokročilé (config.dev_mode) — jinak jednoduchý režim bez techniky.
@@ -2407,7 +2436,8 @@
             : c.pozvanka ? (c.prihlasen ? 'čeká odkaz na nové heslo' : 'pozvánka čeká na přijetí')
             : (c.overeni ? 'aktivní' : 'ještě se nepřihlásil');
           kdo.appendChild(el('div', 'set-note',
-            [c.name ? c.email : '', c.role === 'admin' ? 'správce' : 'člen', stav].filter(Boolean).join(' · ')));
+            [c.name ? c.email : '', c.role === 'admin' ? 'správce' : (c.verejny ? 'z registrace' : 'člen'),
+             c.verejny && c.pozvanka && !c.prihlasen ? 'čeká na potvrzení e-mailu' : stav].filter(Boolean).join(' · ')));
           if (c.zamceny) {
             kdo.appendChild(el('div', 'set-warn clen-zamek', 'Přihlášení zamčené po špatných pokusech'));
           }

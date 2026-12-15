@@ -432,8 +432,11 @@ def overview(accounts, user, here=None):
               for e in read_log(uid, 100)]
     # Komu jde přístup přidat: aktivní účty na bráně (jméno a e-mail) — do výběru
     # v Nastavení → Přístup, aby se e-mail nemusel opisovat.
+    # Veřejná registrace: kdo z ní je, nevidí nikoho; ostatní nevidí je.
+    ja_verejny = any(r["id"] == uid and r.get("verejny") for r in accounts.list())
     lide = sorted(({"id": r["id"], "name": r["name"] or "", "email": r["email"]}
-                   for r in accounts.list() if r["id"] != uid and not r["disabled"]),
+                   for r in accounts.list() if r["id"] != uid and not r["disabled"]
+                   and not r.get("verejny") and not ja_verejny),
                   key=lambda x: (x["name"] or x["email"]).lower())
     out = {"moje": mine, "lide": lide, "kam": _kam(accounts, user), "vsem": vsem, "zaznam": zaznam,
            "role": [{"id": r, "label": ROLE_LABELS[r]} for r in ROLES],
