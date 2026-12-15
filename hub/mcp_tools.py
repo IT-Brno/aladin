@@ -351,8 +351,13 @@ def sdilet_cteni(args):
         start = max(0, int(args.get("from") or 0))
     except (TypeError, ValueError):
         start = 0
-    data = cteni.read(path, start, tail=not start)
-    data["pracuje"] = _pracuje(path)
+    konec = args.get("konec")
+    try:
+        data = cteni.sdilene_cteni(path, str(args.get("v") or ""), None if konec is None else int(konec),
+                                   start, bool(args.get("okno")))
+    except (TypeError, ValueError) as exc:
+        raise ToolError(str(exc) or "Špatný požadavek.") from None
+    data["pracuje"] = _pracuje(path) if konec is None and not args.get("v") else False
     data["bezi"] = _relace_session(cid) is not None
     return data
 

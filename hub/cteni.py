@@ -875,6 +875,12 @@ def read(path, start=0, tail=False):
         return {"blocks": [], "next": start, "ready": True}
     hotovo, syrove = syrove[:konec + 1], None
 
+    bloky, model = _bloky_z(path, hotovo)
+    return {"blocks": bloky[-MAX_BLOCKS:], "next": start + konec + 1, "ready": True, "model": model}
+
+
+def _bloky_z(path, hotovo):
+    """Bloky z úplných řádků přepisu (bajty končící koncem řádku) + model, kterým se odpovídalo."""
     bloky = []
     model = ""
     for radek in hotovo.split(b"\n"):
@@ -894,7 +900,153 @@ def read(path, start=0, tail=False):
                 if blok.get("kind") == "me" and isinstance(entry.get("uuid"), str):
                     blok.setdefault("uuid", entry["uuid"])
                 bloky.append(blok)
-    return {"blocks": bloky[-MAX_BLOCKS:], "next": start + konec + 1, "ready": True, "model": model}
+    return bloky, model
+
+
+# Veřejný odkaz ukazuje celý chat: čte se po oknech od konce k začátku, a když
+# se přepis vyčerpá, pokračuje předchozím chatem, z něhož tenhle vznikl (kompakt,
+# větev), a odkaz nabídne i všechny větve rodiny.
+OKNO_PRED = 3 * 1024 * 1024
+MAX_OKNO_PRED = 96 * 1024 * 1024
+
+
+def read_pred(path, konec=0, velikost=OKNO_PRED):
+    """Okno přepisu končící na bajtu `konec` (0 = konec souboru). Vrací bloky a
+    `zacatek` = odkud okno začalo (0 = víc už není); další okno se čte s konec=zacatek."""
+    if not path or not os.path.isfile(path):
+        return {"blocks": [], "zacatek": 0, "next": 0, "ready": False}
+    try:
+        celkem = os.path.getsize(path)
+        konec = celkem if not konec or konec > celkem else int(konec)
+        while True:
+            start = max(0, konec - velikost)
+            with open(path, "rb") as fh:
+                fh.seek(start)
+                syrove = fh.read(konec - start)
+            if start > 0:
+                rez = syrove.find(b"\n")
+                if rez < 0:
+                    if velikost >= MAX_OKNO_PRED:
+                        return {"blocks": [], "zacatek": 0, "next": celkem, "ready": True}
+                    velikost *= 2        # jeden obří řádek (obrázek) — okno se rozšíří
+                    continue
+                start += rez + 1
+                syrove = syrove[rez + 1:]
+            break
+    except (OSError, ValueError):
+        return {"blocks": [], "zacatek": 0, "next": 0, "ready": False}
+    posledni = syrove.rfind(b"\n")
+    hotovo = syrove[:posledni + 1] if posledni >= 0 else b""
+    bloky, model = _bloky_z(path, hotovo)
+    return {"blocks": bloky, "zacatek": start, "next": celkem, "ready": True, "model": model}
+
+
+_RODINA_CACHE = {}
+
+
+def _info(path):
+    """{"od": [id předků], "titulek": str} z hlavy a konce přepisu (derived-from, custom-title)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {"od": [], "titulek": ""}
+    klic = (st.st_mtime_ns, st.st_size)
+    hit = _RODINA_CACHE.get(path)
+    if hit and hit[0] == klic:
+        return hit[1]
+    kus = 1024 * 1024
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(kus)
+            if st.st_size > kus:
+                fh.seek(max(kus, st.st_size - kus))
+                data += b"\n" + fh.read(kus)
+    except OSError:
+        return {"od": [], "titulek": ""}
+    vlastni = os.path.basename(path)[:-6]
+    od, titulek = [], ""
+    for radek in data.split(b"\n"):
+        if b'"derived-from"' in radek or b'"custom-title"' in radek:
+            try:
+                e = json.loads(radek)
+            except ValueError:
+                continue
+            if e.get("type") == "derived-from":
+                for sd in e.get("sessions") or []:
+                    i = str((sd or {}).get("id") or "")
+                    if je_id(i) and i != vlastni and i not in od:
+                        od.append(i)
+            elif e.get("type") == "custom-title":
+                titulek = str(e.get("customTitle") or titulek)
+    out = {"od": od, "titulek": titulek}
+    if len(_RODINA_CACHE) > 400:
+        _RODINA_CACHE.clear()
+    _RODINA_CACHE[path] = (klic, out)
+    return out
+
+
+def _predci(path):
+    """Předchozí chaty (id), z kterých `path` vznikl — nejbližší první."""
+    adr = os.path.dirname(path)
+    vlastni = os.path.basename(path)[:-6]
+    out, fronta = [], list(_info(path)["od"])
+    while fronta and len(out) < 50:
+        i = fronta.pop(0)
+        if i in out or i == vlastni:
+            continue
+        out.append(i)
+        p = os.path.join(adr, i + ".jsonl")
+        if os.path.isfile(p):
+            fronta += _info(p)["od"]
+    return out
+
+
+def rodina(path):
+    """{"predkove": [id…], "vetve": [{"id", "titulek"}]} — předchozí chaty a všechny větve rodiny."""
+    adr = os.path.dirname(path)
+    vlastni = os.path.basename(path)[:-6]
+    predci = _predci(path)
+    clenove = set(predci) | {vlastni}
+    vetve = {}
+    try:
+        soubory = [f for f in os.listdir(adr) if f.endswith(".jsonl") and je_id(f[:-6])]
+    except OSError:
+        soubory = []
+    zmena = True
+    while zmena and len(vetve) < 200:
+        zmena = False
+        for f in soubory:
+            fid = f[:-6]
+            if fid in clenove:
+                continue
+            inf = _info(os.path.join(adr, f))
+            if clenove & set(inf["od"]):
+                clenove.add(fid)
+                vetve[fid] = {"id": fid, "titulek": inf["titulek"]}
+                zmena = True
+    return {"predkove": predci, "vetve": list(vetve.values())}
+
+
+def sdilene_cteni(path, v="", konec=None, start=0, okno=False):
+    """Čtení pro veřejný odkaz. `v` = id chatu z rodiny (jinak ten sdílený), `konec` = čtení
+    po oknech zpět, `okno` = první načtení po oknech (bez stropu 400 bloků)."""
+    hlavni = path
+    if v and v != os.path.basename(path)[:-6]:
+        rod = rodina(path)
+        ids = set(rod["predkove"]) | {x["id"] for x in rod["vetve"]}
+        if not je_id(v) or v not in ids:
+            raise ValueError("Tahle větev k chatu nepatří.")
+        path = os.path.join(os.path.dirname(hlavni), v + ".jsonl")
+        if not os.path.isfile(path):
+            raise ValueError("Tenhle chat už neexistuje.")
+    if konec is not None:
+        return read_pred(path, konec)
+    if okno and not start:
+        data = read_pred(path, 0)
+        data["rodina"] = rodina(hlavni)
+        data["predkove_v"] = _predci(path)
+        return data
+    return read(path, start, tail=not start)
 
 
 # ── agenti ───────────────────────────────────────────────────────────────────

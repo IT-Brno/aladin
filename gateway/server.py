@@ -2774,9 +2774,21 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 start = max(0, int((query.get("from") or ["0"])[0]))
             except (TypeError, ValueError):
                 start = 0
+            # Celý chat: po oknech zpět (konec), předchozí chaty a větve rodiny (v, rodina).
+            v = str((query.get("v") or [""])[0])[:60]
+            konec = None
+            if "konec" in query:
+                try:
+                    konec = max(0, int((query.get("konec") or ["0"])[0]))
+                except (TypeError, ValueError):
+                    konec = 0
+            okno = (query.get("okno") or [""])[0] == "1"
+            args = {"chat": entry["chat"], "from": start, "v": v, "okno": okno}
+            if konec is not None:
+                args["konec"] = konec
             if proc and proc.alive():
                 try:
-                    res = mcp._hub_call(self, owner, "sdilet_cteni", {"chat": entry["chat"], "from": start}, timeout=20)
+                    res = mcp._hub_call(self, owner, "sdilet_cteni", args, timeout=30)
                 except mcp.ToolError as exc:
                     return self._json({"error": str(exc), **info}, 502)
             else:
@@ -2784,11 +2796,20 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 if not path:
                     return self._json({"error": "Chat už neexistuje.", "neplati": True}, 404)
                 from hub import cteni as _cteni
-                res = _cteni.read(path, start, tail=not start)
+                try:
+                    res = _cteni.sdilene_cteni(path, v, konec, start, okno)
+                except ValueError as exc:
+                    return self._json({"error": str(exc), **info}, 400)
                 res["pracuje"] = False
-            return self._json({**info, "blocks": self._verejne_bloky(res.get("blocks")), "next": res.get("next", 0),
-                               "ready": res.get("ready", True), "pracuje": bool(res.get("pracuje")),
-                               "model": str(res.get("model") or "")})
+            out = {**info, "blocks": self._verejne_bloky(res.get("blocks")), "next": res.get("next", 0),
+                   "ready": res.get("ready", True), "pracuje": bool(res.get("pracuje")),
+                   "model": str(res.get("model") or "")}
+            for k in ("zacatek", "rodina", "predkove_v"):
+                if k in res:
+                    out[k] = res[k]
+            if v:
+                out["psat"] = False          # do větve a do starších chatů se přes odkaz nepíše
+            return self._json(out)
         if route == "/gw/verejne/priloha":
             # Příloha od hosta: uloží se do prostoru majitele a stránka ji připojí ke zprávě.
             if not odkaz.get("psat"):
