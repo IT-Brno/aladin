@@ -1296,6 +1296,27 @@ def publish_company(user, pid, overwrite=False):
     return result
 
 
+def propose_company(user, rel, text, firma=firmy.LEGACY):
+    """Zápis do firmy z napojení (počítač, appka Claude) jde jako návrh s kartou:
+    nahraje se, až ho člověk v hubu potvrdí. Vrací cestu poznámky."""
+    firma = _firma(firma)
+    if not firmy.zapis(user, firma):
+        raise ValueError(_NO_WRITE)
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_PROPOSAL // 2:
+        raise ValueError("Poznámka chybí, nebo je moc velká.")
+    rel = company_rel(rel)
+    if not poznamky.allowed(user, rel, firma):
+        raise ValueError("Na téhle cestě je poznámka nebo složka, ke které nemáš přístup — vyber jinou.")
+    data = {"cil": rel, "text": text, "autor": user.get("email", ""),
+            "vytvoreno": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if firma != firmy.LEGACY:
+        data["firma"] = firma
+    pid = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+    safefs.write_text(home_for(user), os.path.join(PENDING, pid + ".json"),
+                      json.dumps(data, ensure_ascii=False), mode=0o600)
+    return rel
+
+
 _NO_WRITE = "Do firemního Obsidianu nemáš právo zapisovat — požádej admina nebo generála firmy."
 
 

@@ -137,6 +137,7 @@ def navrh(args):
             "vytvoreno": time.strftime("%Y-%m-%d %H:%M:%S")}
     if auto:
         data["auto"] = True
+        data["token"] = os.environ.get("HUB_VAULT_TOKEN", "")   # the hub checks it (core.firma_pending)
     if firma:
         data["firma"] = firma
     # Nejdřív dočasný soubor: hub čte jen hotové .json, rozepsaný návrh nevidí.

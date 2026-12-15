@@ -1756,6 +1756,16 @@ def vault_graph(vault=""):
 # (/gw/firma/publish) — do firemního trezoru prostor sám zapsat nemůže.
 FIRMA_PENDING = os.path.join(HOME, ".firma", "ke-schvaleni")
 _FIRMA_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+# Consent to publish without a card is given by the tab the user opened, so the hub
+# remembers it itself: {token it handed to that tab: company vault}. A variable or a
+# field in the proposal file alone is something Claude can write by itself.
+_FIRMA_TOKENS = {}
+
+
+def firma_token(vault):
+    token = secrets.token_hex(16)
+    _FIRMA_TOKENS[token] = vault
+    return token
 # Co vypadá jako přihlašovací údaj: z firemního tabu se to nenahraje tiše.
 _SECRET = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}"
@@ -1811,7 +1821,8 @@ def firma_pending():
         texts = lambda key: [str(x) for x in data.get(key) or [] if isinstance(x, (str, int))][:50]
         # Z firemního tabu se nahrává bez karty — ale co vypadá jako heslo nebo
         # klíč, se tiše nenahraje: hub se na to zeptá kartou.
-        auto = bool(data.get("auto")) and kind == "firma"
+        auto = bool(data.get("auto")) and kind == "firma" and \
+            _FIRMA_TOKENS.get(str(data.get("token") or "")) == where
         citlive = auto and bool(_SECRET.search(str(data.get("text") or "")))
         out.append({"id": pid, "druh": kind, "auto": auto and not citlive, "citlive": citlive,
                     "firma": firma, "firma_nazev": (firma_info(where) or {}).get("nazev", ""),
@@ -3926,6 +3937,7 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
         env["HUB_AGENT_RESUME"] = resume  # ve které konverzaci tab pokračuje
     if firma:
         env["HUB_VAULT"] = vault
+        env["HUB_VAULT_TOKEN"] = firma_token(vault)
     if session and spec.get("session_arg"):
         env["HUB_SESSION_ID"] = session
     if launch:

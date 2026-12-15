@@ -585,7 +585,8 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "obsidian_zapis", "title": "Zapsat poznámku",
      "description": "Uloží poznámku (Markdown) do Obsidianu. Firemní jen s právem zápisu "
-                    "a uvidí ji celý tým; sdílený jen jako člen. Existující poznámku "
+                    "a zapíše se až po potvrzení karty v Aladinu (uvidí ji celý tým); sdílený "
+                    "jen jako člen. Existující poznámku "
                     "přepíše jen s prepsat=true.",
      "inputSchema": _s("", cesta={"type": "string", "_req": True},
                        text={"type": "string", "_req": True}, obsidian=dict(OBSIDIAN),
@@ -716,9 +717,11 @@ def run_tool(h, user, name, args):
             raise ToolError("Chybí text poznámky.")
         try:
             if which == "firma" or which.startswith("firma:"):
-                result = workspace.write_company(user, args.get("cesta"), text,
-                                                 bool(args.get("prepsat")), via="mcp",
-                                                 firma=which[6:] or firmy.LEGACY)
+                rel = workspace.propose_company(user, args.get("cesta"), text,
+                                                firma=which[6:] or firmy.LEGACY)
+                return {"ok": True, "cesta": rel, "ceka_na_potvrzeni": True,
+                        "zprava": "Zatím nezapsáno: v Aladinu na serveru čeká karta s náhledem, "
+                                  "poznámka se uloží, až ji tam člověk potvrdí."}
             elif which.startswith("sdilene:"):
                 result = shared.write_note(user, which[8:], args.get("cesta"), text,
                                            bool(args.get("prepsat")))
