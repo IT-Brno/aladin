@@ -36,6 +36,7 @@ from hub import __version__, qr
 
 from . import webauthn
 from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz, wa_poznamky
+from . import google_login, obnova
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                slozky, totp, workspace)
 from .accounts import Accounts
@@ -608,8 +609,8 @@ code{font-family:ui-monospace,SFMono-Regular,monospace;color:var(--fg);overflow-
 a.button{display:block;text-align:center;margin-top:22px;padding:12px;border-radius:9px;
 background:var(--fg);color:var(--bg);font-weight:600;text-decoration:none;border:1px solid var(--fg)}
 a.button:hover{background:#d4d4d4;border-color:#d4d4d4}
-button.druhy,#pklogin{background:transparent;color:var(--fg);border:1px solid var(--line2)}
-button.druhy:hover,#pklogin:hover{background:#171717;border-color:var(--fg)}
+a.button.druhy,button.druhy,#pklogin{background:transparent;color:var(--fg);border:1px solid var(--line2)}
+a.button.druhy:hover,button.druhy:hover,#pklogin:hover{background:#171717;border-color:var(--fg)}
 </style>
 """ + body + "</html>").encode("utf-8")
 
@@ -863,6 +864,13 @@ nebo podle tvého e-mailu.</li>
 </style>"""
 
 
+def _google_tlacitko():
+    if not google_login.zapnuto():
+        return ""
+    return ('<p class=hint style="text-align:center;margin:16px 0 0">nebo</p>'
+            '<a class="button druhy" style="margin-top:8px" href="/login/google">Pokračovat přes Google</a>')
+
+
 def _registrace_odkaz():
     if not registrace.zapnuto():
         return ""
@@ -881,6 +889,8 @@ def login_page(error=""):
 <input name=password type=password autocomplete=current-password required>
 <button type=submit>Přihlásit se</button>
 {err}
+<p class=hint style="margin-top:14px"><a href="/zapomenute-heslo">Zapomněl jsi heslo?</a></p>
+{_google_tlacitko()}
 {_registrace_odkaz()}
 {LOGIN_HELP}
 </form>
@@ -1157,6 +1167,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._pozvanka(method)
             if route == "/registrace":
                 return self._registrace(method)
+            if route == "/zapomenute-heslo":
+                return self._zapomenute_heslo(method)
+            if route == "/login/google":
+                return self._google_start()
+            if route == "/login/google/callback":
+                return self._google_zpet()
             if route == "/logout":
                 return self._logout()
             if route == "/login/2fa":
@@ -1827,6 +1843,60 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self._send(200, _page(title, registrace.page(str(exc), form=form)), HTML)
         return self._send(200, _page(title, registrace.page(hotovo=True)), HTML)
+
+    def _zapomenute_heslo(self, method):
+        """Odkaz na nové heslo e-mailem (gateway/obnova.py)."""
+        title = "Nové heslo — Aladin"
+        if method != "POST":
+            return self._send(200, _page(title, obnova.page()), HTML)
+        form = self._read_form()
+        base = ("https://" if self._https() else "http://") + self._public_host()
+        try:
+            obnova.poslat(self.accounts, form.get("email"), base, self._client_ip())
+        except ValueError as exc:
+            return self._send(200, _page(title, obnova.page(str(exc), email=str(form.get("email") or ""))), HTML)
+        return self._send(200, _page(title, obnova.page(hotovo=True)), HTML)
+
+    def _google_redirect_uri(self):
+        return ("https://" if self._https() else "http://") + self._public_host() + "/login/google/callback"
+
+    def _google_start(self):
+        try:
+            url, state = google_login.start(self._google_redirect_uri())
+        except ValueError as exc:
+            return self._send(200, login_page(str(exc)), HTML)
+        flags = "; Secure" if self._https() else ""
+        cookie = (f"{google_login.COOKIE}={state}; Path=/login/google; HttpOnly; SameSite=Lax; "
+                  f"Max-Age={google_login.TTL}{flags}")
+        return self._redirect(url, extra={"Set-Cookie": cookie})
+
+    def _google_zpet(self):
+        """Google vrátil člověka sem: e-mail se najde mezi účty a pokračuje se jako po hesle."""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        smazat = {"Set-Cookie": f"{google_login.COOKIE}=; Path=/login/google; HttpOnly; Max-Age=0"}
+
+        def chyba(text):
+            return self._send(200, login_page(text), HTML, smazat)
+        if q.get("error"):
+            return chyba("Přihlášení přes Google se nedokončilo.")
+        cookies = {k.strip(): v for k, _, v in (c.partition("=") for c in
+                   self.headers.get("Cookie", "").split(";"))}
+        keys = self._fail_keys()
+        wait = self.accounts.fail_wait(keys)
+        if wait:
+            return chyba(too_many(wait))
+        try:
+            email = google_login.dokoncit(q.get("code", [""])[0], q.get("state", [""])[0],
+                                          cookies.get(google_login.COOKIE, ""), self._google_redirect_uri())
+        except ValueError as exc:
+            return chyba(str(exc))
+        user = self.accounts.get(email)
+        if not user or user.get("disabled"):
+            self._failed(keys)
+            odkaz = " Založ si ho přes „Nemáš účet?“." if registrace.zapnuto() else " Požádej správce, ať ti ho založí."
+            return chyba(f"K e-mailu {email} tu žádný účet není." + odkaz)
+        print(f"přihlášení přes Google: účet #{user['id']}", flush=True)
+        return self._po_hesle(user, "Google · " + self.headers.get("User-Agent", "")[:50])
 
     def _pozvanka(self, method):
         """Odkaz z pozvánky: nový člověk si nastaví heslo a pokračuje rovnou

@@ -54,3 +54,17 @@ test('chunk splits long text on paragraphs and keeps everything', () => {
 test('stripMention removes only leading mentions', () => {
   assert.equal(stripMention('@420111222333   ahoj @420999'), 'ahoj @420999')
 })
+
+test('group message carries the quoted text and names mentioned people', () => {
+  const names = new Map([['420555666777', 'Adam Uher']])
+  const m = {
+    key: { remoteJid: '1@g.us', participant: '420777123456@s.whatsapp.net' }, pushName: 'Tomáš',
+    message: { extendedTextMessage: {
+      text: 'Toto myslim @99887766 a @420555666777',
+      contextInfo: { mentionedJid: [BOT[1], '420555666777@s.whatsapp.net'], participant: '420555666777@s.whatsapp.net',
+        quotedMessage: { conversation: 'Aladine mame tu nejaky nehovoty tasky ?' } } } },
+  }
+  const ev = buildEvent(m, BOT, names)
+  assert.equal(ev.text, 'Toto myslim a @Adam Uher')
+  assert.deepEqual(ev.citovano, { od: 'Adam Uher', text: 'Aladine mame tu nejaky nehovoty tasky ?' })
+})

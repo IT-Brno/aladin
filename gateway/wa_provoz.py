@@ -27,9 +27,10 @@ from . import config, firmy, rozbor, shared, uloziste, wa_poznamky, whatsapp, wo
 
 HISTORIE_ZPRAV = 12            # kolik posledních zpráv si pamatuje na chat
 HISTORIE_PLATI = 6 * 3600      # po jak dlouhém tichu se historie zahodí
-SKUPINA_ZPRAV = 300            # kolik zpráv se drží na povolenou skupinu
-SKUPINA_PLATI = 30 * 86400     # a jak dlouho
-SKUPINA_DO_ODPOVEDI = 40       # kolik z nich vidí odpověď ve skupině
+SKUPINA_ZPRAV = 3000           # kolik zpráv se drží na povolenou skupinu
+SKUPINA_PLATI = 90 * 86400     # a jak dlouho
+SKUPINA_DO_ODPOVEDI = 600      # kolik z nich vidí odpověď ve skupině (nejvýš do SKUPINA_ZNAKU)
+SKUPINA_ZNAKU = 70_000         # strop textu konverzace, který jde Claudovi
 PREHLED_ZNAKU = 60_000         # strop přehledu skupin pro soukromý dotaz generála
 MAX_ODPOVED = 3500
 STAV_PLATI = 90                # po kolika vteřinách bez zprávy z bridge je číslo "nepřipojeno"
@@ -49,7 +50,15 @@ Pokud se někdo ptá na interní věci, řekni, že k nim tady nemáš přístup
 {kontext}"""
 
 KONTEXT_SKUPINA = ("* Píšeš do skupinového chatu, kde tě vidí všichni členové. Nic soukromého sem nepatří. "
-                   "Zprávy jsou označené jménem odesílatele.")
+                   "Zprávy jsou označené jménem odesílatele.\n"
+                   "* Máš celou dosavadní konverzaci téhle skupiny (níž, od nejstarší po nejnovější, s datem a časem). "
+                   "Otázka na tebe se skoro vždy týká právě jí: když se někdo ptá na „to“, „toto“, „ty tasky“, „co jsme "
+                   "řešili“, najdi odpověď v konverzaci a odpověz z ní konkrétně (jména, termíny, čísla). "
+                   "Zpráva označená [odpověď na …] míří na tu citovanou zprávu — řeš ji. Když se ptá na něco jiného "
+                   "člověka, bere se to z jeho zpráv.\n"
+                   "* Nevyptávej se, co tím myslel, když se to z konverzace dá poznat. „Nevím“ říkej jen u toho, co "
+                   "v konverzaci opravdu není, a řekni, co ti chybí. Pravidlo o nepřístupu k datům firmy výš platí jen "
+                   "pro věci mimo tuhle konverzaci.")
 KONTEXT_DM = "* Píšeš soukromě s člověkem z firmy: {kdo}."
 
 POKYNY_POZNAMKY = """Jsi asistent firmy „{firma}“ na WhatsAppu a píšeš soukromě s člověkem z firmy: {kdo}. \
@@ -209,10 +218,25 @@ def _skupina_zapomenout(slug, jid):
             _skupiny_ulozit(slug, data)
 
 
+def _s_citaci(ev, text):
+    """Zpráva ve skupině i s tím, na kterou odpovídá."""
+    c = ev.get("citovano")
+    if isinstance(c, dict) and c.get("text"):
+        od = str(c.get("od") or "někoho")[:60]
+        return f"[odpověď na {od}: „{str(c['text'])[:400]}“] {text}"
+    return text
+
+
 def _skupina_historie(slug, jid):
     with _LOCK:
         zpravy = _skupiny_nacist(slug).get(str(jid), {}).get("zpravy", [])
-    return [(kdo, t) for _, kdo, t in zpravy[-SKUPINA_DO_ODPOVEDI:]]
+    out, znaku = [], 0
+    for cas, kdo, t in reversed(zpravy[-SKUPINA_DO_ODPOVEDI:]):
+        znaku += len(t) + len(kdo) + 16
+        if znaku > SKUPINA_ZNAKU:
+            break
+        out.append((time.strftime("%d.%m. %H:%M", time.localtime(cas)) + " " + kdo, t))
+    return list(reversed(out))
 
 
 def _prehled_skupin(slug):
@@ -443,7 +467,8 @@ def udalost(slug, ev):
             out["odpovedi"].append({"komu": komu, "text": t, "citovat": bool(citovat and not dm)})
 
     if akce == "kontext":
-        _skupina_zapsat(slug, ev.get("skupina"), ev.get("skupina_nazev"), str(ev.get("jmeno") or "někdo"), text)
+        _skupina_zapsat(slug, ev.get("skupina"), ev.get("skupina_nazev"), str(ev.get("jmeno") or "někdo"),
+                        _s_citaci(ev, text))
     elif akce == "kod":
         uid = whatsapp.over_kod(slug, ev.get("od"), rozh.get("argument"))
         if uid:
@@ -483,7 +508,7 @@ def udalost(slug, ev):
             kdo = u.get("name") or u.get("email") or str(ev.get("jmeno") or "člověk, kterého pustil správce")[:60]
         system = POKYNY.format(firma=_nazev_firmy(slug),
                                kontext=KONTEXT_SKUPINA if skupina else KONTEXT_DM.format(kdo=kdo))
-        dotaz = f"{jmeno}: {text}" if skupina else text
+        dotaz = f"{jmeno}: {_s_citaci(ev, text)}" if skupina else text
         soubory = napojeni = None
         if skupina:
             hist = _skupina_historie(slug, klic)
@@ -507,7 +532,7 @@ def udalost(slug, ev):
         odpoved = _zeptat_se(slug, system, hist, dotaz, soubory, napojeni, rozh.get('uid'))
         if odpoved:
             if skupina:
-                _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), jmeno, text)
+                _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), jmeno, _s_citaci(ev, text))
                 _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), "Asistent", odpoved)
             else:
                 _zapamatuj(slug, klic, jmeno, text)

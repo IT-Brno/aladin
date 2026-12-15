@@ -136,6 +136,16 @@ class Provoz(base.Zaklad):
         wp.wa_poznamky._ZETONY[z] = (7, 0)
         self.assertIsNone(wp.wa_poznamky.pocitac_uid(z))
 
+    def test_skupina_vidi_citovanou_zpravu_a_celou_konverzaci(self):
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        for i in range(120):
+            wp.udalost("a", sk(TEL_C, f"zpráva {i}") | {"oznacen": False, "odpoved_botovi": False})
+        wp.udalost("a", sk(TEL_C, "co jsme řešili?") | {"citovano": {"od": "Adam", "text": "máme nehotové tasky?"}})
+        system, hist, text = self.dotazy[-1]
+        self.assertIn("[odpověď na Adam: „máme nehotové tasky?“]", text)
+        self.assertGreater(len(hist), 100)                       # dřív jen 40 zpráv
+        self.assertIn("celou dosavadní konverzaci", system)
+
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
         wp.udalost("a", dm(TEL_C, "/nova"))

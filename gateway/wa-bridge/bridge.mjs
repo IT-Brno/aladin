@@ -24,7 +24,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from 'baileys'
 
-import { buildEvent, chunk, digitsOf, senderPhone } from './lib.mjs'
+import { buildEvent, chunk, digitsOf, rememberNames, senderPhone } from './lib.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const GATEWAY = process.env.WA_GATEWAY_URL || 'http://127.0.0.1:8800'
@@ -87,9 +87,13 @@ async function groupName(s, jid) {
   return groupNames.get(jid)
 }
 
+const names = new Map() // digits of a participant id -> push name (memory only)
+
 async function onMessage(slug, s, m) {
   if (Number(m.messageTimestamp) < BOOTED_AT - 60) return // backlog replayed on connect
-  const ev = buildEvent(m, s.botIds)
+  rememberNames(m, names)
+  if (m.message?.messageHistoryBundle) log(`[${slug}] přišla historie skupiny (messageHistoryBundle) — zatím se nečte`)
+  const ev = buildEvent(m, s.botIds, names)
   if (!ev) return
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
   const typing = setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000)

@@ -53,6 +53,34 @@ export function addressedToBot(m, botIds) {
   return { oznacen, odpoved_botovi: odpoved }
 }
 
+// Text of the message this one replies to, with who wrote it ("" when it is not a reply).
+export function quotedOf(m, names = new Map()) {
+  const ctx = contextOf(m)
+  const q = ctx.quotedMessage
+  if (!q) return null
+  const text = String(
+    q.conversation || q.extendedTextMessage?.text || q.imageMessage?.caption ||
+    q.videoMessage?.caption || q.documentMessage?.caption || '').trim()
+  if (!text) return null
+  const d = digitsOf(ctx.participant)
+  return { od: names.get(d) || '', text: text.slice(0, 1500) }
+}
+
+// "@4091463… adam se ba neco ptal" -> mentions of the bot vanish, mentions of other people
+// become "@Name" when the name is known (people are named by the messages they sent).
+export function cleanMentions(text, m, botIds, names = new Map()) {
+  const mine = new Set(botIds.map(digitsOf).filter(Boolean))
+  const ctx = contextOf(m)
+  let out = String(text || '')
+  for (const j of ctx.mentionedJid || []) {
+    const d = digitsOf(j)
+    if (!d) continue
+    const token = new RegExp(`@${d}\\b`, 'g')
+    out = out.replace(token, mine.has(d) ? '' : '@' + (names.get(d) || 'někdo'))
+  }
+  return out.replace(/\s{2,}/g, ' ').trim()
+}
+
 // Removes the leading @mention token of the bot ("@420777123456 ahoj" -> "ahoj").
 export const stripMention = (text) => text.replace(/^(@\d{6,}\s*)+/, '').trim()
 
@@ -73,7 +101,7 @@ export function chunk(text, size = 3500) {
 }
 
 // Event for the gateway from one incoming message. Returns null for what is never relayed.
-export function buildEvent(m, botIds) {
+export function buildEvent(m, botIds, names = new Map()) {
   if (!m.message || m.key.fromMe) return null
   const chat = m.key.remoteJid
   if (!chat || chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return null
@@ -85,7 +113,19 @@ export function buildEvent(m, botIds) {
   if (isGroup) {
     ev.skupina = chat
     Object.assign(ev, addressedToBot(m, botIds))
-    ev.text = stripMention(text)
+    ev.text = stripMention(cleanMentions(text, m, botIds, names))
+    const q = quotedOf(m, names)
+    if (q) ev.citovano = q
   }
   return ev
+}
+
+// Remember who is who: the digits of every id a message carries -> its push name.
+export function rememberNames(m, names) {
+  const name = String(m.pushName || '').trim()
+  if (!name) return
+  for (const j of [m.key?.participant, m.key?.participantPn, m.key?.participantAlt, m.key?.senderPn]) {
+    const d = digitsOf(j)
+    if (d) names.set(d, name)
+  }
 }
