@@ -128,12 +128,11 @@ class Provoz(base.Zaklad):
         finally:
             wp.wa_poznamky.napojeni = puvodni
 
-    def test_zeton_na_pocitac_je_jen_pro_cteni_a_vyprsi(self):
+    def test_zeton_na_pocitac_vyprsi(self):
         z = wp.wa_poznamky.pocitac_zeton(7)
         self.assertEqual(wp.wa_poznamky.pocitac_uid(z), 7)
         self.assertIsNone(wp.wa_poznamky.pocitac_uid(z + "x"))
         self.assertIsNone(wp.wa_poznamky.pocitac_uid(""))
-        self.assertTrue(wp.wa_poznamky.POCITAC_OPS.isdisjoint({"write", "edit", "exec", "run", "upload"}))
         wp.wa_poznamky._ZETONY[z] = (7, 0)
         self.assertIsNone(wp.wa_poznamky.pocitac_uid(z))
 

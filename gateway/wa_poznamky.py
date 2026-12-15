@@ -82,10 +82,8 @@ def napojeni(user):
     return out, home
 
 
-# Počítač člověka pro WhatsApp: jen čtení. Žeton platí krátce, patří jednomu účtu
-# a brána s ním pustí jen tyhle operace (viz server._pocitac_call).
-POCITAC_OPS = {"list", "ls", "read", "find"}
-POCITAC_NASTROJE = ("pocitace", "slozka", "precist", "hledat")
+# Počítač člověka pro WhatsApp: stejné nástroje jako v prostoru na serveru. Žeton platí
+# krátce a patří jednomu účtu; co smí, hlídá dál počítač (povolený přístup v appce).
 POCITAC_PLATI = 20 * 60
 _ZETONY = {}
 
