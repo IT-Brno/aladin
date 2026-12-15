@@ -652,6 +652,22 @@ def cmd_registrace(a, args):
         print(f"  {r['email']}  {r['name'] or ''}")
 
 
+def cmd_prehled(a, args):
+    """Kdo se kdy zaregistroval a naposledy přihlásil (nejnovější registrace nahoře)."""
+    import time as _t
+
+    def d(ts):
+        return _t.strftime("%d.%m. %H:%M", _t.localtime(ts)) if ts else "nikdy"
+    lide = a.prehled()
+    nove = [u for u in lide if u["created"] >= _t.time() - args.dny * 86400]
+    print(f"Účtů celkem {len(lide)}  ·  z registrace {sum(1 for u in lide if u['verejny'])}"
+          f"  ·  nových za {args.dny} dní: {len(nove)}")
+    print(f"{'e-mail':36} {'zaregistrován':14} {'naposledy':14} zařízení  druh")
+    for u in lide[:args.pocet]:
+        druh = ("zablokovaný " if u["disabled"] else "") + ("registrace" if u["verejny"] else u["role"])
+        print(f"{u['email'][:36]:36} {d(u['created']):14} {d(u['naposledy']):14} {u['zarizeni']:<8} {druh}")
+
+
 def cmd_smtp(a, args):
     """Schránka, ze které brána posílá pozvánky (gateway/posta.py)."""
     from . import posta
@@ -1150,6 +1166,11 @@ def build_parser():
     rg.add_argument("--tokeny", type=int, default=None, help="týdenní strop napsaných tokenů")
     rg.add_argument("--max", type=int, default=None, help="kolik účtů z registrace smí být")
     rg.set_defaults(func=cmd_registrace)
+
+    pr = sub.add_parser("prehled", help="účty: kdy se zaregistrovali a naposledy přihlásili")
+    pr.add_argument("--dny", type=int, default=7, help="kolik dní zpět se počítají nové účty")
+    pr.add_argument("--pocet", type=int, default=40, help="kolik řádků vypsat")
+    pr.set_defaults(func=cmd_prehled)
 
     sm = sub.add_parser("smtp", help="schránka, ze které chodí pozvánky e-mailem")
     sm.add_argument("action", choices=("status", "set", "test", "remove"))

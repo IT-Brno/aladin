@@ -437,6 +437,15 @@ class Accounts:
                 "SELECT id, email, name, role, vault, claude_auth, created,"
                 " disabled, verejny, totp_secret != '' AS twofa FROM users ORDER BY email")]
 
+    def prehled(self):
+        """Účty s datem založení a posledním přihlášením (nejnovější tokeny zařízení)."""
+        with self._lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT u.id, u.email, u.name, u.role, u.created, u.disabled, u.verejny,"
+                " (SELECT MAX(seen) FROM tokens t WHERE t.user_id = u.id) AS naposledy,"
+                " (SELECT COUNT(*) FROM tokens t WHERE t.user_id = u.id) AS zarizeni"
+                " FROM users u ORDER BY u.created DESC")]
+
     def _admin_count(self):
         return self.db.execute(
             "SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0"
