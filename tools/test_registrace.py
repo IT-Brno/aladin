@@ -47,6 +47,17 @@ class Registrace(unittest.TestCase):
             self.reg()
         self.assertIsNone(self.a.get("novy@seznam.cz"))
 
+    def test_registrace_pres_google_zalozi_ucet_bez_emailu(self):
+        u = registrace.z_googlu(self.a, "google@seznam.cz", "Gita Google", "1.2.3.4")
+        self.assertTrue(u["verejny"])
+        self.assertEqual(u["name"], "Gita Google")
+        self.assertEqual(spotreba.limity()["google@seznam.cz"]["stopka"], True)
+        self.posta.assert_not_called()
+        registrace.uloz(zapnuto=False)
+        with self.assertRaises(ValueError):
+            registrace.z_googlu(self.a, "jiny@seznam.cz", "Jiný", "1.2.3.5")
+        self.assertIsNone(self.a.get("jiny@seznam.cz"))
+
     def test_novy_ucet_limit_a_email(self):
         self.reg()
         u = self.a.get("novy@seznam.cz")

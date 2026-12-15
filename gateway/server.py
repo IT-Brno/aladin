@@ -1899,6 +1899,12 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return chyba(str(exc))
         user = self.accounts.get(email)
+        if not user and registrace.zapnuto():
+            # Registrace přes Google: účet vznikne hned, e-mail je ověřený Googlem.
+            try:
+                user = registrace.z_googlu(self.accounts, email, google_login.posledni_jmeno, self._client_ip())
+            except ValueError as exc:
+                return chyba(str(exc))
         if not user or user.get("disabled"):
             self._failed(keys)
             odkaz = " Založ si ho přes „Nemáš účet?“." if registrace.zapnuto() else " Požádej správce, ať ti ho založí."

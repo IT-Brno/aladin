@@ -33,6 +33,9 @@ _lock = threading.Lock()
 _stavy = {}             # state -> (verifier, expires)
 
 
+posledni_jmeno = ""   # jméno z Googlu k poslednímu přihlášení (jen pro založení účtu)
+
+
 def klient():
     try:
         with open(FILE, encoding="utf-8") as fh:
@@ -116,4 +119,6 @@ def dokoncit(code, state, cookie_state, redirect_uri):
     email = str(c.get("email") or "").strip().lower()
     if not email or c.get("email_verified") not in (True, "true"):
         raise ValueError("Google u tohohle účtu nepotvrdil e-mail.")
+    global posledni_jmeno
+    posledni_jmeno = " ".join(str(c.get("name") or "").split())[:80]
     return email

@@ -253,6 +253,26 @@ def registrovat(accounts, form, base, ip):
     return {"ok": True, "id": user["id"]}
 
 
+def z_googlu(accounts, email, jmeno, ip):
+    """Založí účet pro e-mail ověřený Googlem (registrace přes Google). Heslo nemá,
+    přihlašuje se Googlem (nebo si ho nastaví přes „Zapomenuté heslo“). Vrací
+    účet, nebo vyhodí ValueError s hláškou pro člověka."""
+    nast = nastaveni()
+    if not nast["zapnuto"]:
+        raise ValueError("Registrace je teď vypnutá. Účet ti může založit správce.")
+    if not _smi(ip):
+        raise ValueError("Registrací je teď moc najednou. Zkus to za hodinu.")
+    uklid(accounts)
+    if len(verejni(accounts)) >= int(nast["max"]):
+        _zapis("plno", email=email, ip=ip)
+        raise ValueError("Aladin je teď plný. Zkus to prosím za pár dní, nebo napiš správci.")
+    accounts.add(email, secrets.token_urlsafe(24), name=(jmeno or email.split("@")[0])[:80], role="user",
+                 claude_auth="central", verejny=True)
+    spotreba.set_limity(email, usd=nast["usd"], tokeny=nast["tokeny"], stopka=True)
+    _zapis("novy-google", email=email, ip=ip)
+    return accounts.get(email)
+
+
 def page(error="", hotovo=False, form=None, podminky="/ochrana-soukromi"):
     """Stránka /registrace (HTML do server._page)."""
     import html
@@ -286,5 +306,8 @@ bez limitu pojedeš, když si připojíš svoje předplatné Claude.</p>
 <span>Souhlasím s <a href="{e(podminky)}" target=_blank>podmínkami a zpracováním osobních údajů</a>.</span></label>
 <button type=submit>Založit účet</button>
 {err}
+<p class=hint style="text-align:center;margin:16px 0 0">nebo</p>
+<a class="button druhy" style="margin-top:8px" href="/login/google">Registrovat se přes Google</a>
+<p class=sub style="margin-top:8px;font-size:13px">Přes Google se souhlas s podmínkami bere jako dán.</p>
 <p class=sub style="margin-top:14px">Účet už máš? <a href="/login">Přihlas se</a>.</p>
 </form>"""
