@@ -1836,6 +1836,12 @@ class Handler(BaseHTTPRequestHandler):
         """Veřejná registrace (gateway/registrace.py). Účet vznikne bez
         známého hesla, heslo si člověk nastaví odkazem z e-mailu (/pozvanka)."""
         title = "Založit účet — Aladin"
+        ja = self._user()
+        if ja:      # už přihlášený nic zakládat nemá — druhý účet by znamenal i druhé 2FA
+            return self._send(200, _page(title, f"""
+<div class=card><h1>Účet už máš</h1>
+<p class=sub>Jsi přihlášený jako <b>{html.escape(ja.get("email", ""))}</b>. Druhý účet si zakládat nemusíš.</p>
+<a class=button href="/">Zpátky do Aladina</a></div>"""), HTML)
         if method != "POST":
             return self._send(200, _page(title, registrace.page()), HTML)
         form = self._read_form()
