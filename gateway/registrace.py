@@ -159,7 +159,7 @@ def _texty(odkaz, server, email, jmeno, uz_ma=False):
         telo = (f"<p style=\"margin:0 0 16px\">Někdo (nejspíš ty) se chtěl zaregistrovat s e-mailem "
                 f"<b>{e(email)}</b>. Účet s tímhle e-mailem už existuje.</p>"
                 f"<p style=\"margin:0 0 20px\"><a href=\"https://{e(server)}/login\" style=\"display:inline-block;"
-                "background:#4c97f0;color:#fff;text-decoration:none;font-weight:600;padding:11px 20px;"
+                "background:#fafafa;color:#000;text-decoration:none;font-weight:600;padding:11px 20px;"
                 "border-radius:8px\">Přihlásit se</a></p>"
                 "<p style=\"margin:0;color:#57606a;font-size:14px\">Když jsi to nebyl(a) ty, nic nedělej.</p>")
     else:
@@ -176,7 +176,7 @@ def _texty(odkaz, server, email, jmeno, uz_ma=False):
         telo = (f"<p style=\"margin:0 0 16px\">{e(oslovení)} díky za registraci do Aladina na "
                 f"<b>{e(server)}</b>.</p>"
                 f"<p style=\"margin:0 0 20px\"><a href=\"{e(odkaz)}\" style=\"display:inline-block;"
-                "background:#4c97f0;color:#fff;text-decoration:none;font-weight:600;padding:11px 20px;"
+                "background:#fafafa;color:#000;text-decoration:none;font-weight:600;padding:11px 20px;"
                 "border-radius:8px\">Potvrdit e-mail a nastavit heslo</a></p>"
                 "<p style=\"margin:0 0 10px;color:#57606a;font-size:14px\">Pak si v mobilu zapneš ověření "
                 "kódem a Aladin tě provede nastavením.</p>"

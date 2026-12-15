@@ -569,40 +569,47 @@ def _page(title, body):
 <link rel=manifest href="/manifest.webmanifest">
 <link rel=icon href="/favicon.ico" sizes=any>
 <link rel=apple-touch-icon href="/icon-192.png">
-<meta name=theme-color content="#0d1117">
+<meta name=theme-color content="#000000">
 <meta name=mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <meta name=apple-mobile-web-app-title content="Aladin">
 <style>
-:root{color-scheme:dark}
+:root{color-scheme:dark;--bg:#000;--card:#0a0a0a;--line:#262626;--line2:#404040;--fg:#fafafa;--dim:#a3a3a3;--mute:#737373}
 *{box-sizing:border-box}
-body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;
-min-height:100vh;display:grid;place-items:center;background:#0d1117;color:#e6edf3;padding:24px}
-.card{width:100%;max-width:24rem;background:#1b2129;border:1px solid #30363d;
-border-radius:12px;padding:28px}
-h1{font-size:1.25rem;margin:0 0 4px}
-p.sub{margin:0 0 20px;color:#8b949e;font-size:.9rem}
-label{display:block;margin:14px 0 4px;font-size:.85rem;color:#c9d1d9}
-input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid #30363d;
-background:#0d1117;color:#e6edf3;font-size:1rem}
-input:focus{outline:none;border-color:#4c97f0}
-button{margin-top:20px;width:100%;padding:11px;border:0;border-radius:8px;
-background:#4c97f0;color:#0d1117;font-weight:600;font-size:1rem;cursor:pointer}
-button:hover{background:#6aa9f4}
-.err{margin-top:14px;color:#ff7b72;font-size:.9rem;min-height:1.2em}
-a{color:#4c97f0}
+body{font:15px/1.5 -apple-system,"Inter","Segoe UI",system-ui,Roboto,sans-serif;margin:0;
+min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);padding:24px;
+-webkit-font-smoothing:antialiased}
+.card{width:100%;max-width:23rem;background:var(--card);border:1px solid var(--line);
+border-radius:14px;padding:32px 28px}
+h1{font-size:1.5rem;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
+p.sub{margin:0 0 24px;color:var(--dim);font-size:.9rem}
+label{display:block;margin:16px 0 6px;font-size:.78rem;font-weight:500;color:var(--dim);letter-spacing:.02em}
+input{width:100%;padding:11px 13px;border-radius:9px;border:1px solid var(--line);
+background:var(--bg);color:var(--fg);font:inherit;font-size:1rem;transition:border-color .15s}
+input:hover{border-color:var(--line2)}
+input:focus{outline:none;border-color:var(--fg)}
+button{margin-top:22px;width:100%;padding:12px;border:1px solid var(--fg);border-radius:9px;
+background:var(--fg);color:var(--bg);font:inherit;font-weight:600;font-size:.95rem;cursor:pointer;transition:background .15s,border-color .15s}
+button:hover{background:#d4d4d4;border-color:#d4d4d4}
+button:disabled{opacity:.5;cursor:default}
+.err{margin-top:14px;color:#f87171;font-size:.88rem;min-height:1.2em}
+a{color:var(--fg);text-decoration-color:var(--mute);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--fg)}
 .card.wide{max-width:30rem}
-.steps{padding-left:1.2rem;margin:10px 0;font-size:.92rem;line-height:1.55;color:#c9d1d9}
+.steps{padding-left:1.2rem;margin:10px 0;font-size:.92rem;line-height:1.55;color:var(--dim)}
 .qr{background:#fff;border-radius:10px;padding:10px;display:flex;justify-content:center;margin:12px 0}
 .qr svg{display:block;width:220px;height:220px}
-.hint{font-size:.85rem;color:#8b949e;margin:10px 0 0;line-height:1.5}
-code{font-family:ui-monospace,monospace;color:#4c97f0;overflow-wrap:anywhere}
+.hint{font-size:.82rem;color:var(--mute);margin:12px 0 0;line-height:1.5}
+code{font-family:ui-monospace,SFMono-Regular,monospace;color:var(--fg);overflow-wrap:anywhere}
 .key{display:block;margin-top:4px;font-size:1rem;letter-spacing:.02em}
 .codes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
-.codes code{background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:7px;text-align:center;font-size:1rem;color:#e6edf3}
-a.button{display:block;text-align:center;margin-top:20px;padding:11px;border-radius:8px;
-background:#4c97f0;color:#0d1117;font-weight:600;text-decoration:none}
+.codes code{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center;font-size:1rem}
+a.button{display:block;text-align:center;margin-top:22px;padding:12px;border-radius:9px;
+background:var(--fg);color:var(--bg);font-weight:600;text-decoration:none;border:1px solid var(--fg)}
+a.button:hover{background:#d4d4d4;border-color:#d4d4d4}
+button.druhy,#pklogin{background:transparent;color:var(--fg);border:1px solid var(--line2)}
+button.druhy:hover,#pklogin:hover{background:#171717;border-color:var(--fg)}
 </style>
 """ + body + "</html>").encode("utf-8")
 
@@ -805,9 +812,9 @@ PASSKEY_LOGIN_JS = """<script>
   const form = document.querySelector('form.card');
   const b64d = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
   const b64e = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
-  const sep = document.createElement('p'); sep.className = 'hint'; sep.style.textAlign = 'center'; sep.textContent = 'nebo';
+  const sep = document.createElement('p'); sep.className = 'hint'; sep.style.textAlign = 'center'; sep.style.margin = '14px 0 0'; sep.textContent = 'nebo';
   const btn = document.createElement('button'); btn.type = 'button'; btn.id = 'pklogin';
-  btn.style.cssText = 'background:transparent;color:#4c97f0;border:1px solid #4c97f0;margin-top:6px';
+  btn.style.marginTop = '8px';
   btn.textContent = 'Přihlásit se passkeyem';
   const err = document.createElement('div'); err.className = 'err'; err.id = 'pklogerr';
   form.append(sep, btn, err);
