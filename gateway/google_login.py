@@ -97,8 +97,16 @@ def dokoncit(code, state, cookie_state, redirect_uri):
         req = urllib.request.Request(TOKEN, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
         with urllib.request.urlopen(req, timeout=15) as res:      # noqa: S310 — pevná adresa Googlu
             data = json.loads(res.read())
-    except (urllib.error.URLError, OSError, ValueError):
-        raise ValueError("Google teď neodpověděl, zkus to za chvíli.") from None
+    except urllib.error.HTTPError as exc:
+        try:
+            chyba = str(json.loads(exc.read()).get("error") or exc.code)
+        except (OSError, ValueError):
+            chyba = str(exc.code)
+        print(f"google-login: Google odmítl výměnu kódu: {chyba}", flush=True)
+        raise ValueError(f"Google přihlášení odmítl ({chyba}). Zkus to znovu od začátku.") from None
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print(f"google-login: výměna kódu selhala: {exc!r}", flush=True)
+        raise ValueError(f"Google teď neodpověděl ({type(exc).__name__}), zkus to za chvíli.") from None
     # id_token přišel přímo z token endpointu Googlu přes TLS — podpis se podle OIDC
     # nemusí ověřovat, jen to, komu patří a že platí.
     c = _claims(str(data.get("id_token") or ""))
