@@ -51,6 +51,37 @@ def povolene(user):
     return out
 
 
+# Napojení, která se do WhatsAppu nedávají: ovládání počítače a prohlížeč
+# (nedávají smysl bez otevřeného tabu) a brány samotné.
+NAPOJENI_VYNECHAT = {"pocitac", "playwright", "server", "server-aladin"}
+
+
+def napojeni(user):
+    """({jméno: záznam}, domov) — napojení, která má člověk v Nastavení → Napojení.
+
+    Bere se jeho ~/.claude.json; zástupce `mcp_lazy` se rozbalí na původní příkaz.
+    Domov se vrací proto, že přihlášení k napojením (OAuth) leží v něm."""
+    from . import workspace
+
+    home = workspace.home_for(user)
+    try:
+        with open(os.path.join(home, ".claude.json"), encoding="utf-8") as fh:
+            data = json.load(fh).get("mcpServers") or {}
+    except (OSError, ValueError):
+        return {}, home
+    out = {}
+    for jmeno, z in data.items():
+        if jmeno in NAPOJENI_VYNECHAT or not isinstance(z, dict):
+            continue
+        args = [str(a) for a in z.get("args") or []]
+        if "mcp_lazy.py" in " ".join(args) and "--" in args:     # zabalené zástupcem
+            rest = args[args.index("--") + 1:]
+            if rest:
+                z = dict(z, command=rest[0], args=rest[1:])
+        out[jmeno] = z
+    return out, home
+
+
 # ── MCP server (stdio) ───────────────────────────────────────────────────────
 def _bez_hacku(text):
     return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))

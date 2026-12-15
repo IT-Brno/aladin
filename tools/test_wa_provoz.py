@@ -40,7 +40,7 @@ class Provoz(base.Zaklad):
         self._zeptat, self._nazev = wp._zeptat_se, wp._nazev_firmy
         self._povolene, wp.wa_poznamky.povolene = wp.wa_poznamky.povolene, lambda user: {}
         self.dotazy = []
-        wp._zeptat_se = lambda slug, system, hist, text, soubory=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
         wp._nazev_firmy = lambda slug: "Firma A"
         wp._HISTORIE.clear()
         wp._STAV.clear()
@@ -110,7 +110,23 @@ class Provoz(base.Zaklad):
         wp.udalost("a", dm(TEL_C, "a ještě"))
         self.assertEqual(self.dotazy[1][1], [("Ty", "ahoj"), ("Asistent", "Odpověď.")])
         self.assertIn("soukromě", self.dotazy[0][0])
-        self.assertIn("umíš jen číst", self.dotazy[0][0])
+        self.assertIn("Do poznámek nezapisuješ", self.dotazy[0][0])
+
+    def test_napojeni_jen_v_soukromem_chatu_s_uctem(self):
+        puvodni = wp.wa_poznamky.napojeni
+        wp.wa_poznamky.napojeni = lambda user: ({"todoist": {"type": "http", "url": "https://x"}}, "/tmp")
+        predane = []
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None: (
+            predane.append((system, napojeni)) or "Odpověď.")
+        try:
+            wp.udalost("a", dm(TEL_C, "co mám v úkolech?"))
+            self.assertEqual(predane[-1][1][0], {"todoist": {"type": "http", "url": "https://x"}})
+            self.assertIn("výslovně žádá", predane[-1][0])
+            wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+            wp.udalost("a", sk(TEL_C, "co mám v úkolech?"))
+            self.assertIsNone(predane[-1][1])
+        finally:
+            wp.wa_poznamky.napojeni = puvodni
 
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
