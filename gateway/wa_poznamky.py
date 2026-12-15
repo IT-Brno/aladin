@@ -82,6 +82,35 @@ def napojeni(user):
     return out, home
 
 
+# Počítač člověka pro WhatsApp: jen čtení. Žeton platí krátce, patří jednomu účtu
+# a brána s ním pustí jen tyhle operace (viz server._pocitac_call).
+POCITAC_OPS = {"list", "ls", "read", "find"}
+POCITAC_NASTROJE = ("pocitace", "slozka", "precist", "hledat")
+POCITAC_PLATI = 20 * 60
+_ZETONY = {}
+
+
+def pocitac_zeton(uid):
+    import secrets
+    import time
+    now = time.time()
+    for z in [z for z, (_, do) in _ZETONY.items() if do < now]:
+        _ZETONY.pop(z, None)
+    zeton = secrets.token_urlsafe(32)
+    _ZETONY[zeton] = (uid, now + POCITAC_PLATI)
+    return zeton
+
+
+def pocitac_uid(zeton):
+    """Id účtu, kterému žeton patří, nebo None."""
+    import secrets
+    import time
+    for z, (uid, do) in list(_ZETONY.items()):
+        if secrets.compare_digest(z, zeton or "") and do >= time.time():
+            return uid
+    return None
+
+
 # ── MCP server (stdio) ───────────────────────────────────────────────────────
 def _bez_hacku(text):
     return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c))

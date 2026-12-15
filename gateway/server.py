@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hub import __version__, qr
 
 from . import webauthn
-from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz
+from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz, wa_poznamky
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                slozky, totp, workspace)
 from .accounts import Accounts
@@ -3847,11 +3847,19 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": "Jen POST."}, 405)
         user = self.hubs.user_for_pocitac(self.headers.get("X-Hub-Pocitac", "")) \
             if self.hubs else None
+        wa_jen_cteni = False
+        if not user:
+            # Asistent na WhatsAppu (gateway/wa_provoz.py): vlastní žeton, jen čtení.
+            wa_uid = wa_poznamky.pocitac_uid(self.headers.get("X-Hub-Pocitac", ""))
+            user = shared.ACCOUNTS.by_id(wa_uid) if wa_uid and shared.ACCOUNTS else None
+            wa_jen_cteni = bool(user)
         if not user:
             return self._json({"ok": False, "error": "Neplatný žeton prostoru."}, 401)
         form = self._read_form()
         op = str(form.get("op") or "")
         args = form.get("args") if isinstance(form.get("args"), dict) else {}
+        if wa_jen_cteni and op not in wa_poznamky.POCITAC_OPS:
+            return self._json({"ok": False, "error": "Z WhatsAppu jde na počítač jen číst."}, 403)
         broker = self.server.pocitac
         if op == "list":
             return self._json({"ok": True, "computers": broker.list(user["id"]),

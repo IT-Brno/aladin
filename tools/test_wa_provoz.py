@@ -40,7 +40,7 @@ class Provoz(base.Zaklad):
         self._zeptat, self._nazev = wp._zeptat_se, wp._nazev_firmy
         self._povolene, wp.wa_poznamky.povolene = wp.wa_poznamky.povolene, lambda user: {}
         self.dotazy = []
-        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
         wp._nazev_firmy = lambda slug: "Firma A"
         wp._HISTORIE.clear()
         wp._STAV.clear()
@@ -116,7 +116,7 @@ class Provoz(base.Zaklad):
         puvodni = wp.wa_poznamky.napojeni
         wp.wa_poznamky.napojeni = lambda user: ({"todoist": {"type": "http", "url": "https://x"}}, "/tmp")
         predane = []
-        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None: (
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None: (
             predane.append((system, napojeni)) or "Odpověď.")
         try:
             wp.udalost("a", dm(TEL_C, "co mám v úkolech?"))
@@ -127,6 +127,15 @@ class Provoz(base.Zaklad):
             self.assertIsNone(predane[-1][1])
         finally:
             wp.wa_poznamky.napojeni = puvodni
+
+    def test_zeton_na_pocitac_je_jen_pro_cteni_a_vyprsi(self):
+        z = wp.wa_poznamky.pocitac_zeton(7)
+        self.assertEqual(wp.wa_poznamky.pocitac_uid(z), 7)
+        self.assertIsNone(wp.wa_poznamky.pocitac_uid(z + "x"))
+        self.assertIsNone(wp.wa_poznamky.pocitac_uid(""))
+        self.assertTrue(wp.wa_poznamky.POCITAC_OPS.isdisjoint({"write", "edit", "exec", "run", "upload"}))
+        wp.wa_poznamky._ZETONY[z] = (7, 0)
+        self.assertIsNone(wp.wa_poznamky.pocitac_uid(z))
 
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))
