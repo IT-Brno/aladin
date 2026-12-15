@@ -646,8 +646,8 @@ def cmd_registrace(a, args):
     n = registrace.uloz(**zmeny) if any(v is not None for v in zmeny.values()) else registrace.nastaveni()
     lide = registrace.verejni(a)
     print(f"Registrace: {'zapnutá' if n['zapnuto'] else 'vypnutá'}  ·  účtů z registrace {len(lide)}/{n['max']}")
-    print(f"Nové účty: klíč API brány, týdně nejvýš {n['usd']:g} USD a {n['tokeny']:,} tokenů (se stopkou)"
-          .replace(",", " "))
+    tokeny = f"{n['tokeny']:,}".replace(",", " ")
+    print(f"Nové účty: klíč API brány, týdně nejvýš {n['usd']:g} USD a {tokeny} tokenů (se stopkou)")
     for r in lide:
         print(f"  {r['email']}  {r['name'] or ''}")
 
