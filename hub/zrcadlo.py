@@ -1,6 +1,8 @@
 """
 Počítač počítá, kopie chatů je na serveru — strana hubu (brána: gateway/zrcadlo.py).
 
+* Počítač přihlášený k víc serverům obsluhuje všechny naráz: chat patří serveru
+  podle svého místa (hub/misto.py), stav i chyby jsou pro každý server zvlášť.
 * Na počítači přihlášeném k serveru běží Claude tady (výkon počítače, server
   odpočívá) a každý chat se průběžně kopíruje do prostoru na serveru: každých
   pár vteřin jdou bráně jen nové celé řádky přepisu. Na telefonu je tak chat
@@ -17,6 +19,7 @@ Počítač počítá, kopie chatů je na serveru — strana hubu (brána: gatewa
 Stav na počítači: ~/.claude/hub-zrcadlo.json — kolik řádků kterého chatu už
 server má (a kde v souboru končí), a které chaty drží server.
 """
+import contextlib
 import json
 import os
 import re
@@ -36,18 +39,72 @@ SEZNAM_TTL = 30           # s — seznam chatů na serveru pro panel
 SESSION_ID = prenos.SESSION_ID
 
 _LOCK = threading.Lock()
-_BEH = {"posledni": 0.0, "chyba": "", "pocet": 0, "uvolnit": set(), "pustene": [], "seznam": None,
-        "seznam_cas": 0.0, "doruceno": [], "videno": set()}
+_STAV_LOCK = threading.RLock()     # the state file holds all servers: read-modify-write
+_BEHY = {}                         # server → its run state (_beh)
+_VIDENO = set()                    # delivered message ids (unique across servers)
+_CTX = threading.local()           # the server this thread is working with (_na)
 _STARTED = False
 HUB = None                # server.HUB — taby (chat_tabs, close, broadcast)
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+def _servery():
+    """[(adresa, token)] všech serverů, kde je počítač přihlášený — aktivní první."""
+    return [(base, token) for base, token, _user in account._vsechny_prihlasene()]
+
+
+def _base():
+    """Server, se kterým toto vlákno zrovna pracuje (jinak aktivní)."""
+    return getattr(_CTX, "base", "") or account._base()
+
+
+@contextlib.contextmanager
+def _na(base):
+    """Uvnitř bloku patří stav, seznam i volání brány serveru `base`."""
+    before = getattr(_CTX, "base", "")
+    _CTX.base = base
+    try:
+        yield
+    finally:
+        _CTX.base = before
+
+
+def _call(path, **kw):
+    """Brána serveru z kontextu, vždy s jeho vlastním tokenem (nikdy cizím)."""
+    base = _base()
+    return account._call(path, token=account.token_pro(base), base=base, **kw)
+
+
+def _beh():
+    with _LOCK:
+        return _BEHY.setdefault(_base(), {"posledni": 0.0, "chyba": "", "pocet": 0, "uvolnit": set(),
+                                          "seznam": None, "seznam_cas": 0.0, "doruceno": [],
+                                          "kolo": threading.Lock(), "sirotci": 0.0})
+
+
+def server_chatu(chat):
+    """Server, kterému chat patří: místo chatu, jinak ten, co už o něm ví, jinak aktivní."""
+    from . import misto
+    servery = [b for b, _t in _servery()]
+    m = misto.pro_chat(chat)
+    if m and m.get("kde") == "server":
+        base = account.normalize(m.get("server") or "")
+        if base in servery:
+            return base
+    for base in servery:
+        with _na(base):
+            seznam = _beh()["seznam"] or []
+            data = _nacti()
+        if any(c.get("id") == chat for c in seznam) or chat in data["server"] or chat in data["chaty"]:
+            return base
+    vychozi = misto.vychozi().get("server", "")
+    return vychozi if vychozi in servery else account._base()
+
+
 def pripojeno():
     """Počítač přihlášený k bráně (ne zkušební hub): chaty ze serveru se ukazují
     v seznamu a dají se převzít — i když se chaty z počítače na server nekopírují."""
-    return (not core.on_gateway() and not core.TEST_MODE
-            and bool(core.CONFIG.get("gw_token")) and bool(account._base()))
+    return not core.on_gateway() and not core.TEST_MODE and bool(_servery())
 
 
 def na_serveru():
@@ -67,19 +124,35 @@ def byl_na_serveru(chat):
     server drží): jeho místo je osobní prostor na serveru. Jinak None."""
     if not pripojeno():
         return None
-    data = _nacti()
-    if chat in data["chaty"] or chat in data["server"]:
-        return {"kde": "server", "server": account._base(), "prostor": 0}
+    for base, _token in _servery():
+        with _na(base):
+            data = _nacti()
+        if chat in data["chaty"] or chat in data["server"]:
+            return {"kde": "server", "server": base, "prostor": 0}
     return None
 
 
 # ── stav na disku ────────────────────────────────────────────────────────────
-def _nacti():
+def _soubor():
+    """Celý stavový soubor: {"servery": {adresa: stav}}. Starší plochý zápis
+    (jeden server) patří tomu, který je teď aktivní."""
     try:
         with open(STAV, encoding="utf-8") as fh:
-            data = json.load(fh)
+            vse = json.load(fh)
     except (OSError, ValueError):
-        data = {}
+        vse = {}
+    if not isinstance(vse, dict):
+        vse = {}
+    if not isinstance(vse.get("servery"), dict):
+        stary = {k: v for k, v in vse.items() if k != "servery"}
+        vse = {"servery": {account._base(): stary} if stary and account._base() else {}}
+    return vse
+
+
+def _nacti():
+    """Stav pro server z kontextu (_na)."""
+    with _STAV_LOCK:
+        data = _soubor()["servery"].get(_base())
     if not isinstance(data, dict):
         data = {}
     data.setdefault("chaty", {})
@@ -96,10 +169,13 @@ def _nacti():
 
 
 def _uloz(data):
-    tmp = STAV + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
-    os.replace(tmp, STAV)
+    with _STAV_LOCK:
+        vse = _soubor()
+        vse["servery"][_base()] = data
+        tmp = STAV + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(vse, fh)
+        os.replace(tmp, STAV)
 
 
 # ── čtení přepisů ────────────────────────────────────────────────────────────
@@ -212,7 +288,7 @@ def _kandidati(data, jen=None):
         jen = sdilene
     from . import misto
     mista = misto.vsechny_chaty()
-    base = account._base()
+    base = _base()
     for slozka in slozky:
         try:
             soubory = list(os.scandir(slozka.path))
@@ -263,15 +339,25 @@ def start(hub):
 
 def _smycka():
     time.sleep(8)
+    bezici = {}
     while True:
+        for base, _token in _servery():
+            if base in bezici and bezici[base].is_alive():
+                continue
+            bezici[base] = threading.Thread(target=_jeden_server, args=(base,), daemon=True,
+                                            name="zrcadlo-kolo")
+            bezici[base].start()
+        time.sleep(KAZDYCH)
+
+
+def _jeden_server(base):
+    with _na(base):
         try:
             if zapnuto() or (pripojeno() and _nacti().get("sdilene")):
-                kolo()
+                _kolo_serveru()
         except Exception as exc:                  # smyčka nesmí umřít
-            with _LOCK:
-                _BEH["chyba"] = str(exc)[:200]
+            _beh()["chyba"] = str(exc)[:200]
             core.log_error("kopie chatů na server", exc)
-        time.sleep(KAZDYCH)
 
 
 def _tab_chatu(chat):
@@ -294,8 +380,9 @@ def _pracuje(session):
 def _pust_taby(data):
     """Chaty, které si bere telefon: tab se zavře, až Claude dopíše odpověď.
     Vrací chaty, které jde v tomhle kole pustit (poslední řádky jdou s nimi)."""
+    beh = _beh()
     with _LOCK:
-        chce = set(_BEH["uvolnit"])
+        chce = set(beh["uvolnit"])
     pustit = []
     for chat in chce:
         sid, session = _tab_chatu(chat)
@@ -315,44 +402,53 @@ def smazano(chat):
     chat = str(chat or "")
     if not SESSION_ID.fullmatch(chat) or not (zapnuto() or pripojeno()):
         return False
-    with _LOCK:
-        data = _nacti()
-        if chat not in data["smazat"]:
-            data["smazat"].append(chat)
-        data["smazat"] = data["smazat"][-200:]
-        data["chaty"].pop(chat, None)
-        _uloz(data)
-        # Ze seznamu ze serveru hned pryč — jinak by se chat do smazání na serveru
-        # (prostor spí, server nedostupný, přihlášení vypršelo) v seznamu vracel.
-        if isinstance(_BEH.get("seznam"), list):
-            _BEH["seznam"] = [c for c in _BEH["seznam"] if c.get("id") != chat]
+    servery = [b for b, _t in _servery()]
+    znaji = []
+    for base in servery:
+        with _na(base):
+            data = _nacti()
+            seznam = _beh()["seznam"] or []
+        if chat in data["chaty"] or chat in data["server"] or any(c.get("id") == chat for c in seznam):
+            znaji.append(base)
+    for base in znaji or servery:
+        with _na(base):
+            beh = _beh()
+            with _STAV_LOCK:
+                data = _nacti()
+                if chat not in data["smazat"]:
+                    data["smazat"].append(chat)
+                data["smazat"] = data["smazat"][-200:]
+                data["chaty"].pop(chat, None)
+                _uloz(data)
+            # Ze seznamu ze serveru hned pryč — jinak by se chat do smazání na serveru
+            # (prostor spí, server nedostupný, přihlášení vypršelo) v seznamu vracel.
+            if isinstance(beh["seznam"], list):
+                beh["seznam"] = [c for c in beh["seznam"] if c.get("id") != chat]
     threading.Thread(target=_posli_smazane, daemon=True, name="zrcadlo-smazat").start()
     return True
 
 
 def _posli_smazane():
-    """Odešle frontu smazaných chatů bráně; co se nepovede, zůstane na příště."""
-    with _LOCK:
-        data = _nacti()
-        fronta = list(data["smazat"])
-    hotovo = []
-    for cid in fronta:
-        res, _err, _kind = account._call("/gw/zrcadlo/smazat", token=core.CONFIG.get("gw_token", ""),
-                                         timeout=40, payload={"chat": cid})
-        if res is not None and res.get("ok"):
-            hotovo.append(cid)
-    if hotovo:
-        with _LOCK:
-            data = _nacti()
-            data["smazat"] = [c for c in data["smazat"] if c not in hotovo]
-            _uloz(data)
-        with _LOCK:
-            _BEH["seznam_cas"] = 0.0
+    """Odešle fronty smazaných chatů bránám; co se nepovede, zůstane na příště."""
+    mine = getattr(_CTX, "base", "")
+    for base in [mine] if mine else [b for b, _t in _servery()]:
+        with _na(base):
+            fronta = list(_nacti()["smazat"])
+            hotovo = []
+            for cid in fronta:
+                res, _err, _kind = _call("/gw/zrcadlo/smazat", timeout=40, payload={"chat": cid})
+                if res is not None and res.get("ok"):
+                    hotovo.append(cid)
+            if hotovo:
+                with _STAV_LOCK:
+                    data = _nacti()
+                    data["smazat"] = [c for c in data["smazat"] if c not in hotovo]
+                    _uloz(data)
+                _beh()["seznam_cas"] = 0.0
 
 
 SIROTCI_KAZDYCH = 60      # s — jak často se porovnává server s tím, co je na počítači
 SIROTCI_NAJEDNOU = 25     # nejvíc smazaných kopií za jedno porovnání
-_SIROTCI = {"cas": 0.0}
 
 
 def uklid_sirotku():
@@ -361,14 +457,15 @@ def uklid_sirotku():
     Bere se jen to, co sem kopíroval právě tenhle počítač (`drzi` = pc a stejné
     id počítače) a co tu doopravdy nikde není — přesun do koše na serveru jde
     vrátit. Když složka s přepisy na počítači není vidět, nedělá se nic."""
-    if time.time() - _SIROTCI["cas"] < SIROTCI_KAZDYCH:
+    beh = _beh()
+    if time.time() - beh["sirotci"] < SIROTCI_KAZDYCH:
         return
-    _SIROTCI["cas"] = time.time()
+    beh["sirotci"] = time.time()
     root = os.path.join(core.CLAUDE_DIR, "projects")
     if not os.path.isdir(root):
         return
     from . import pocitac
-    res, _err, _kind = account._call("/gw/zrcadlo/seznam", token=core.CONFIG.get("gw_token", ""), timeout=20)
+    res, _err, _kind = _call("/gw/zrcadlo/seznam", timeout=20)
     seznam = (res or {}).get("chaty") if res else None
     if not seznam:
         return
@@ -387,7 +484,7 @@ def uklid_sirotku():
             break
     if not nove:
         return
-    with _LOCK:
+    with _STAV_LOCK:
         data = _nacti()
         data["smazat"] = (data["smazat"] + [c for c in nove if c not in data["smazat"]])[-200:]
         for cid in nove:
@@ -395,7 +492,15 @@ def uklid_sirotku():
         _uloz(data)
 
 
-_KOLO = threading.Lock()
+
+
+def sdilene_vsechny():
+    """Sdílené chaty ze všech serverů."""
+    out = set()
+    for base, _token in _servery():
+        with _na(base):
+            out |= set(_nacti().get("sdilene") or [])
+    return out
 
 
 def sdilet(chat):
@@ -403,7 +508,8 @@ def sdilet(chat):
     a hned teď (na pozadí, jen on) — okno sdílení na to nečeká."""
     if not SESSION_ID.fullmatch(str(chat or "")) or not pripojeno():
         return
-    with _LOCK:
+    base = server_chatu(chat)
+    with _na(base), _STAV_LOCK:
         data = _nacti()
         if chat not in data["sdilene"]:
             data["sdilene"] = (data["sdilene"] + [chat])[-300:]
@@ -411,16 +517,23 @@ def sdilet(chat):
 
     def hned():
         try:
-            kolo(jen={chat})
+            with _na(base):
+                _kolo_serveru(jen={chat})
         except Exception as exc:
             core.log_error("kopie sdíleného chatu", exc)
     threading.Thread(target=hned, daemon=True, name="zrcadlo-sdileny").start()
 
 
 def kolo(jen=None):
-    """Jedno kopírování: nové řádky změněných chatů, uvolnění, co chce telefon.
-    `jen` = zkopírovat jen tyhle chaty (sdílení), bez úklidu."""
-    with _KOLO:
+    """Jedno kopírování na všechny servery: nové řádky změněných chatů, uvolnění,
+    co chce telefon. `jen` = zkopírovat jen tyhle chaty (sdílení), bez úklidu."""
+    for base, _token in _servery():
+        with _na(base):
+            _kolo_serveru(jen)
+
+
+def _kolo_serveru(jen=None):
+    with _beh()["kolo"]:
         return _kolo(jen)
 
 
@@ -447,18 +560,17 @@ def _kolo(jen=None):
         if velikost >= DAVKA or len(davka) >= 40:
             break
     from . import pocitac
+    beh = _beh()
     with _LOCK:
-        doruceno = list(_BEH["doruceno"])
-    res, err, _kind = account._call("/gw/zrcadlo/sync", token=core.CONFIG.get("gw_token", ""),
-                                    timeout=60, payload={
+        doruceno = list(beh["doruceno"])
+    res, err, _kind = _call("/gw/zrcadlo/sync", timeout=60, payload={
                                         "pocitac": pocitac.device_id(), "jmeno": socket.gethostname(),
                                         "chaty": davka, "doruceno": doruceno})
     if res is None:
-        with _LOCK:
-            _BEH["chyba"] = err
+        beh["chyba"] = err
         return
     with _LOCK:
-        _BEH["doruceno"] = [d for d in _BEH["doruceno"] if d not in doruceno]
+        beh["doruceno"] = [d for d in beh["doruceno"] if d not in doruceno]
     for z in res.get("zpravy") or []:
         if isinstance(z, dict):
             _prijmi_zpravu(z)
@@ -486,8 +598,7 @@ def _kolo(jen=None):
     # Pustit až po potvrzeném zápisu posledních řádků — jinak by se konec
     # odpovědi na serveru ztratil. Co se nedopsalo, pustí se příště.
     if hotove:
-        r2, err, _kind = account._call("/gw/zrcadlo/sync", token=core.CONFIG.get("gw_token", ""),
-                                       timeout=60, payload={
+        r2, err, _kind = _call("/gw/zrcadlo/sync", timeout=60, payload={
                                            "pocitac": pocitac.device_id(), "jmeno": socket.gethostname(),
                                            "chaty": [], "uvolneno": hotove})
         if r2 is None:
@@ -499,12 +610,12 @@ def _kolo(jen=None):
     data["sdilene"] = _nacti().get("sdilene") or []     # mezitím mohl přibýt sdílený chat
     _uloz(data)
     with _LOCK:
-        _BEH["uvolnit"] = set(res.get("uvolnit") or []) - set(hotove)
-        _BEH["posledni"] = time.time()
-        _BEH["chyba"] = ""
-        _BEH["pocet"] = len(data["chaty"])
+        beh["uvolnit"] = set(res.get("uvolnit") or []) - set(hotove)
+        beh["posledni"] = time.time()
+        beh["chyba"] = ""
+        beh["pocet"] = len(data["chaty"])
         if pustit:
-            _BEH["seznam_cas"] = 0.0
+            beh["seznam_cas"] = 0.0
 
 
 # ── Zprávy od ostatních do chatu sdíleného z počítače ─────────────────────────
@@ -515,11 +626,11 @@ def _prijmi_zpravu(z):
     if not zid or not SESSION_ID.fullmatch(chat):
         return
     with _LOCK:
-        if zid in _BEH["videno"]:
+        if zid in _VIDENO:
             return
-        _BEH["videno"].add(zid)
-        if len(_BEH["videno"]) > 500:
-            _BEH["videno"] = {zid}
+        if len(_VIDENO) > 500:
+            _VIDENO.clear()
+        _VIDENO.add(zid)
     text = str(z.get("text") or "")
     # Přílohy od hosta: uloží se tady a značka v textu se nahradí cestou, ať je Claude přečte.
     import base64
@@ -533,11 +644,11 @@ def _prijmi_zpravu(z):
             cesta = ""
         text = text.replace("{{priloha:%s}}" % str(p.get("id") or ""), cesta or "(příloha se nenahrála)")
     text = re.sub(r"\{\{priloha:[0-9a-f]{12}\}\}", "(příloha není k dispozici)", text)
-    threading.Thread(target=_dorucit, args=(zid, chat, text, str(z.get("kdo") or "")),
+    threading.Thread(target=_dorucit, args=(zid, chat, text, str(z.get("kdo") or ""), _base()),
                      daemon=True, name="sdileni-zprava").start()
 
 
-def _dorucit(zid, chat, text, kdo):
+def _dorucit(zid, chat, text, kdo, base=""):
     import re as _re
     text = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text).strip()
     if not text or not HUB:
@@ -568,8 +679,10 @@ def _dorucit(zid, chat, text, kdo):
     data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
     session.write(data.encode("utf-8"))
     threading.Timer(0.25, lambda: None if session.exited else session.write(b"\r")).start()
+    with _na(base):
+        beh = _beh()                              # confirmed to the server it came from
     with _LOCK:
-        _BEH["doruceno"].append(zid)
+        beh["doruceno"].append(zid)
     core.log(f"sdílení: zpráva od {kdo or '?'} doručena do chatu {chat[:8]}")
 
 
@@ -597,32 +710,59 @@ def prehled(obnovit=False):
     má vidět i v appce na počítači (Adam Uher, 6. 11. 2026)."""
     zap = zapnuto()
     pripojen = pripojeno()
-    data = _nacti() if pripojen else {"server": [], "chaty": {}}
-    seznam = None
-    if pripojen:
-        base = account._base()
-        with _LOCK:
-            # Seznam patří serveru, ze kterého přišel — po přepnutí serveru hned nový.
-            cerstvy = (time.time() - _BEH["seznam_cas"] < SEZNAM_TTL and not obnovit
-                       and _BEH.get("seznam_server") == base)
-            seznam = _BEH["seznam"] if cerstvy else None
-        if seznam is None:
-            res, err, _kind = account._call("/gw/zrcadlo/seznam", token=core.CONFIG.get("gw_token", ""),
-                                            timeout=20)
-            seznam = (res or {}).get("chaty") if res else None
-            with _LOCK:
-                if seznam is not None:
-                    _BEH["seznam"], _BEH["seznam_cas"], _BEH["seznam_server"] = seznam, time.time(), base
-                else:
-                    _BEH["chyba"] = err
-                    seznam = _BEH["seznam"] if _BEH.get("seznam_server") == base else []
-    with _LOCK:
-        beh = {"posledni": int(_BEH["posledni"]), "chyba": _BEH["chyba"], "pocet": _BEH["pocet"]}
+    servery = [base for base, _t in _servery()] if pripojen else []
+    vysledky = {}
+
+    def jeden(base):
+        with _na(base):
+            vysledky[base] = _seznam_serveru(obnovit)
+    vlakna = [threading.Thread(target=jeden, args=(b,), daemon=True) for b in servery[1:]]
+    for t in vlakna:
+        t.start()
+    if servery:
+        jeden(servery[0])
+    for t in vlakna:
+        t.join()
+    chaty, drzi, smazane, chyby, posledni, pocet = [], [], set(), [], 0, 0
+    videno = {}
+    for base in servery:
+        with _na(base):
+            data, beh = _nacti(), _beh()
+        drzi += data["server"]
+        smazane |= set(data.get("smazat") or [])
+        if beh["chyba"]:
+            chyby.append(beh["chyba"] if len(servery) < 2 else f"{account._host(base)}: {beh['chyba']}")
+        posledni = max(posledni, int(beh["posledni"]))
+        pocet += beh["pocet"]
+        for c in vysledky.get(base) or []:
+            item = {**c, "zserveru": base, "host": account._host(base)}
+            old = videno.get(c.get("id"))
+            if old is None:
+                videno[c.get("id")] = len(chaty)
+                chaty.append(item)
+            elif c.get("drzi") == "server":          # moved between servers: the holder wins
+                chaty[old] = item
     return {"zapnuto": zap, "pripojeno": pripojen, "na_serveru": na_serveru(),
             "nastaveno": core.CONFIG.get("zrcadlo", True) is not False,
-            **beh, "server": data["server"],
+            "posledni": posledni, "chyba": "; ".join(chyby)[:300], "pocet": pocet, "server": drzi,
             # Chaty smazané na počítači, které server ještě nesmazal: v seznamu se neukazují.
-            "chaty": [c for c in (seznam or []) if c.get("id") not in set(data.get("smazat") or [])]}
+            "chaty": [c for c in chaty if c.get("id") not in smazane]}
+
+
+def _seznam_serveru(obnovit):
+    """Seznam chatů na serveru z kontextu (s krátkou pamětí); při chybě poslední známý."""
+    beh = _beh()
+    with _LOCK:
+        if not obnovit and time.time() - beh["seznam_cas"] < SEZNAM_TTL and beh["seznam"] is not None:
+            return beh["seznam"]
+    res, err, _kind = _call("/gw/zrcadlo/seznam", timeout=12)
+    seznam = (res or {}).get("chaty") if res else None
+    with _LOCK:
+        if seznam is None:
+            beh["chyba"] = err
+            return beh["seznam"] or []
+        beh["seznam"], beh["seznam_cas"] = seznam, time.time()
+    return seznam
 
 
 def prevzit(chat):
@@ -633,16 +773,20 @@ def prevzit(chat):
         raise ValueError("Neplatný chat.")
     if not pripojeno():
         raise ValueError("Appka není přihlášená k serveru.")
-    token = core.CONFIG.get("gw_token", "")
+    base = next((c["zserveru"] for c in prehled()["chaty"] if c.get("id") == chat), "") or server_chatu(chat)
+    with _na(base):
+        return _prevzit(chat)
+
+
+def _prevzit(chat):
     from . import pocitac
-    res, err, _kind = account._call("/gw/zrcadlo/prevzit", token=token, timeout=200,
-                                    payload={"chat": chat, "pocitac": pocitac.device_id()})
+    res, err, _kind = _call("/gw/zrcadlo/prevzit", timeout=200,
+                            payload={"chat": chat, "pocitac": pocitac.device_id()})
     if res is None or not res.get("ok"):
         raise ValueError((res or {}).get("error") or err or "Server chat nepustil.")
     radky, od, celkem = [], 0, None
     while celkem is None or od < celkem:
-        d, err, _kind = account._call("/gw/zrcadlo/stahnout", token=token, timeout=120,
-                                      payload={"chat": chat, "od": od})
+        d, err, _kind = _call("/gw/zrcadlo/stahnout", timeout=120, payload={"chat": chat, "od": od})
         if d is None or not d.get("ok"):
             raise ValueError((d or {}).get("error") or err or "Chat se nepodařilo stáhnout.")
         celkem = int(d.get("celkem") or 0)
@@ -680,13 +824,12 @@ def prevzit(chat):
     try:
         from . import misto
         with _LOCK:
-            hit = next((c for c in (_BEH["seznam"] or []) if c.get("id") == chat), {})
-        misto.uloz_chat(chat, {"kde": "server", "server": account._base(), "prostor": 0,
+            hit = next((c for c in (_beh()["seznam"] or []) if c.get("id") == chat), {})
+        misto.uloz_chat(chat, {"kde": "server", "server": _base(), "prostor": 0,
                                "firma": hit.get("firma") or "", "nazev": hit.get("firma_nazev") or ""})
     except Exception as exc:
         core.log_error("místo převzatého chatu", exc)
-    with _LOCK:
-        _BEH["seznam_cas"] = 0.0
+    _beh()["seznam_cas"] = 0.0
     core.log(f"zrcadlo: chat {chat[:8]} převzat ze serveru ({len(radky)} řádků)")
     return {"ok": True, "chat": chat, "cwd": cwd, "title": _titulek(cil) or res.get("titulek") or "Chat"}
 

@@ -22,7 +22,7 @@ import re
 import threading
 import time
 
-from . import core
+from . import account, core
 
 DIR = os.path.join(core.CLAUDE_DIR, "hub-misto")
 CHATY = os.path.join(core.CLAUDE_DIR, "hub-chat-misto.json")
@@ -52,7 +52,12 @@ def _cisty(m):
 def vychozi():
     """Místo pro nový chat podle přepínače na úvodní obrazovce."""
     cfg = core.CONFIG
-    if cfg.get("server_napojeni", True) is False or not cfg.get("gw_token") or not cfg.get("gw_server"):
+    if cfg.get("server_napojeni", True) is False:
+        return {"kde": "pc"}
+    jinde = cfg.get("misto_vychozi")          # vybrané na jiném než aktivním serveru
+    if isinstance(jinde, dict) and account.token_pro(jinde.get("server")):
+        return _cisty(jinde)
+    if not cfg.get("gw_token") or not cfg.get("gw_server"):
         return {"kde": "pc"}
     prostor = int(cfg.get("gw_space") or 0)
     firma = "" if prostor else str(cfg.get("gw_firma") or "")

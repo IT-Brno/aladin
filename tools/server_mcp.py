@@ -11,6 +11,7 @@ Protokol: JSON-RPC 2.0 po řádcích na stdin/stdout.
 """
 import json
 import os
+import re
 import sys
 import threading
 
@@ -71,6 +72,22 @@ class Failed(Exception):
     pass
 
 
+def _misto(data):
+    """Místo tabu (~/.claude/hub-misto/<HUB_TAB>.json), jinak výchozí místo."""
+    tag = re.sub(r"[^A-Za-z0-9_.-]", "-", os.environ.get("HUB_TAB", ""))
+    if tag:
+        try:
+            with open(os.path.join(os.path.dirname(CONFIG), "hub-misto", tag + ".json"),
+                      encoding="utf-8") as fh:
+                m = json.load(fh)
+            if isinstance(m, dict) and m.get("kde") == "server":
+                return m
+        except (OSError, ValueError):
+            pass
+    m = data.get("misto_vychozi")
+    return m if isinstance(m, dict) else None
+
+
 def _config():
     try:
         with open(CONFIG, encoding="utf-8") as fh:
@@ -79,6 +96,13 @@ def _config():
         data = {}
     base = str(data.get("gw_server") or "").rstrip("/")
     token = str(data.get("gw_token") or "")
+    # Server podle místa chatu, ve kterém most běží (hub/misto.py), jinak výchozího.
+    jiny = str((_misto(data) or {}).get("server") or "").rstrip("/")
+    if jiny and jiny != base:
+        hit = next((e for e in data.get("gw_servers") or []
+                    if isinstance(e, dict) and str(e.get("server") or "").rstrip("/") == jiny), None)
+        if hit and hit.get("token"):
+            base, token = jiny, str(hit["token"])
     if not base or not token:
         raise Failed("Appka Aladin na tomhle počítači není přihlášená k serveru "
                      "(Nastavení → Účet).")

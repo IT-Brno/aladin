@@ -1023,6 +1023,7 @@ async function vyberProstorPc(sp) {
   try {
     const res = await api('account', {action: 'space', space: sp.id, firma: sp.firma || ''});
     if (res.error) return toast(res.error);
+    STATE.config.misto_vychozi = null;
     STATE.config.gw_space = res.active;
     STATE.config.gw_space_name = sp.id ? sp.name : '';
     STATE.config.gw_firma = sp.id ? '' : (sp.firma || '');
@@ -1037,6 +1038,7 @@ async function vyberServerPc(sv) {
   try {
     const st = await api('account', {action: 'switch', server: sv.server});
     if (st.error) return toast(st.error);
+    STATE.config.misto_vychozi = null;
     STATE.config.gw_server = st.server;
     STATE.config.gw_servers = st.servers || [];
     STATE.config.gw_logged_in = !!st.logged_in;
@@ -1948,7 +1950,7 @@ function slucZrcadlo(chats) {
       if (s.volani && !m.volani) m.volani = s.volani;
       // Kopie našeho chatu, nebo náš chat, ve kterém server pokračoval.
       if (s.drzi === 'server' && (drziServer.has(s.id) || s.updated > m.updated + 5)) {
-        Object.assign(m, {server: true, title: s.title, posledni: s.posledni,
+        Object.assign(m, {server: true, zserveru: s.zserveru, title: s.title, posledni: s.posledni,
                           posledni_kdo: s.posledni_kdo, updated: Math.max(m.updated, s.updated)});
       }
       continue;
@@ -1961,7 +1963,7 @@ function slucZrcadlo(chats) {
     }
     out.push({id: s.id, title: s.title, prompt: s.prompt, posledni: s.posledni,
               posledni_kdo: s.posledni_kdo, updated: s.updated, cwd: '', project: '',
-              exists: true, server: true, firma: s.firma || '', sdileny: !!s.sdileny,
+              exists: true, server: true, zserveru: s.zserveru, firma: s.firma || '', sdileny: !!s.sdileny,
               prohlizec: !!s.prohlizec, ...(s.volani ? {volani: s.volani} : {})});
   }
   return out.filter((c) => !skryt.has(c.id));
@@ -2162,6 +2164,7 @@ function mistoKlic(server, prostor, firma) {
 function chatMistoKlic(c) {
   if (c.misto && c.misto.kde === 'server') return mistoKlic(c.misto.server, c.misto.prostor, c.misto.firma);
   const cfg = (STATE && STATE.config) || {};
+  if (c.server && c.zserveru && c.zserveru !== cfg.gw_server) return mistoKlic(c.zserveru, 0, c.firma || '');
   if (c.server && cfg.gw_server) return mistoKlic(cfg.gw_server, cfg.gw_space, cfg.gw_space ? '' : cfg.gw_firma);
   return '';
 }
@@ -3172,7 +3175,7 @@ async function odkazChatu(tab) {
   q('.od-close').onclick = zavri;
   let rid = rel ? rel.id : '';
   // Odkaz vede na server (na počítači není location.origin adresa, kam se dá poslat).
-  const zaklad = onServer() ? location.origin : String(STATE.config.gw_server || '').replace(/\/$/, '');
+  let zaklad = onServer() ? location.origin : String((rel && rel.server) || STATE.config.gw_server || '').replace(/\/$/, '');
   const ukaz = (token) => {
     const url = zaklad + '/s/' + token;
     q('.od-url').hidden = false;
@@ -3186,6 +3189,7 @@ async function odkazChatu(tab) {
     try {
       const r = await relacePost({akce: 'odkaz', chat, titulek: chatTitulek(tab), psat: psat.checked, novy: !!novy});
       rid = r.id;
+      if (!onServer() && r.server) zaklad = r.server;
       ukaz(r.token);
       if (novy) toast('Nový odkaz — starý už nefunguje.');
       loadRelace();
@@ -3211,7 +3215,7 @@ async function odkazChatu(tab) {
   q('.od-novy').onclick = () => posli(true);
   q('.od-zrusit').onclick = async () => {
     try {
-      const r = await relacePost({akce: 'odkaz-zrusit', id: rid});
+      const r = await relacePost({akce: 'odkaz-zrusit', id: rid, chat});
       toast(r.message || 'Odkaz je zrušený.');
       loadRelace();
       zavri();
@@ -3225,6 +3229,14 @@ async function sdiletChat(tab) {
   if (!chat) return toast('Tenhle chat se ještě nedá sdílet — pošli v něm aspoň jednu zprávu.');
   if (!sharedPeople.length) await loadRelace();
   const now = relaceTabu(tab);
+  // Na počítači lidé a skupiny ze serveru, kterému chat patří.
+  let srv = {lide: sharedPeople, skupiny: RELACE.skupiny || []};
+  if (!onServer()) {
+    try {
+      const d = await api('relace?chat=' + encodeURIComponent(chat));
+      srv = {lide: d.lide || [], skupiny: d.skupiny || []};
+    } catch (e) { return toast(e.message); }
+  }
   const got = await peopleDialog({
     title: now ? 'Sdílení chatu' : 'Sdílet chat', ok: now ? 'Uložit' : 'Sdílet',
     note: 'Kolegové ho uvidí živě — co píšete, nástroje i kód, který Claude napíše.',
@@ -3232,7 +3244,8 @@ async function sdiletChat(tab) {
     withWrite: true,
     chosen: now ? now.clenove.map((c) => c.email) : [],
     chosenWrite: now ? now.clenove.filter((c) => c.pise).map((c) => c.email) : [],
-    groups: RELACE.skupiny || [],
+    groups: srv.skupiny,
+    people: srv.lide,
     chosenGroups: now ? (now.skupiny || []).map((g) => g.id) : [],
     chosenGroupsWrite: now ? (now.skupiny || []).filter((g) => g.pise).map((g) => g.id) : [],
     extra: {label: 'Odkaz pro kohokoli…', run: () => odkazChatu(tab)},
@@ -3275,12 +3288,16 @@ function chatTitulek(tab) {
 async function ulozitChat(tab) {
   const chat = tab.chat || tab.resume;
   if (!chat) return toast('Tenhle chat se ještě nedá uložit — pošli v něm aspoň jednu zprávu.');
-  if (!(RELACE.skupiny || []).length) await loadRelace();
-  if (!(RELACE.skupiny || []).length) return toast('Nevidíš žádnou podkategorii firmy, kam by šel chat uložit.');
+  let skupiny = RELACE.skupiny || [];
+  if (!onServer()) {                     // podkategorie serveru, kterému chat patří
+    try { skupiny = (await api('relace?chat=' + encodeURIComponent(chat))).skupiny || []; }
+    catch (e) { return toast(e.message); }
+  } else if (!skupiny.length) { await loadRelace(); skupiny = RELACE.skupiny || []; }
+  if (!skupiny.length) return toast('Nevidíš žádnou podkategorii firmy, kam by šel chat uložit.');
   const got = await peopleDialog({
     title: 'Uložit chat do podkategorie', ok: 'Uložit', people: [],
     note: 'Kopie chatu, jak je teď. Kdo do podkategorie vidí, v ní může pokračovat u sebe.',
-    hint: 'Kam chat uložit:', groups: RELACE.skupiny,
+    hint: 'Kam chat uložit:', groups: skupiny,
   });
   if (!got) return;
   try {
@@ -3303,7 +3320,7 @@ async function pokracovatUlozeny(u) {
 
 async function zrusitSdileni(rel) {
   if (!(await HubDialog.confirm('Přestat chat sdílet? Kolegové ho přestanou vidět.', {title: 'Přestat sdílet', ok: 'Přestat sdílet'}))) return;
-  try { await relacePost({akce: 'zrusit', id: rel.id}); } catch (err) { toast(err.message); }
+  try { await relacePost({akce: 'zrusit', id: rel.id, ...(rel.server ? {server: rel.server} : {})}); } catch (err) { toast(err.message); }
   loadRelace();
 }
 
@@ -4202,10 +4219,10 @@ function mistoText() {
   }
   const jenPc = cfg.zrcadlo === false;
   // Barvy jako v nabídce: počítač oranžově, server modře, firma fialově.
-  return {ico: 'i-hub', text: zkratkaServeru(cfg.gw_server) + ' · ' + kde.jmeno,
+  return {ico: 'i-hub', text: zkratkaServeru(kde.server) + ' · ' + kde.jmeno,
           druh: kde.firma ? 'pc-firma' : 'pc-server',
           tecka: kde.firma ? 'var(--firma)' : 'var(--cloud)',
-          title: 'Výkon: tento počítač. Obsidian a napojení: ' + hostOfServer(cfg.gw_server) + ' · ' + kde.jmeno +
+          title: 'Výkon: tento počítač. Obsidian a napojení: ' + hostOfServer(kde.server) + ' · ' + kde.jmeno +
                  '. Chaty ' + (jenPc ? 'jen na počítači' : 'na počítači i v kopii na serveru') +
                  ' — klikni a přepneš prostor'};
 }
@@ -4215,9 +4232,14 @@ function mistoText() {
 function pcProstor() {
   const cfg = (STATE && STATE.config) || {};
   if (!(cfg.gw_server && cfg.gw_logged_in) || cfg.server_napojeni === false) return null;
+  const v = cfg.misto_vychozi;
+  if (v && v.server) {
+    return {jmeno: v.prostor || v.firma ? (v.nazev || v.firma || '?') : 'Osobní',
+            cizi: !!v.prostor, firma: v.firma || '', server: v.server, prostor: Number(v.prostor || 0)};
+  }
   const firma = !cfg.gw_space && cfg.gw_firma ? cfg.gw_firma : '';
   return {jmeno: cfg.gw_space ? (cfg.gw_space_name || '?') : firma ? (cfg.gw_firma_name || firma) : 'Osobní',
-          cizi: !!cfg.gw_space, firma};
+          cizi: !!cfg.gw_space, firma, server: cfg.gw_server, prostor: Number(cfg.gw_space || 0)};
 }
 
 /* Napojení (MCP) a Obsidian ze serveru v Claudovi na počítači zapnout /
@@ -4289,18 +4311,28 @@ function renderMistoChips() {
 let mistoDoleRaf = 0;
 window.HubMisto = {render: renderMistoChips};
 
-/* Prostor na kterémkoli uloženém serveru: nejdřív přepnout server (když není
-   aktivní), pak prostor. Výkon i chaty zůstávají na počítači. */
+/* Výchozí místo pro nové chaty na kterémkoli přihlášeném serveru. Aktivní
+   server se nepřepíná: okno, seznam chatů ani rozjeté chaty se nehnou. */
 async function vyberPcProstor(sv, sp) {
-  if (!(await napojeniZeServeru(true))) return;
-  if (!sv.active) {
-    await vyberServerPc(sv);
-    if (!STATE.config.gw_logged_in || STATE.config.gw_server !== sv.server) return;
-  }
-  if (sp.id || STATE.config.gw_space || (sp.firma || '') !== (STATE.config.gw_firma || '')) await vyberProstorPc(sp);
+  if (!(await napojeniZeServeru(true))) return false;
+  try {
+    const r = await api('account', {action: 'vychozi-misto', server: sv.server, space: sp.id || 0,
+                                    firma: sp.firma || ''});
+    if (r.error) { toast(r.error); return false; }
+    STATE.config.misto_vychozi = r.misto_vychozi || null;
+    if (!r.misto_vychozi) {                    // on the active server: its space changed
+      STATE.config.gw_space = r.active || 0;
+      STATE.config.gw_space_name = sp.id ? sp.name : '';
+      STATE.config.gw_firma = sp.id ? '' : (sp.firma || '');
+      STATE.config.gw_firma_name = STATE.config.gw_firma ? sp.name : '';
+      renderProstorBtn();
+    }
+  } catch (e) { toast(e.message); return false; }
   renderMistoChips();
   chatsSig = '';
   loadChats();
+  nabidniNovyStart();
+  return true;
 }
 
 /* Místo nového chatu (před první zprávou) — hub/misto.py, /api/tab-misto. */
@@ -4368,8 +4400,8 @@ async function mistoMenu(ev) {
       return;
     }
     // Co je teď vybrané: místo nového chatu, jinak výchozí místo pro nové chaty.
-    const ted = t ? t.misto : (kde ? {kde: 'server', server: cfg.gw_server, prostor: Number(cfg.gw_space || 0),
-                                       firma: cfg.gw_space ? '' : (cfg.gw_firma || '')} : {kde: 'pc'});
+    const ted = t ? t.misto : (kde ? {kde: 'server', server: kde.server, prostor: kde.prostor,
+                                       firma: kde.prostor ? '' : kde.firma} : {kde: 'pc'});
     items.push({icon: 'i-laptop', label: 'Počítač', on: ted.kde !== 'server', color: 'var(--pc)',
                 run: async () => {
                   if (kde && await napojeniZeServeru(false)) renderMistoChips();
@@ -4403,7 +4435,7 @@ async function mistoMenu(ev) {
                     label: jmeno + ' · ' + (sp.firma || sp.id ? sp.name : 'Osobní'),
                     run: async () => {
                       if (zde) return;
-                      await vyberPcProstor(sv, sp);      // výchozí místo + mosty pro tenhle server
+                      if (!(await vyberPcProstor(sv, sp))) return;   // výchozí místo + mosty
                       await mistoTabu(vyber);
                       renderMistoChips();
                     }});

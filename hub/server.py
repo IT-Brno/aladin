@@ -1517,25 +1517,48 @@ class Handler(BaseHTTPRequestHandler):
             # chat se kopíruje na server (zrcadlo) a zprávy ostatních přijdou zpátky sem.
             if core.on_gateway():
                 return self._json({"error": "V prostoru na serveru se sdílí přes bránu."}, 400)
-            if not (core.CONFIG.get("gw_token") and account._base()):
+            from . import zrcadlo
+            servery = [b for b, _t, _u in account._vsechny_prihlasene()]
+            if not servery:
                 return self._json({"error": "Appka není přihlášená k serveru (Nastavení → Účet)."}, 400)
+
+            def brana(base, **kw):
+                return account._call("/gw/relace/pc", token=account.token_pro(base), base=base, **kw)
             if self.command == "POST":
                 body = payload if isinstance(payload, dict) else {}
                 chat = str(body.get("chat") or "")
                 if body.get("akce") in ("zalozit", "odkaz") and core.SESSION_ID.fullmatch(chat):
                     # Sdílený chat se kopíruje na server (i s vypnutou kopií chatů), jen on
                     # a na pozadí — dřív se tu čekalo na kopii všech chatů a okno zamrzlo.
-                    from . import zrcadlo
                     zrcadlo.sdilet(chat)
-                data, err, _kind = account._call("/gw/relace/pc", token=core.CONFIG.get("gw_token", ""),
-                                                 payload=body, timeout=30)
+                # Sdílení patří serveru chatu; akce nad už sdíleným si server nesou s sebou.
+                base = account.normalize(str(body.get("server") or ""))
+                if base not in servery:
+                    base = zrcadlo.server_chatu(chat) if chat else account._base()
+                data, err, _kind = brana(base, payload={k: v for k, v in body.items() if k != "server"},
+                                         timeout=30)
+                if data is not None:
+                    data = {**data, "server": base}
             else:
-                data, err, _kind = account._call("/gw/relace/pc", token=core.CONFIG.get("gw_token", ""),
-                                                 timeout=20)
+                chat = str((query.get("chat") or [""])[0])
+                if chat:                          # dialog Sdílet: lidé a skupiny serveru chatu
+                    base = zrcadlo.server_chatu(chat)
+                    data, err, _kind = brana(base, timeout=20)
+                else:                             # seznam: moje sdílení ze všech serverů
+                    base = account._base()
+                    data, err, _kind = brana(base if base in servery else servery[0], timeout=20)
+                    if data is not None and isinstance(data.get("moje"), list):
+                        moje = [{**r, "server": base} for r in data["moje"] if isinstance(r, dict)]
+                        for other in servery:
+                            if other == base:
+                                continue
+                            more, _e, _k = brana(other, timeout=8)
+                            moje += [{**r, "server": other} for r in (more or {}).get("moje") or []
+                                     if isinstance(r, dict)]
+                        data = {**data, "moje": moje}
                 # Chaty, které odsud sdílím, se kopírují na server (i ty sdílené dřív).
                 if data and isinstance(data.get("moje"), list):
-                    from . import zrcadlo  # prenos je importovaný nahoře; lokální import z něj dělal lokální proměnnou celé _api_inner (UnboundLocalError v prenos-stav a prenos/hotovo)
-                    zname = set(zrcadlo._nacti().get("sdilene") or [])
+                    zname = zrcadlo.sdilene_vsechny()
                     for r in data["moje"]:
                         cid = str((r or {}).get("chat") or "")
                         if cid and cid not in zname and prenos.najdi(core.CLAUDE_DIR, cid)[0]:
@@ -1842,6 +1865,7 @@ class Handler(BaseHTTPRequestHandler):
                            # Kopie chatů na server (hub/zrcadlo.py), výchozí zapnuto.
                            "zrcadlo": core.CONFIG.get("zrcadlo", True) is not False,
                            "server_napojeni": core.CONFIG.get("server_napojeni", True) is not False,
+                           "misto_vychozi": core.CONFIG.get("misto_vychozi"),
                            # Téma drží hub, ne jen prohlížeč: port hubu se mění
                            # s každým spuštěním a s ním i paměť prohlížeče.
                            "theme": core.CONFIG.get("theme") or "",
@@ -2166,6 +2190,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not res.get("error"):
                     from . import mcp_pc
                     mcp_pc.sync_na_pozadi()
+                return self._json(res)
+            if action == "vychozi-misto":
+                res = account.vychozi_misto(payload.get("server", ""), payload.get("space"),
+                                            payload.get("firma") or "")
+                if not res.get("error"):
+                    from . import mcp_pc
+                    mcp_pc.sync_na_pozadi()
+                    res = {**res, "misto_vychozi": core.CONFIG.get("misto_vychozi")}
                 return self._json(res)
             if action == "switch":
                 res = account.switch(payload.get("server", ""))

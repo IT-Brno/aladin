@@ -475,7 +475,7 @@ def _activate(base, token, user, extra=None):
     # Jiný server = začínáme ve vlastním prostoru; stejný (nové přihlášení) nechat.
     same = base == _base()
     core.save_config({"gw_server": base, "gw_token": token, "gw_user": user,
-                      "gw_servers": keep,
+                      "gw_servers": keep, "misto_vychozi": None,
                       **({} if same else {"gw_space": 0, "gw_space_name": "", "gw_firma": "", "gw_firma_name": ""}),
                       **(extra or {})})
 
@@ -556,7 +556,7 @@ def set_space(space_id, firma=""):
     hit = next((s for s in res["spaces"] if s["id"] == want and str(s.get("firma") or "") == firma), None)
     if not hit:
         return {"error": "Do tohohle prostoru přístup nemáš."}
-    core.save_config({"gw_space": want, "gw_space_name": "" if want == 0 else hit["name"],
+    core.save_config({"misto_vychozi": None, "gw_space": want, "gw_space_name": "" if want == 0 else hit["name"],
                       "gw_firma": firma, "gw_firma_name": hit["name"] if firma else ""})
     return spaces()
 
@@ -717,6 +717,35 @@ def _vsechny_prihlasene():
         out.append((act["server"], act["token"], act["user"]))
     out += [(e["server"], e["token"], e["user"]) for e in _saved() if e["token"]]
     return out
+
+
+def token_pro(base):
+    """Token uloženého serveru `base`, nebo "" — nikdy token jiného serveru."""
+    base = normalize(base)
+    return next((t for b, t, _u in _vsechny_prihlasene() if b == base), "") if base else ""
+
+
+def vychozi_misto(server, space_id=0, firma=""):
+    """Výchozí místo nového chatu. Na jiném než aktivním serveru se aktivní
+    server nemění (okno ani ostatní chaty se nehnou), jen se místo zapamatuje."""
+    base = normalize(server)
+    if not base or base == _base():
+        return set_space(space_id, firma)
+    res = spaces(base)
+    if res.get("error"):
+        return res
+    try:
+        want = int(space_id or 0)
+    except (TypeError, ValueError):
+        return {"error": "Neznámý prostor."}
+    firma = str(firma or "") if want == 0 else ""
+    hit = next((s for s in res["spaces"] if s["id"] == want and str(s.get("firma") or "") == firma), None)
+    if not hit:
+        return {"error": "Do tohohle prostoru přístup nemáš."}
+    misto = {"kde": "server", "server": base, "prostor": want, "firma": firma,
+             "nazev": hit["name"] if (want or firma) else ""}
+    core.save_config({"misto_vychozi": misto})
+    return {"misto_vychozi": misto}
 
 
 def sdilene_vse(max_age=45):

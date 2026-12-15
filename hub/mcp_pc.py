@@ -36,9 +36,8 @@ _STARTED = False
 
 
 def prihlaseno():
-    """Hub na počítači přihlášený k serveru — mosty jsou zaregistrované."""
-    return (not core.on_gateway() and not core.TEST_MODE
-            and bool(core.CONFIG.get("gw_token")) and bool(account._base()))
+    """Hub na počítači přihlášený aspoň k jednomu serveru — mosty jsou zaregistrované."""
+    return not core.on_gateway() and not core.TEST_MODE and bool(account._vsechny_prihlasene())
 
 
 def zapnuto():
@@ -101,22 +100,16 @@ def sync():
         with _LOCK:
             _STAV.update(kdy=time.time(), chyba="", napojeni=[])
         return prehled()
-    kam = int(core.CONFIG.get("gw_space") or 0)
-    res, err, _kind = account._call("/gw/mcp-pc" + (f"?prostor={kam}" if kam else ""),
-                                    token=core.CONFIG.get("gw_token", ""), timeout=30)
-    if res is not None and not res.get("ok") and res.get("gone") and kam:
-        # Přístup do cizího prostoru zanikl — zpátky do vlastního.
-        core.save_config({"gw_space": 0, "gw_space_name": ""})
-        return sync()
-    if res is None or not res.get("ok"):
+    napojeni, chyby_serveru = _napojeni_ze_serveru()
+    if napojeni is None:                          # neodpověděl žádný server: nic neměnit
         with _LOCK:
-            _STAV.update(kdy=time.time(), chyba=(res or {}).get("error") or err or "Server neodpověděl.")
+            _STAV.update(kdy=time.time(), chyba=chyby_serveru)
         return prehled()
     script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                           "tools", "server_napojeni_mcp.py")
     python = sys.executable or "python3"
-    chci, seznam, chyby = {}, [], []
-    for n in res.get("napojeni") or []:
+    chci, seznam, chyby = {}, [], [chyby_serveru] if chyby_serveru else []
+    for n in napojeni:
         jmeno = str(n.get("jmeno") or "")
         if not jmeno:
             continue
@@ -135,6 +128,25 @@ def sync():
         seznam.append({**n, "most": name, "stav": "napojeno" if ok else "nepovedlo se: " + detail})
         if not ok:
             chyby.append(f"{jmeno}: {detail}")
+    # Poznámky ostatních serverů ke čtení — jen když jich je víc.
+    servery = [b for b, _t, _u in account._vsechny_prihlasene()]
+    for base in servery if len(servery) > 1 else []:
+        label = account._host(base).split(":")[0].split(".")
+        label = label[-2] if len(label) > 1 else label[0]
+        jmeno = "poznamky-" + label
+        name, args = jmeno_mostu(jmeno), [script, "aladin", "--poznamky=" + base]
+        chci[name] = jmeno
+        have = local.get(name) or {}
+        item = {"jmeno": jmeno, "zdroj": "brana", "nazev": f"Obsidian serveru {account._host(base)} (jen číst)"}
+        if have.get("command") == python and have.get("args") == args:
+            seznam.append({**item, "most": name, "stav": "napojeno"})
+            continue
+        if have:
+            _claude("remove", name, "-s", "user")
+        ok, detail = _claude("add", name, "-s", "user", "--", python, *args)
+        seznam.append({**item, "most": name, "stav": "napojeno" if ok else "nepovedlo se: " + detail})
+        if not ok:
+            chyby.append(f"{jmeno}: {detail}")
     for name in moje - set(chci):
         if name in local:
             _claude("remove", name, "-s", "user")
@@ -144,6 +156,68 @@ def sync():
     with _LOCK:
         _STAV.update(kdy=time.time(), chyba="; ".join(chyby)[:300], napojeni=seznam)
     return prehled()
+
+
+def _zeptat(base, token):
+    """(napojení serveru, chyba). Cizí prostor (gw_space) a výchozí místo platí jen
+    na serveru, ke kterému patří; jinde vlastní prostor."""
+    jinde = core.CONFIG.get("misto_vychozi")
+    if isinstance(jinde, dict) and account.normalize(jinde.get("server") or "") == base:
+        kam = int(jinde.get("prostor") or 0)
+    else:
+        kam = int(core.CONFIG.get("gw_space") or 0) if base == account._base() else 0
+    res, err, _kind = account._call("/gw/mcp-pc" + (f"?prostor={kam}" if kam else ""),
+                                    token=token, base=base, timeout=30)
+    if res is not None and not res.get("ok") and res.get("gone") and kam:
+        # Přístup do cizího prostoru zanikl — zpátky do vlastního.
+        if base == account._base():
+            core.save_config({"gw_space": 0, "gw_space_name": ""})
+        else:
+            core.save_config({"misto_vychozi": None})
+        return _zeptat(base, token)
+    if res is None or not res.get("ok"):
+        return None, (res or {}).get("error") or err or "Server neodpověděl."
+    return res.get("napojeni") or [], ""
+
+
+def _napojeni_ze_serveru():
+    """Sjednocení napojení všech přihlášených serverů → (seznam | None, chyby).
+    Server, který neodpoví, si drží, co hlásil naposled — jeho mosty nezmizí jen
+    proto, že zrovna nejede. Most `server-<jméno>` jde podle místa chatu na ten
+    který server (tools/server_napojeni_mcp.py)."""
+    servery = [(b, t) for b, t, _u in account._vsechny_prihlasene()]
+    vysledky = {}
+
+    def jeden(base, token):
+        vysledky[base] = _zeptat(base, token)
+    vlakna = [threading.Thread(target=jeden, args=s, daemon=True) for s in servery[1:]]
+    for t in vlakna:
+        t.start()
+    if servery:
+        jeden(*servery[0])
+    for t in vlakna:
+        t.join()
+    pamet = dict(core.CONFIG.get("server_napojeni_zdroje") or {})
+    nove, chyby, odpovedel = {}, [], False
+    for base, _token in servery:
+        seznam, err = vysledky.get(base) or (None, "Server neodpověděl.")
+        if seznam is None:
+            chyby.append(err if len(servery) < 2 else f"{account._host(base)}: {err}")
+            nove[base] = pamet.get(base) or []
+        else:
+            odpovedel = True
+            nove[base] = seznam
+    if not odpovedel:
+        return None, "; ".join(chyby)[:300]
+    if nove != pamet:
+        core.save_config({"server_napojeni_zdroje": nove})
+    spolu = {}
+    for base, seznam in nove.items():
+        for n in seznam:
+            jmeno = str(n.get("jmeno") or "")
+            if jmeno:
+                spolu.setdefault(jmeno, {**n, "servery": []})["servery"].append(account._host(base))
+    return list(spolu.values()), "; ".join(chyby)[:300]
 
 
 def prehled():

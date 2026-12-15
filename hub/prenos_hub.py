@@ -29,16 +29,18 @@ def _balicek(chat, titulek):
 
 def na_server(chat, titulek=""):
     """Počítač → server. Vrací {ok, message} nebo vyhodí ValueError s větou pro člověka."""
-    token = core.CONFIG.get("gw_token") or ""
     if core.on_gateway():
         raise ValueError("Tohle se dělá z appky na počítači.")
-    if not token or not account._base():
+    from . import zrcadlo
+    base = zrcadlo.server_chatu(chat)          # server, kterému chat patří
+    token = account.token_pro(base)
+    if not token:
         raise ValueError("Nejsi přihlášený k serveru — přihlas se v Nastavení → Účet.")
     data, meta = _balicek(chat, titulek)
     kusy = prenos.kusy(data)
     for i, kus in enumerate(kusy, 1):
         res, err, _kind = account._call(
-            "/gw/prenos/nahrat", token=token, timeout=300,
+            "/gw/prenos/nahrat", token=token, base=base, timeout=300,
             payload={"id": meta["id"], "part": i, "parts": len(kusy), "title": meta["title"],
                      "from": meta["from"], "zip": base64.b64encode(kus).decode("ascii")})
         if res is None or not res.get("ok"):

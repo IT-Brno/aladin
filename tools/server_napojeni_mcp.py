@@ -40,6 +40,27 @@ def _misto_tabu():
         return None
 
 
+# `--poznamky=<server>`: notes of ANOTHER server, read only. The tools show up
+# only when the chat lives on a different server (its own notes go the usual way).
+POZNAMKY = ""
+CTENI = ("obsidian_seznam", "obsidian_hledat", "obsidian_cti")
+
+
+def _jen_cteni(body, data):
+    """Fixed server, its own token, and only while the chat is on some other server."""
+    hit = next((e for e in [{"server": data.get("gw_server"), "token": data.get("gw_token")},
+                            *(data.get("gw_servers") or [])]
+                if isinstance(e, dict) and str(e.get("server") or "").rstrip("/") == POZNAMKY), None)
+    m = _misto_tabu() or data.get("misto_vychozi")
+    if isinstance(m, dict):
+        kde, chat_server = m.get("kde", "server"), str(m.get("server") or "").rstrip("/")
+    else:
+        kde, chat_server = "server", str(data.get("gw_server") or "").rstrip("/")
+    zapnuto = kde == "server" and data.get("server_napojeni", True) is not False \
+        and chat_server != POZNAMKY
+    return POZNAMKY, str((hit or {}).get("token") or ""), 0, "", zapnuto
+
+
 def _config():
     """(server, token, prostor, firma, napojení ze serveru zapnutá) — čte se u každé
     zprávy. Platí místo chatu (každý chat má svoje, Jura 6. 11. 2026); bez něj
@@ -49,6 +70,8 @@ def _config():
             data = json.load(fh)
     except (OSError, ValueError):
         data = {}
+    if POZNAMKY:
+        return _jen_cteni(None, data)
     base = str(data.get("gw_server") or "").rstrip("/")
     token = str(data.get("gw_token") or "")
     m = _misto_tabu()
@@ -66,8 +89,16 @@ def _config():
         except (TypeError, ValueError):
             prostor = 0
         return base, token, prostor, "" if prostor else str(m.get("firma") or ""), True
-    return (base, token, int(data.get("gw_space") or 0), str(data.get("gw_firma") or ""),
-            data.get("server_napojeni", True) is not False)
+    zapnuto = data.get("server_napojeni", True) is not False
+    jinde = data.get("misto_vychozi")          # výchozí místo na jiném než aktivním serveru
+    if isinstance(jinde, dict):
+        server = str(jinde.get("server") or "").rstrip("/")
+        hit = next((e for e in data.get("gw_servers") or []
+                    if isinstance(e, dict) and str(e.get("server") or "").rstrip("/") == server), None)
+        if hit and hit.get("token"):
+            prostor = int(jinde.get("prostor") or 0)
+            return server, str(hit["token"]), prostor, "" if prostor else str(jinde.get("firma") or ""), zapnuto
+    return (base, token, int(data.get("gw_space") or 0), str(data.get("gw_firma") or ""), zapnuto)
 
 
 POCITAC = ("V Aladinu je teď vybraný Počítač — napojení a Obsidian ze serveru jsou vypnuté. "
@@ -118,7 +149,25 @@ def gateway(body):
         return _odpoved(msg, {"tools": []})
     if not zapnuto and method == "tools/call":
         return {"ok": False, "error": POCITAC}
+    if POZNAMKY and method == "tools/call" \
+            and (msg.get("params") or {}).get("name") not in CTENI:
+        return {"ok": False, "error": "Poznámky druhého serveru jsou jen ke čtení."}
     res = _posli(body, base, token, space, firma)
+    if method == "tools/list" and not res.get("ok"):
+        return _odpoved(msg, {"tools": []})        # server chatu tohle napojení nemá / nejede
+    if POZNAMKY:
+        host = POZNAMKY.split("://")[-1]
+        for z in res.get("zpravy") or []:
+            r = z.get("result") if isinstance(z, dict) else None
+            if not isinstance(r, dict):
+                continue
+            if method == "tools/list" and isinstance(r.get("tools"), list):
+                r["tools"] = [{**t, "description": f"[{host}] {t.get('description', '')}"}
+                              for t in r["tools"] if t.get("name") in CTENI]
+            if method == "initialize":
+                r["instructions"] = (f"Poznámky (Obsidian) serveru {host}, jen ke čtení. "
+                                     "Použij, když se něco týká tohohle serveru nebo to "
+                                     "v poznámkách serveru chatu není.")
     if method == "initialize":
         if res.get("ok"):
             # Claude Code si po list_changed nástroje načte znovu — musí vědět, že to most umí.
@@ -129,9 +178,9 @@ def gateway(body):
                     if isinstance(caps, dict):
                         nastroje = caps.get("tools") if isinstance(caps.get("tools"), dict) else {}
                         caps["tools"] = {**nastroje, "listChanged": True}
-        elif not zapnuto:
-            # Server teď nejde a místo je Počítač: most se přesto rozběhne (bez nástrojů),
-            # ať po přepnutí na server naskočí i v tomhle chatu.
+        else:
+            # Server chatu tohle napojení nemá, nejede, nebo je místo Počítač: most se
+            # přesto rozběhne (bez nástrojů), ať po změně místa naskočí i v tomhle chatu.
             params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
             return _odpoved(msg, {"protocolVersion": params.get("protocolVersion") or "2025-06-18",
                                   "capabilities": {"tools": {"listChanged": True}},
@@ -165,6 +214,10 @@ def _hlidej_misto():
 
 
 if __name__ == "__main__":
+    for arg in sys.argv[1:]:
+        if arg.startswith("--poznamky="):
+            POZNAMKY = arg.split("=", 1)[1].rstrip("/")
+            sys.argv.remove(arg)
     sdilene_mcp.gateway = gateway
     _hlidej_misto()
     sdilene_mcp.main(sys.argv)
