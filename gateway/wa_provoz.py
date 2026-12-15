@@ -566,14 +566,15 @@ def udalost(slug, ev):
                 system += "\n" + KONTEXT_PREHLED
                 dotaz = f"Zprávy ze skupin:\n{prehled_skupin}\n\nDotaz: {text}"
         odpoved = _zeptat_se(slug, system, hist, dotaz, soubory, napojeni, rozh.get('uid'))
-        if odpoved:
+        odpoved, ankety = _ankety(odpoved) if odpoved else ("", [])
+        if odpoved or ankety:
             if skupina:
                 _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), jmeno, _s_citaci(ev, text))
-                _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), "Asistent", odpoved)
+                _skupina_zapsat(slug, klic, ev.get("skupina_nazev"), "Asistent",
+                                odpoved + "".join(f" [anketa: {a['otazka']}]" for a in ankety))
             else:
                 _zapamatuj(slug, klic, jmeno, text)
                 _zapamatuj(slug, klic, "Asistent", odpoved)
-            odpoved, ankety = _ankety(odpoved)
             odpovez(odpoved, citovat=True)
             for a in ankety:
                 out["odpovedi"].append({"komu": komu, "text": "", "citovat": False, "anketa": a})
