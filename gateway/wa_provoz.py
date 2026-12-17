@@ -80,6 +80,9 @@ ZDROJE_CIZI = ("* Nástroje mcp__cizi1__*, mcp__cizi2__* … (hledat, cti, sezna
 
 KONTEXT_SKUPINA = ("* Píšeš do skupinového chatu, kde tě vidí všichni členové. Nic soukromého sem nepatří. "
                    "Zprávy jsou označené jménem odesílatele.\n"
+                   "* Odpovídáš VÝHRADNĚ na poslední zprávu („Dotaz:“) a oslovuješ jejího autora, ne nikoho jiného. "
+                   "Starší zprávy jsou jen kontext: i když na některou nikdo neodpověděl, neodpovídej na ni, pokud se "
+                   "na ni poslední zpráva sama neptá. Zprávu od jiného člověka nikdy nepřipisuj tomu, kdo se ptá.\n"
                    "* Máš celou dosavadní konverzaci téhle skupiny (níž, od nejstarší po nejnovější, s datem a časem). "
                    "Otázka na tebe se skoro vždy týká právě jí: když se někdo ptá na „to“, „toto“, „ty tasky“, „co jsme "
                    "řešili“, najdi odpověď v konverzaci a odpověz z ní konkrétně (jména, termíny, čísla). "
@@ -706,7 +709,9 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez):
         prehled = _prehled_skupin(slug)
     system = _pokyny(slug, skupina=skupina, kdo=kdo, vlastni=bool(clovek or soubory), napojeni=bool(napojeni),
                      cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled))
-    dotaz = f"{jmeno}: {_s_citaci(ev, text)}" if skupina else text
+    ted = time.strftime("%-d. %-m. %Y, %H:%M", time.localtime())
+    system += f"\n* Teď je {ted} (středoevropský čas). Čas a datum říkej podle toho."
+    dotaz = (f"Dotaz od {jmeno} (odpovídej jemu): {_s_citaci(ev, text)}" if skupina else text)
     if prehled:
         dotaz = f"Zprávy ze skupin:\n{prehled}\n\nDotaz: {text}"
     hist = _skupina_historie(slug, klic) if skupina else _historie(slug, klic)

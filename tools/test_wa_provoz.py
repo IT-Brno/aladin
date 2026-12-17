@@ -204,7 +204,7 @@ class Provoz(ProvozZaklad):
         self.assertEqual(wp.udalost("a", sk(TEL_CIZI, "jen si povídáme", oznacen=False))["odpovedi"], [])
         system, hist, text = self.dotazy[0]
         self.assertIn("skupinového chatu", system)
-        self.assertEqual(text, "Eva: co je nového?")
+        self.assertEqual(text, "Dotaz od Eva (odpovídej jemu): co je nového?")
 
     def test_oznaceni_clenem_povoli_skupinu(self):
         ev = {"typ": "skupina", "od": TEL_C, "chat": GRP, "skupina": GRP, "text": "ahoj", "oznacen": True}
