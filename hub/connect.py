@@ -1009,11 +1009,27 @@ class _McpLogin:
                     self.url = _find_url(self.raw)
         code = _exit_code(self.pty)
         text = _clean(self.raw)
+        ok = code == 0 and not re.search(r"couldn.t complete|failed", text[-800:], re.I)
+        message = f"Účet {self.name} je přihlášený." if ok else _last_line(text) or "Přihlášení se nepovedlo."
+        if ok:
+            # Claude Code hlásí „Authenticated", jakmile token dostane — nezkouší ho.
+            # Server, který token pak nepřijme (třeba hosting nepředá PHP hlavičku
+            # Authorization), by jinak vypadal přihlášený a dál chtěl přihlásit.
+            try:
+                state, _ = _server_state(self.name)
+            except Exception:
+                state = "unknown"
+            if state == "auth":
+                ok = False
+                message = (f"Přihlášení proběhlo, ale {self.name} token nepřijal a chce se "
+                           "přihlásit znovu. Chyba je na straně serveru (nedostává hlavičku "
+                           "Authorization nebo token odmítá).")
+            elif state == "fail":
+                message = f"Účet {self.name} je přihlášený, ale server se teď nepřipojil."
         with _LOCK:
             self.done = True
-            self.ok = code == 0 and not re.search(r"couldn.t complete|failed", text[-800:], re.I)
-            self.message = (f"Účet {self.name} je přihlášený." if self.ok
-                            else _last_line(text) or "Přihlášení se nepovedlo.")
+            self.ok = ok
+            self.message = message
         _recheck()
 
     def paste(self, url, wait=20):
