@@ -95,6 +95,10 @@ KONTEXT_SKUPINA = ("* Píšeš do skupinového chatu, kde tě vidí všichni čl
 KONTEXT_ZMINKA = ("* V poslední zprávě padlo tvé jméno (nebo „AI“), ale nikdo tě přímo neoznačil. Odpověz, jen když "
                   "se tě opravdu ptá nebo po tobě něco chce, nebo když skupina řeší otázku, na kterou znáš odpověď. "
                   "Jinak napiš jen [[ticho]] a nic jiného.")
+KONTEXT_MALA = ("* Tohle je malá skupina (dva lidé a ty), nikdo tě neoslovil. Odpověz, jen když se to hodí: "
+                "někdo se loučí, zdraví, děkuje, přeje dobrou noc nebo se ptá do prázdna. Odpověz krátce, přátelsky "
+                "a v tónu, jakým si píšou, a podle konverzace (třeba kdo kam jde a co dělali). Když si ti dva jen "
+                "povídají mezi sebou nebo se na něco ptají jeden druhého, napiš jen [[ticho]].")
 KONTEXT_DM = "* Píšeš soukromě s člověkem z firmy: {kdo}."
 
 POKYNY_NAPOJENI = """* Máš i jeho napojení (nástroje s předponou mcp__ — e-mail, kalendář, úkoly a podobně) a smíš je \
@@ -627,7 +631,7 @@ def _pozadat_skupinu(slug, jid, nazev, out):
 
 
 # ── hlavní vstup ─────────────────────────────────────────────────────────────
-def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehled=False):
+def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehled=False, mala=False):
     zdroje = ""
     if vlastni:
         zdroje += ZDROJE_VLASTNI.format(kdo=kdo)
@@ -637,7 +641,7 @@ def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehle
         zdroje += ZDROJE_CIZI.format(seznam="".join(f"  cizi{i} = {j}\n" for i, j in enumerate(cizi, 1)))
     kontext = KONTEXT_SKUPINA if skupina else KONTEXT_DM.format(kdo=kdo)
     if skupina and zminka:
-        kontext += "\n" + KONTEXT_ZMINKA
+        kontext += "\n" + (KONTEXT_MALA if mala else KONTEXT_ZMINKA)
     if prehled:
         kontext += "\n" + KONTEXT_PREHLED
     return POKYNY.format(firma=_nazev_firmy(slug), zdroje=zdroje or BEZ_ZDROJU, kontext=kontext)
@@ -708,7 +712,7 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez):
     if not skupina and clovek and firmy.role(clovek, slug) == "kapitan":
         prehled = _prehled_skupin(slug)
     system = _pokyny(slug, skupina=skupina, kdo=kdo, vlastni=bool(clovek or soubory), napojeni=bool(napojeni),
-                     cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled))
+                     cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled), mala=bool(rozh.get("mala")))
     ted = time.strftime("%-d. %-m. %Y, %H:%M", time.localtime())
     system += f"\n* Teď je {ted} (středoevropský čas). Čas a datum říkej podle toho."
     dotaz = (f"Dotaz od {jmeno} (odpovídej jemu): {_s_citaci(ev, text)}" if skupina else text)

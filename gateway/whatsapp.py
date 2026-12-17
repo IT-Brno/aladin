@@ -504,6 +504,9 @@ def smi_odpovedet(slug, klic):
 
 
 # ── hlavní rozhodnutí ────────────────────────────────────────────────────────
+MALA_SKUPINA = 2          # lidí ve skupině (bez Aladina), kdy odpovídá i bez oslovení
+
+
 def rozhodni(slug, udalost):
     """Co udělat s příchozí zprávou. `udalost`:
 
@@ -571,14 +574,18 @@ def rozhodni(slug, udalost):
         return {"akce": "prikaz", "prikaz": "zakaz", "argument": jid, "uid": int(clen["id"]),
                 "kapitan": firmy.role(clen, slug) == "kapitan"}
     primo = bool(udalost.get("oznacen") or udalost.get("odpoved_botovi"))
-    if not (primo or udalost.get("zminen")):
+    # Malá skupina (nanejvýš dva lidé + Aladin): čte každou zprávu a sám zváží,
+    # jestli se hodí odpovědět (pozdrav, dobrou noc, díky) — jinak [[ticho]].
+    mala = 1 <= len(udalost.get("clenove") or []) <= MALA_SKUPINA
+    if not (primo or udalost.get("zminen") or mala):
         return {"akce": "kontext"}
     if (cislo_firmy(slug) or {}).get("skupiny_jen_firma") and not clen and not host:
         return {"akce": "kontext"}
     if not smi_odpovedet(slug, jid):
         # Jen zmínka jménem nestojí za upozornění na limit; ve skupině by to rušilo.
         return {"akce": "limit"} if primo else {"akce": "kontext"}
-    return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": not primo}
+    return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": not primo,
+            "mala": mala and not (primo or udalost.get("zminen"))}
 
 
 def pridal_bota(slug, jid, tel_pridavatele):

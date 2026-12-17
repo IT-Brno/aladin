@@ -262,6 +262,19 @@ class Skupiny(Zaklad):
         self.assertEqual(self.skup("420999999999", zminen=True)["akce"], "kontext")  # limit: jen zmínka mlčí
         self.assertEqual(self.skup("420999999999", oznacen=True)["akce"], "limit")
 
+    def test_mala_skupina_cte_vse(self):
+        self.overit(CLEN, "420777000002")
+        wa.pridal_bota("a", self.G, "420777000002")
+        # Dva lidé + Aladin: i zpráva bez oslovení jde k posouzení (pozdrav, dobrou noc).
+        r = self.skup("420999999999", clenove=["420999999999", "420777000002"])
+        self.assertEqual((r["akce"], r["mala"]), ("skupina", True))
+        # Větší skupina bez oslovení jen čte.
+        r = self.skup("420999999999", clenove=["420999999999", "420777000002", "420111222333"])
+        self.assertEqual(r["akce"], "kontext")
+        # Oslovení v malé skupině je normální dotaz.
+        r = self.skup("420999999999", oznacen=True, clenove=["420999999999", "420777000002"])
+        self.assertEqual((r["akce"], r["mala"]), ("skupina", False))
+
     def test_smazany_ucet_odnese_skupiny(self):
         self.overit(CLEN, "420777000002")
         wa.pridal_bota("a", self.G, "420777000002")
