@@ -368,7 +368,7 @@
     };
     row.append(tel, b);
     box.append(row, el('div', 'set-note',
-      'Podle čísla tě bot na WhatsAppu pozná a soukromě ti odpoví i z Obsidianu, který smíš vidět. ' +
+      'Podle čísla tě bot na WhatsAppu pozná a odpoví ti i z Obsidianu, který smíš vidět, soukromě i ve skupině. ' +
       'Zkontroluj ho: kdo to číslo drží, dostane totéž.'));
     return box;
   }
@@ -376,7 +376,8 @@
   function whatsapp() {
     const box = section('WhatsApp',
       'Firma má jedno číslo bota. Na nové číslo nebo skupinu se nejdřív zeptá generála firmy, odpoví se jen ano nebo ne. ' +
-      'Ve skupinách a hostům odpovídá Claude bez nástrojů a bez přístupu k Obsidianu.');
+      'Ve skupině reaguje na označení i na jméno (Aladine, AI…). Bere práva od toho, kdo se ptá: jeho Obsidian ' +
+      'a skupiny, kde je. Co ví jen někdo jiný z chatu, pošle až po jeho „ano“.');
     const body = el('div');
     box.appendChild(body);
     const gw = async (payload) => {

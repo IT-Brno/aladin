@@ -9,7 +9,8 @@
 // Gateway API (POST /gw/whatsapp/bridge, header X-WA-Token):
 //   {op:"seznam"}                          -> {firmy:[{firma, telefon}]}
 //   {op:"stav", firma, pripojeno, qr, jid} -> {ok}
-//   {op:"udalost", firma, udalost}         -> {odpovedi:[{komu,text,citovat}], opustit}
+//   {op:"udalost", firma, udalost}         -> {odpovedi:[{komu,text,citovat,oznacit}], opustit}
+//   (a group event carries `clenove`: phone numbers of its members, so the gateway knows who reads along)
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,7 +25,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from 'baileys'
 
-import { buildEvent, chunk, digitsOf, rememberNames, senderPhone } from './lib.mjs'
+import { buildEvent, chunk, digitsOf, membersOf, reactionEvent, rememberNames, senderPhone, textOf, withMentions } from './lib.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const GATEWAY = process.env.WA_GATEWAY_URL || 'http://127.0.0.1:8800'
@@ -32,6 +33,7 @@ const TOKEN_FILE = process.env.WA_TOKEN_FILE || ''
 const AUTH_ROOT = process.env.WA_AUTH_DIR || path.join(ROOT, 'auth')
 const POLL_MS = 5000
 const HEARTBEAT_MS = 30000
+const GROUP_TTL_MS = 10 * 60 * 1000  // how long group name + members are trusted
 const BOOTED_AT = Math.floor(Date.now() / 1000)
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a)
@@ -66,30 +68,53 @@ async function pushState(slug, s) {
   }
 }
 
-async function deliver(slug, sock, replies, incoming) {
+async function deliver(slug, s, replies, incoming) {
+  const sock = s.sock
   for (const r of replies) {
     if (r.anketa) { // WhatsApp poll: the people vote right in the chat
       await sock.sendMessage(r.komu, { poll: { name: r.anketa.otazka, values: r.anketa.moznosti,
         selectableCount: r.anketa.vice ? 0 : 1 } }).catch((e) => log('anketa', e.message))
       continue
     }
-    const parts = chunk(r.text)
+    let text = r.text
+    let mentions = []
+    if (r.oznacit?.length) { // "@{420…}" in the text -> a real tag of that person
+      const members = r.komu.endsWith('@g.us') ? (await groupInfo(slug, s, r.komu)).members : []
+      ;({ text, mentions } = withMentions(text, r.oznacit, members))
+    }
+    const parts = chunk(text)
     for (let i = 0; i < parts.length; i++) {
       const opts = i === 0 && r.citovat && incoming ? { quoted: incoming } : {}
-      await sock.sendMessage(r.komu, { text: parts[i] }, opts)
+      await sock.sendMessage(r.komu, i === 0 && mentions.length ? { text: parts[i], mentions } : { text: parts[i] }, opts)
     }
   }
 }
 
-const groupNames = new Map()
+// "slug|jid" -> { name, members: [{tel, id}], at }. Memory only; who is in the group decides
+// in the gateway what Aladin may share there.
+const groups = new Map()
 
-async function groupName(s, jid) {
-  if (!groupNames.has(jid)) {
-    const meta = await s.sock.groupMetadata(jid).catch(() => null)
-    if (!meta?.subject) return ''
-    groupNames.set(jid, meta.subject)
-  }
-  return groupNames.get(jid)
+async function groupInfo(slug, s, jid) {
+  const key = `${slug}|${jid}`
+  const g = groups.get(key)
+  if (g && Date.now() - g.at < GROUP_TTL_MS) return g
+  const meta = await s.sock.groupMetadata(jid).catch(() => null)
+  if (!meta) return g || { name: '', members: [], at: 0 }
+  const fresh = { name: meta.subject || '', members: membersOf(meta, s.botIds), at: Date.now() }
+  groups.set(key, fresh)
+  return fresh
+}
+
+const groupName = async (slug, s, jid) => (await groupInfo(slug, s, jid)).name
+
+// id -> {od, text} of recent group messages, so a reaction can say what it was about (memory only).
+const seen = new Map()
+const SEEN_MAX = 3000
+function remember(m) {
+  const id = m.key?.id, text = textOf(m)
+  if (!id || !text || !m.key.remoteJid?.endsWith('@g.us')) return
+  seen.set(id, { od: m.key.fromMe ? 'Asistent' : (m.pushName || ''), text })
+  if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value)
 }
 
 const names = new Map() // digits of a participant id -> push name (memory only)
@@ -97,17 +122,29 @@ const names = new Map() // digits of a participant id -> push name (memory only)
 async function onMessage(slug, s, m) {
   if (Number(m.messageTimestamp) < BOOTED_AT - 60) return // backlog replayed on connect
   rememberNames(m, names)
+  remember(m)
+  const reakce = reactionEvent(m, seen, names)
+  if (reakce) {
+    const g = await groupInfo(slug, s, reakce.skupina)
+    Object.assign(reakce, { skupina_nazev: g.name, clenove: g.members.map((p) => p.tel).filter(Boolean) })
+    await gateway({ op: 'udalost', firma: slug, udalost: reakce }).catch((e) => log(`[${slug}] reakce: ${e.message}`))
+    return
+  }
   if (m.message?.messageHistoryBundle) log(`[${slug}] přišla historie skupiny (messageHistoryBundle) — zatím se nečte`)
   const ev = buildEvent(m, s.botIds, names)
   if (!ev) return
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
   const typing = setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000)
   try {
-    if (ev.skupina) ev.skupina_nazev = await groupName(s, ev.skupina)
+    if (ev.skupina) {
+      const g = await groupInfo(slug, s, ev.skupina)
+      ev.skupina_nazev = g.name
+      ev.clenove = g.members.map((p) => p.tel).filter(Boolean)
+    }
     const out = await gateway({ op: 'udalost', firma: slug, udalost: ev })
     if (out.odpovedi?.length) {
       await s.sock.readMessages([m.key]).catch(() => {})
-      await deliver(slug, s.sock, out.odpovedi, m)
+      await deliver(slug, s, out.odpovedi, m)
     }
     for (const d of out.smazat || []) { // delete the bot's own message (people reply "smaž" to it)
       await s.sock.sendMessage(d.komu, { delete: { remoteJid: d.komu, fromMe: true, id: d.id } })
@@ -126,6 +163,7 @@ async function onMessage(slug, s, m) {
 }
 
 async function onGroupUpdate(slug, s, u) {
+  groups.delete(`${slug}|${u.id}`) // somebody came or left: read the members again
   if (u.action !== 'add') return
   const mine = new Set(s.botIds.map(digitsOf))
   if (!u.participants.some((p) => mine.has(digitsOf(p.id || p)))) return
@@ -133,8 +171,8 @@ async function onGroupUpdate(slug, s, u) {
   const pridavatel = senderPhone({ participantPn: u.authorPn, participant: u.author })
   try {
     const out = await gateway({ op: 'udalost', firma: slug,
-      udalost: { druh: 'pridan', skupina: u.id, skupina_nazev: await groupName(s, u.id), pridavatel } })
-    if (out.odpovedi?.length) await deliver(slug, s.sock, out.odpovedi)
+      udalost: { druh: 'pridan', skupina: u.id, skupina_nazev: await groupName(slug, s, u.id), pridavatel } })
+    if (out.odpovedi?.length) await deliver(slug, s, out.odpovedi)
     if (out.opustit) {
       log(`[${slug}] přidal cizí, odcházím ze skupiny ${u.id}`)
       await s.sock.groupLeave(out.opustit).catch((e) => log('groupLeave', e.message))
@@ -202,6 +240,7 @@ async function connect(slug, expectedPhone) {
     for (const m of messages) await onMessage(slug, s, m).catch((e) => log(`[${slug}]`, e.message))
   })
   sock.ev.on('group-participants.update', (u) => onGroupUpdate(slug, s, u).catch((e) => log(e.message)))
+  sock.ev.on('groups.update', (list) => { for (const g of list || []) groups.delete(`${slug}|${g.id}`) })
 }
 
 async function startSession(slug, phone) {

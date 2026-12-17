@@ -34,13 +34,14 @@ def sk(od, text, oznacen=True, jmeno="Eva"):
             "oznacen": oznacen, "odpoved_botovi": False, "jmeno": jmeno}
 
 
-class Provoz(base.Zaklad):
+class ProvozZaklad(base.Zaklad):
     def setUp(self):
         super().setUp()
         self._zeptat, self._nazev = wp._zeptat_se, wp._nazev_firmy
         self._povolene, wp.wa_poznamky.povolene = wp.wa_poznamky.povolene, lambda user: {}
         self.dotazy = []
-        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None: (self.dotazy.append((system, hist, text)) or "Odpověď.")
+        self.odpoved = "Odpověď."
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None, **kw: (self.dotazy.append((system, hist, text)) or self.odpoved)
         wp._nazev_firmy = lambda slug: "Firma A"
         wp._HISTORIE.clear()
         wp._STAV.clear()
@@ -56,6 +57,8 @@ class Provoz(base.Zaklad):
     def texty(self, out):
         return [o["text"] for o in out["odpovedi"]]
 
+
+class Provoz(ProvozZaklad):
     def test_cizi_cislo_jen_zadost_a_claude_se_nevola(self):
         out = wp.udalost("a", dict(dm(TEL_CIZI, "ahoj"), jmeno="Petr"))
         self.assertEqual([o["komu"] for o in out["odpovedi"]], [TEL_CIZI + "@s.whatsapp.net", TEL_K + "@s.whatsapp.net"])
@@ -98,12 +101,15 @@ class Provoz(base.Zaklad):
         wa.ulozit_cislo(base.CLEN, "")
         self.assertIsNone(wa.ucet_podle_cisla("420777000010", "a"))
 
-    def test_poznamky_jen_pro_soukromy_chat_s_uctem(self):
+    def test_poznamky_podle_toho_kdo_se_pta(self):
         wp.udalost("a", dm(TEL_C, "co víme o klientovi?"))
         self.assertIn("Obsidianu", self.dotazy[-1][0])
         wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
-        wp.udalost("a", sk(TEL_C, "co víme?"))
-        self.assertNotIn("Obsidianu", self.dotazy[-1][0].split("bez přístupu")[0].split("Pravidla")[0])
+        wp.udalost("a", sk(TEL_C, "co víme?"))                     # člen s účtem: jeho Obsidian i ve skupině
+        self.assertIn("Obsidianu", self.dotazy[-1][0])
+        wp.udalost("a", sk(TEL_CIZI, "co víme?"))                  # cizí bez účtu: nic
+        self.assertIn("Nemáš žádné nástroje", self.dotazy[-1][0])
+        self.assertNotIn("Obsidianu", self.dotazy[-1][0])
 
     def test_clovek_z_firmy_dostane_odpoved_a_pamet(self):
         self.assertEqual(self.texty(wp.udalost("a", dm(TEL_C, "ahoj"))), ["Odpověď."])
@@ -112,11 +118,11 @@ class Provoz(base.Zaklad):
         self.assertIn("soukromě", self.dotazy[0][0])
         self.assertIn("Do poznámek nezapisuješ", self.dotazy[0][0])
 
-    def test_napojeni_jen_v_soukromem_chatu_s_uctem(self):
+    def test_napojeni_ve_skupine_jen_ke_cteni(self):
         puvodni = wp.wa_poznamky.napojeni
         wp.wa_poznamky.napojeni = lambda user: ({"todoist": {"type": "http", "url": "https://x"}}, "/tmp")
         predane = []
-        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None: (
+        wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None, **kw: (
             predane.append((system, napojeni)) or "Odpověď.")
         try:
             wp.udalost("a", dm(TEL_C, "co mám v úkolech?"))
@@ -124,6 +130,10 @@ class Provoz(base.Zaklad):
             self.assertIn("výslovně žádá", predane[-1][0])
             wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
             wp.udalost("a", sk(TEL_C, "co mám v úkolech?"))
+            self.assertEqual(predane[-1][1][0], {"todoist": {"type": "http", "url": "https://x"}})
+            self.assertIn("jen ke čtení", predane[-1][0])
+            self.assertNotIn("mcp__pocitac", predane[-1][0])
+            wp.udalost("a", sk(TEL_CIZI, "co mám v úkolech?"))       # cizí nedostane napojení nikoho
             self.assertIsNone(predane[-1][1])
         finally:
             wp.wa_poznamky.napojeni = puvodni
@@ -248,7 +258,7 @@ class Provoz(base.Zaklad):
         self.assertEqual(wp.udalost("a", dm(TEL_C, "3"))["odpovedi"], [])
 
     def test_chyba_clauda_neni_ticho(self):
-        wp._zeptat_se = lambda *a: ""
+        wp._zeptat_se = lambda *a, **kw: ""
         self.assertIn("nedaří", self.texty(wp.udalost("a", dm(TEL_C, "ahoj")))[0])
 
     def test_firma_bez_cisla_nic(self):
@@ -285,6 +295,183 @@ class Provoz(base.Zaklad):
         wp.udalost("a", dm(TEL_C, "tajný obsah zprávy"))
         with open(wa._zaznam(), encoding="utf-8") as fh:
             self.assertNotIn("tajný obsah", fh.read())
+
+
+
+G2 = "777888@g.us"
+
+
+class Podklady(ProvozZaklad):
+    """Kdo se ptá, z toho jdou práva: jeho skupiny volně, cizí podklady až po „ano“ majitele."""
+
+    def setUp(self):
+        super().setUp()
+        cesta = wp._skupiny_cesta("a")
+        if os.path.exists(cesta):
+            os.remove(cesta)
+        wp._CEKA.clear()
+        self.volani = []
+
+        def zeptat(slug, system, hist, text, soubory=None, napojeni=None, uid=None, cizi=None):
+            self.volani.append({"system": system, "text": text, "soubory": soubory or {}, "cizi": cizi or []})
+            return self.odpoved
+        wp._zeptat_se = zeptat
+        # dvě povolené skupiny: GRP (Kapitán, Člen, cizí) a G2 (Kapitán, Člen) s tajnou zprávou
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        wp.udalost("a", {"druh": "pridan", "skupina": G2, "pridavatel": TEL_C})
+        self.psat(G2, TEL_K, "rozpočet je 120 tisíc", [TEL_K, TEL_C], jmeno="Jura")
+        self.psat(GRP, TEL_CIZI, "ahoj", [TEL_K, TEL_C, TEL_CIZI], jmeno="Petr")
+
+    def psat(self, jid, od, text, clenove, oznacen=False, zminen=False, jmeno="Eva", **extra):
+        return wp.udalost("a", {"typ": "skupina", "od": od, "chat": jid, "skupina": jid, "text": text,
+                                "oznacen": oznacen, "zminen": zminen, "odpoved_botovi": False,
+                                "jmeno": jmeno, "skupina_nazev": "Vedení" if jid == G2 else "Akce",
+                                "clenove": clenove, **extra})
+
+    def test_clenove_se_pamatuji_s_casem_prichodu(self):
+        cl = wp._clenove("a", G2)
+        self.assertEqual(cl, {TEL_K: 0, TEL_C: 0})               # kdo tu byl od začátku, viděl vše
+        self.psat(G2, TEL_K, "vítej", [TEL_K, TEL_C, TEL_CIZI])
+        self.assertGreater(wp._clenove("a", G2)[TEL_CIZI], 0)    # nový člen až od teď
+
+    def test_jmeno_v_textu_probudi_a_umi_mlcet(self):
+        self.odpoved = "[[ticho]]"
+        out = self.psat(GRP, TEL_C, "Aladin je fakt dobrej", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
+        self.assertEqual(out["odpovedi"], [])
+        self.assertIn("[[ticho]]", self.volani[-1]["system"])
+        self.assertIn("Aladin je fakt dobrej", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+        self.odpoved = "Porada je ve středu."
+        out = self.psat(GRP, TEL_C, "Aladine, kdy je porada?", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
+        self.assertEqual(self.texty(out), ["Porada je ve středu."])
+        self.assertEqual(self.psat(GRP, TEL_C, "jen tak", [TEL_K, TEL_C, TEL_CIZI])["odpovedi"], [])
+
+    def test_styl_skupiny(self):
+        self.psat(GRP, TEL_C, "Aladine?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        self.assertIn("Piš jako lidé v téhle skupině", self.volani[-1]["system"])
+
+    def test_vlastni_skupina_volne_cizi_jen_s_majitelem(self):
+        # Člen je ve Vedení: přepis je jeho podklad (smí ho použít, ptá se sám).
+        self.psat(GRP, TEL_C, "Aladine, kolik je rozpočet?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        v = self.volani[-1]
+        self.assertIn("skupina Vedení.md", v["soubory"])
+        self.assertIn("120 tisíc", v["soubory"]["skupina Vedení.md"]["text"])
+        # Cizí ve Vedení není: Vedení je podklad Kapitána a Člena, ne jeho.
+        self.psat(GRP, TEL_CIZI, "Aladine, kolik je rozpočet?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        v = self.volani[-1]
+        self.assertNotIn("skupina Vedení.md", v["soubory"])
+        self.assertEqual(len(v["cizi"]), 2)
+        self.assertTrue(all("skupina Vedení.md" in m for m in v["cizi"]))
+        self.assertIn("cizi1 = ", v["system"])
+        self.assertIn("[[povoleni:", v["system"])
+
+    def test_soukrome_jen_vlastni_skupiny(self):
+        wp.udalost("a", dm(TEL_C, "kolik je rozpočet?"))
+        self.assertIn("skupina Vedení.md", self.volani[-1]["soubory"])
+        self.assertEqual(self.volani[-1]["cizi"], [])             # soukromě jen vlastní podklady
+
+    def test_novy_clen_nevidi_starsi_zpravy(self):
+        data = wp._skupiny_nacist("a")
+        data[G2]["zpravy"][0][0] -= 600                          # tajná zpráva padla před jeho příchodem
+        wp._skupiny_ulozit("a", data)
+        self.psat(G2, TEL_K, "vítej", [TEL_K, TEL_C, TEL_CIZI])
+        self.psat(G2, TEL_K, "nové info", [TEL_K, TEL_C, TEL_CIZI])
+        self.psat(GRP, TEL_CIZI, "Aladine?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        v = self.volani[-1]
+        self.assertIn("skupina Vedení.md", v["soubory"])
+        self.assertIn("nové info", v["soubory"]["skupina Vedení.md"]["text"])
+        self.assertNotIn("120 tisíc", v["soubory"]["skupina Vedení.md"]["text"])
+
+    def test_svoleni_majitele(self):
+        self.odpoved = "Klidně řeknu: [[povoleni: cizi2 | Rozpočet je 120 tisíc.]]"
+        out = self.psat(GRP, TEL_CIZI, "Aladine, kolik je rozpočet?", [TEL_K, TEL_C, TEL_CIZI],
+                        oznacen=True, jmeno="Petr")
+        self.assertEqual(len(out["odpovedi"]), 1)
+        o = out["odpovedi"][0]
+        majitel = sorted([TEL_K, TEL_C])[1]
+        self.assertEqual(o["oznacit"], [majitel])
+        self.assertIn(f"@{{{majitel}}}", o["text"])
+        self.assertNotIn("120", o["text"])                        # obsah ani zbytek odpovědi neprosákne
+        self.assertNotIn("Klidně", o["text"])
+        self.assertNotIn("120 tisíc.", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+        # odpoví někdo jiný než majitel: nic se nepošle
+        n = len(self.volani)
+        self.assertNotIn("Rozpočet je 120 tisíc.", repr(self.psat(GRP, TEL_CIZI, "ano", [TEL_K, TEL_C, TEL_CIZI])))
+        # majitel řekne ano: pošle se, s označením toho, kdo se ptal, a Claude se znovu neptá
+        out = self.psat(GRP, majitel, "jo pošli", [TEL_K, TEL_C, TEL_CIZI])
+        self.assertEqual(self.texty(out), [f"@{{{TEL_CIZI}}} Rozpočet je 120 tisíc."])
+        self.assertEqual(out["odpovedi"][0]["oznacit"], [TEL_CIZI])
+        self.assertEqual(len(self.volani), n)
+        # podruhé už nic nečeká
+        self.assertEqual(self.psat(GRP, majitel, "ano", [TEL_K, TEL_C, TEL_CIZI])["odpovedi"], [])
+
+    def test_svoleni_odmitnuto(self):
+        self.odpoved = "[[povoleni: cizi1 | Tajné číslo 42.]]"
+        self.psat(GRP, TEL_CIZI, "Aladine?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        majitel = sorted([TEL_K, TEL_C])[0]
+        out = self.psat(GRP, majitel, "ne", [TEL_K, TEL_C, TEL_CIZI])
+        self.assertEqual(self.texty(out), ["Dobře, nepošlu to."])
+        self.assertNotIn("42", repr(out))
+
+    def test_neplatna_znacka_nic_neprozradi(self):
+        self.odpoved = "[[povoleni: cizi9 | Tajné číslo 42.]]"
+        out = self.psat(GRP, TEL_CIZI, "Aladine?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
+        self.assertNotIn("42", repr(out))
+        self.assertIn("nedaří", self.texty(out)[0])
+
+    def test_claude_dostane_kazdy_podklad_zvlast(self):
+        """Skutečné volání: poznámky tazatele a každý cizí podklad jako samostatný MCP server."""
+        import json as _json
+        import subprocess as _sp
+        wp._zeptat_se = self._zeptat
+        puvodni = (wp.rozbor._claude, wp.rozbor._prihlaseni, wp.rozbor.VYPNUTO, wp.subprocess.run)
+        domov = tempfile.mkdtemp(prefix="hub-wa-domov-")
+        videno = {}
+
+        def run(args, **kw):
+            with open(args[args.index("--mcp-config") + 1], encoding="utf-8") as fh:
+                konfig = _json.load(fh)
+            videno["servery"] = konfig["mcpServers"]
+            videno["povolit"] = args[args.index("--allowedTools") + 1]
+            with open(konfig["mcpServers"]["cizi1"]["args"][1], encoding="utf-8") as fh:
+                videno["manifest"] = _json.load(fh)
+            return _sp.CompletedProcess(args, 0, "Hotovo.", "")
+        wp.rozbor._claude, wp.rozbor._prihlaseni = (lambda: "/bin/true"), (lambda platce: ({}, domov))
+        wp.rozbor.VYPNUTO, wp.subprocess.run = False, run
+        try:
+            odpoved = wp._zeptat_se("a", "S", [], "dotaz", {"osobní/a.md": "/x/a.md"}, None, None,
+                                    cizi=[{"skupina Vedení.md": {"text": "tajné"}}])
+        finally:
+            wp.rozbor._claude, wp.rozbor._prihlaseni, wp.rozbor.VYPNUTO, wp.subprocess.run = puvodni
+        self.assertEqual(odpoved, "Hotovo.")
+        self.assertEqual(sorted(videno["servery"]), ["cizi1", "poznamky"])
+        self.assertIn("mcp__cizi1__hledat", videno["povolit"])
+        self.assertEqual(videno["manifest"], {"skupina Vedení.md": {"text": "tajné"}})
+        self.assertEqual([f for f in os.listdir(domov) if f.endswith(".json")], [])   # nic nezůstane
+
+    def test_poznamky_ctou_i_prepis_skupiny(self):
+        soubory = {"skupina Vedení.md": {"text": "rozpočet je 120 tisíc"}}
+        self.assertIn("120 tisíc", wp.wa_poznamky.nastroj(soubory, "hledat", {"dotaz": "rozpocet"}))
+        self.assertEqual(wp.wa_poznamky.nastroj(soubory, "cti", {"cesta": "skupina Vedení.md"}), "rozpočet je 120 tisíc")
+
+    def test_reakce_se_zapise_do_kontextu_a_nic_nespusti(self):
+        ev = {"druh": "reakce", "typ": "skupina", "skupina": GRP, "chat": GRP, "od": TEL_CIZI, "jmeno": "Petr",
+              "emoji": "👍", "na": {"od": "Eva", "text": "sraz v pátek"}, "clenove": [TEL_K, TEL_C, TEL_CIZI]}
+        n = len(self.volani)
+        self.assertEqual(wp.udalost("a", ev)["odpovedi"], [])
+        self.assertEqual(len(self.volani), n)
+        self.assertIn("Petr: [reaguje 👍 na Eva: „sraz v pátek“]", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+        wp.udalost("a", dict(ev, skupina="cizi@g.us", chat="cizi@g.us"))         # nepovolená skupina: nic
+        self.assertNotIn("cizi@g.us", wp._skupiny_nacist("a"))
+        wp.udalost("a", dict(ev, emoji="", od=TEL_C))
+        self.assertEqual(wp._prepis(wp._skupiny_nacist("a")[GRP]).count("reaguje"), 1)
+
+    def test_odpoved_na_svoleni(self):
+        for t in ("ano", "Jo, pošli to", "klidně", "👍", "OK"):
+            self.assertTrue(wp._odpoved_na_svoleni(t), t)
+        for t in ("ne", "Radši ne", "nee díky"):
+            self.assertFalse(wp._odpoved_na_svoleni(t), t)
+        for t in ("co?", "ano, ale nejdřív mi napiš, jaký je přesně důvod, proč to potřebuješ vědět"):
+            self.assertIsNone(wp._odpoved_na_svoleni(t), t)
 
 
 if __name__ == "__main__":

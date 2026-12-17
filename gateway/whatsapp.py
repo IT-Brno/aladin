@@ -14,7 +14,10 @@ Pravidla, na kterých to stojí:
   číslo = ticho.
 * **Skupinu povolí jen člověk z firmy**, který bota přidá (nebo `/povol`).
   Kdo skupinu povolil a přestal být členem, tomu skupina přestane platit.
-* **Ve skupině nejnižší práva**: žádné nástroje, žádný trezor.
+* **Práva jdou od toho, kdo se ptá.** Ve skupině smí Aladin použít podklady pisatele
+  (jeho Obsidian, napojení jen ke čtení, skupiny, kde je). Podklady jiného člověka
+  z chatu pošle až po jeho „ano“ (wa_provoz). Skupinu, kde jsou všichni přítomní,
+  smí použít volně.
 * **Číslo není heslo**: ověřuje se jednorázovým kódem z hubu.
 
 Registr leží mimo trezory (FIRMY_DIR/.whatsapp.json), podle id účtů, a mění ho
@@ -505,7 +508,9 @@ def rozhodni(slug, udalost):
     """Co udělat s příchozí zprávou. `udalost`:
 
         {"typ": "dm" | "skupina", "od": "<číslo odesílatele>", "skupina": "<jid>",
-         "text": "...", "oznacen": bool, "odpoved_botovi": bool}
+         "text": "...", "oznacen": bool, "odpoved_botovi": bool, "zminen": bool}
+
+    `oznacen` = skutečné @označení, `zminen` = jen jméno v textu („Aladine“, „AI“…).
 
     Vrací {"akce": ...}:
         ticho    — neodpovídat, nic neukládat
@@ -513,7 +518,8 @@ def rozhodni(slug, udalost):
         kod      — soukromá zpráva s kódem pro ověření (zpracuje over_kod)
         prikaz   — příkaz od oprávněného (`prikaz`, `argument`, `uid`)
         clovek   — odpovědět v prostoru člověka (`uid`)
-        skupina  — odpovědět ve skupině bez nástrojů (`od_uid` když je pisatel člen)
+        skupina  — odpovědět ve skupině (`od_uid` když je pisatel člen, `jen_zminka` když
+                   padlo jen jméno a bot má sám posoudit, jestli se ho někdo ptá)
         limit    — odpověď by byla, ale limit vyčerpán
     """
     if not cislo_firmy(slug):
@@ -564,13 +570,15 @@ def rozhodni(slug, udalost):
     if prikaz and prikaz[0] == "zakaz" and clen:
         return {"akce": "prikaz", "prikaz": "zakaz", "argument": jid, "uid": int(clen["id"]),
                 "kapitan": firmy.role(clen, slug) == "kapitan"}
-    if not (udalost.get("oznacen") or udalost.get("odpoved_botovi")):
+    primo = bool(udalost.get("oznacen") or udalost.get("odpoved_botovi"))
+    if not (primo or udalost.get("zminen")):
         return {"akce": "kontext"}
     if (cislo_firmy(slug) or {}).get("skupiny_jen_firma") and not clen and not host:
         return {"akce": "kontext"}
     if not smi_odpovedet(slug, jid):
-        return {"akce": "limit"}
-    return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None}
+        # Jen zmínka jménem nestojí za upozornění na limit; ve skupině by to rušilo.
+        return {"akce": "limit"} if primo else {"akce": "kontext"}
+    return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": not primo}
 
 
 def pridal_bota(slug, jid, tel_pridavatele):

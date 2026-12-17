@@ -250,6 +250,18 @@ class Skupiny(Zaklad):
         wa.pridal_bota("a", self.G, "420777000002")
         self.assertEqual(self.skup("420999999999", odpoved_botovi=True)["akce"], "skupina")
 
+    def test_jmeno_v_textu(self):
+        self.overit(CLEN, "420777000002")
+        self.assertEqual(self.skup("420777000002", zminen=True)["akce"], "ticho")   # nepovolenou nezapne
+        wa.pridal_bota("a", self.G, "420777000002")
+        r = self.skup("420999999999", zminen=True)
+        self.assertEqual((r["akce"], r["jen_zminka"]), ("skupina", True))
+        r = self.skup("420999999999", oznacen=True, zminen=True)
+        self.assertEqual((r["akce"], r["jen_zminka"]), ("skupina", False))
+        wa.nastaveni(KAPITAN, "a", limit_hodina=1)
+        self.assertEqual(self.skup("420999999999", zminen=True)["akce"], "kontext")  # limit: jen zmínka mlčí
+        self.assertEqual(self.skup("420999999999", oznacen=True)["akce"], "limit")
+
     def test_smazany_ucet_odnese_skupiny(self):
         self.overit(CLEN, "420777000002")
         wa.pridal_bota("a", self.G, "420777000002")

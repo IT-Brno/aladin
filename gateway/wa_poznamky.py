@@ -1,5 +1,5 @@
 """
-Čtení Obsidianu pro soukromý chat na WhatsAppu.
+Čtení Obsidianu (a přepisů WhatsApp skupin) pro Aladina na WhatsAppu.
 
 Brána sestaví seznam poznámek, které ten člověk smí vidět (stejná pravidla jako
 v jeho prostoru), a `claude -p` k nim dostane jen tyhle tři nástroje. Skript
@@ -115,6 +115,8 @@ def _bez_hacku(text):
 
 
 def _cti(cesta):
+    if isinstance(cesta, dict):          # přepis WhatsApp skupiny, předaný rovnou textem
+        return str(cesta.get("text") or "")[:MAX_CTENI]
     with open(cesta, encoding="utf-8", errors="replace") as fh:
         return fh.read(MAX_CTENI)
 

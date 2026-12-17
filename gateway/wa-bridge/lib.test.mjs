@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildEvent, chunk, phoneOf, senderPhone, stripMention } from './lib.mjs'
+import {
+  reactionEvent,
+  membersOf, withMentions, zminkaJmena, buildEvent, chunk, phoneOf, senderPhone, stripMention } from './lib.mjs'
 
 const BOT = ['420111222333@s.whatsapp.net', '99887766@lid']
 
@@ -77,4 +79,49 @@ test('reply to a bot message carries its id so the bot can delete it', () => {
   assert.equal(ev.citovano_id, 'ABC123')
   assert.equal(ev.citovano_botovo, true)
   assert.equal(ev.odpoved_botovi, true)
+})
+
+test('the name in the text wakes the bot up, other words do not', () => {
+  for (const txt of ['Aladine, kdy je porada?', 'hele aladin', 'zeptej se Aladinka', 'ALADÍNE', 'ať to řekne AI',
+    'a.i. by to věděla', 'Claudíku pomoz', 'co na to umělá inteligence?', 'bote, ty víš?']) {
+    assert.equal(zminkaJmena(txt), true, txt)
+  }
+  for (const txt of ['ahoj všichni', 'paladin', 'mám nové boty', 'bot', 'aid', 'mail', 'kai']) {
+    assert.equal(zminkaJmena(txt), false, txt)
+  }
+  const key = { remoteJid: '1203@g.us', participant: '420777123456@s.whatsapp.net' }
+  const ev = buildEvent({ key, message: { conversation: 'Aladine, kdy je porada?' } }, BOT)
+  assert.equal(ev.zminen, true)
+  assert.equal(ev.oznacen, false)
+})
+
+test('mentions of people by phone become WhatsApp tags, lid ids in lid groups', () => {
+  const members = membersOf({ participants: [
+    { id: '111@lid', jid: '420777000002@s.whatsapp.net' },
+    { id: '420777000003@s.whatsapp.net', jid: '420777000003@s.whatsapp.net' },
+    { id: BOT[0], jid: BOT[0] },
+    { id: '999@lid', jid: '' },
+  ] }, BOT)
+  assert.deepEqual(members.map((m) => m.tel), ['420777000002', '420777000003', ''])
+  const r = withMentions('@{420777000002} můžu to poslat?', ['420777000002'], members)
+  assert.equal(r.text, '@111 můžu to poslat?')
+  assert.deepEqual(r.mentions, ['111@lid'])
+  const r2 = withMentions('@{420777000009} ahoj', ['420777000009'], [])
+  assert.deepEqual(r2, { text: '@420777000009 ahoj', mentions: ['420777000009@s.whatsapp.net'] })
+})
+
+test('a reaction in a group becomes an event that knows what it reacted to', () => {
+  const key = { remoteJid: '1203@g.us', participant: '420777123456@s.whatsapp.net', id: 'R1' }
+  const seen = new Map([['M1', { od: 'Petr', text: 'sraz v pátek' }]])
+  const r = { key, pushName: 'Eva', message: { reactionMessage: { key: { id: 'M1' }, text: '👍' } } }
+  const ev = reactionEvent(r, seen)
+  assert.equal(ev.druh, 'reakce')
+  assert.equal(ev.emoji, '👍')
+  assert.equal(ev.skupina, '1203@g.us')
+  assert.deepEqual(ev.na, { od: 'Petr', text: 'sraz v pátek' })
+  assert.equal(ev.od, '420777123456')
+  assert.equal(reactionEvent({ ...r, message: { reactionMessage: { key: { id: 'M1' }, text: '' } } }, seen), null)
+  assert.equal(reactionEvent({ ...r, key: { ...key, remoteJid: 'a@s.whatsapp.net' } }, seen), null)
+  assert.equal(reactionEvent({ ...r, key: { ...key, fromMe: true } }, seen), null)
+  assert.equal(reactionEvent(r, new Map()).na, null)
 })

@@ -53,6 +53,33 @@ export function addressedToBot(m, botIds) {
   return { oznacen, odpoved_botovi: odpoved }
 }
 
+// Somebody just says the name in the text: "Aladine", "Aladinku", "aládin", "AI", "Claudíku", "bote"…
+// (a real @tag is `oznacen`). Diacritics and case do not matter.
+const bezHacku = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const JMENO = /(^|[^\p{L}\p{N}])(al+ad[iy]n\p{L}*|a\.?i\.?|ajck\p{L}*|ajin\p{L}*|claud\p{L}*|chatbot\p{L}*|bote|botovi|botik\p{L}*|umel\p{L}* inteligenc\p{L}*)(?=$|[^\p{L}\p{N}])/u
+export const zminkaJmena = (text) => JMENO.test(bezHacku(text))
+
+// "@{420777123456} díky" -> "@<id> díky" + mentions:[id]. `members` = [{tel, id}] of the group,
+// the id is what WhatsApp tags by (a @lid id in lid groups, the phone JID otherwise).
+export function withMentions(text, tels = [], members = []) {
+  let out = String(text || '')
+  const mentions = []
+  for (const tel of tels) {
+    const id = members.find((m) => m.tel === tel)?.id || `${tel}@s.whatsapp.net`
+    out = out.split(`@{${tel}}`).join('@' + digitsOf(id))
+    mentions.push(id)
+  }
+  return { text: out, mentions }
+}
+
+// Members of a group from its metadata, without the bot: [{tel, id}] (tel '' when WhatsApp hides it).
+export function membersOf(meta, botIds = []) {
+  const mine = new Set(botIds.map(digitsOf).filter(Boolean))
+  return (meta?.participants || [])
+    .map((p) => ({ tel: phoneOf(p.jid) || phoneOf(p.id), id: String(p.id || p.jid || '') }))
+    .filter((p) => p.id && !mine.has(digitsOf(p.id)) && !mine.has(p.tel))
+}
+
 // Text of the message this one replies to, with who wrote it ("" when it is not a reply).
 export function quotedOf(m, names = new Map()) {
   const ctx = contextOf(m)
@@ -113,6 +140,7 @@ export function buildEvent(m, botIds, names = new Map()) {
   if (isGroup) {
     ev.skupina = chat
     Object.assign(ev, addressedToBot(m, botIds))
+    ev.zminen = zminkaJmena(text)
     ev.text = stripMention(cleanMentions(text, m, botIds, names))
     const q = quotedOf(m, names)
     if (q) ev.citovano = q
@@ -124,6 +152,22 @@ export function buildEvent(m, botIds, names = new Map()) {
     ev.citovano_botovo = true
   }
   return ev
+}
+
+// A reaction (👍, ❤️…) to a message in a group. `seen` = Map of message id -> {od, text} the bridge saw.
+// Returns null for everything else, and for a removed reaction (empty emoji).
+export function reactionEvent(m, seen = new Map(), names = new Map()) {
+  const r = m.message?.reactionMessage
+  const chat = m.key?.remoteJid
+  if (!r || m.key.fromMe || !String(r.text || '').trim() || !chat?.endsWith('@g.us')) return null
+  const orig = seen.get(String(r.key?.id || '')) || null
+  const d = digitsOf(r.key?.participant)
+  return {
+    druh: 'reakce', typ: 'skupina', skupina: chat, chat,
+    od: senderPhone({ ...m.key, remoteJid: '' }), jmeno: m.pushName || '',
+    emoji: String(r.text).trim().slice(0, 16),
+    na: orig ? { od: orig.od || names.get(d) || '', text: String(orig.text || '').slice(0, 300) } : null,
+  }
 }
 
 // Remember who is who: the digits of every id a message carries -> its push name.
