@@ -6330,3 +6330,106 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
 .prl-foot .spacer { flex: 1; }
 
 .srv-browser { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+
+/* ── „+“ v poli a panel zespodu (composer.js, sheetOpen) ──────────────────
+   Na telefonu je v poli jen „+“, mikrofon, hovor a odeslat. Čipy (model,
+   režim, příloha, historie…) jsou v panelu, který po „+“ vyjede zespodu —
+   jako v appce Claude. Na počítači zůstává řada čipů. */
+.composer-plus {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--border); background: transparent; color: var(--fg-bright);
+  font-size: 16px; cursor: pointer;
+}
+.composer-plus:hover, .composer-plus:active { background: var(--card-hover); }
+/* V poli zůstává jen model; příloha, historie, režim, příkazy a agent jsou
+   pod „+“. Místo a kontext jsou na počítači pod polem. */
+.composer-tools > .composer-chip:not([data-act=model]):not([data-act=misto]) { display: none; }
+.composer .composer-tools {
+  justify-content: flex-end;
+  -webkit-mask-image: none; mask-image: none; padding-right: 0;
+}
+.welcome-prompt-bar .composer-tools > [data-act=model] { margin-left: auto; }
+.composer-under { display: flex; align-items: center; gap: 4px; padding: 4px 2px 0; }
+.composer-under:not(:has(> :not([hidden]))) { display: none; }
+.composer:not(.on) .composer-under { display: none; }
+.composer-under .composer-chip { font-size: 11.5px; }
+@media (max-width: 520px) {
+  .composer-tools, .composer-under { display: none !important; }
+  .composer-bar { gap: 6px; }
+  .composer-plus { width: 36px; height: 36px; font-size: 19px; margin-right: auto; }
+}
+
+.plus-sheet { position: fixed; inset: 0; z-index: 9000; }
+.plus-sheet[hidden] { display: none; }
+.plus-sheet-bg {
+  position: absolute; inset: 0; background: rgba(0, 0, 0, .45);
+  opacity: 0; transition: opacity .2s ease;
+}
+.plus-sheet-panel {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 80vh; max-height: 80dvh;
+  display: flex; flex-direction: column;
+  background: var(--bg-card); border-top: 1px solid var(--border);
+  border-radius: 20px 20px 0 0; box-shadow: 0 -10px 32px rgba(0, 0, 0, .35);
+  padding: 4px 8px calc(10px + env(safe-area-inset-bottom));
+  transform: translateY(100%); transition: transform .24s cubic-bezier(.2, .8, .2, 1);
+}
+.plus-sheet.open .plus-sheet-bg { opacity: 1; }
+.plus-sheet.open .plus-sheet-panel { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .plus-sheet-bg, .plus-sheet-panel { transition: none; }
+}
+.plus-sheet-grip { flex: none; width: 38px; height: 4px; margin: 6px auto 8px; border-radius: 2px; background: var(--border); }
+.plus-sheet-head {
+  flex: none; display: flex; align-items: center; gap: 4px; min-height: 40px;
+  padding: 0 4px 4px; font-weight: 600; font-size: 16px; color: var(--fg-bright);
+}
+.plus-sheet-head[hidden] { display: none; }
+.plus-sheet-back {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--fg-bright); font-size: 20px; cursor: pointer;
+}
+.plus-sheet-back[hidden] { display: none; }
+.plus-sheet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.plus-sheet-h {
+  padding: 12px 12px 4px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--dim);
+}
+.plus-sheet-h:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--border); }
+.plus-sheet-info { display: flex; justify-content: space-between; gap: 12px; padding: 4px 12px; font-size: 13px; color: var(--dim); }
+.plus-sheet-info b { color: var(--fg-bright); }
+.plus-row {
+  display: flex; align-items: center; gap: 13px; width: 100%; min-height: 50px;
+  padding: 8px 12px; border: 0; border-radius: 12px; background: transparent;
+  color: var(--fg-bright); font: inherit; font-size: 15.5px; text-align: left; cursor: pointer;
+}
+.plus-row:active, .plus-row:hover { background: var(--card-hover); }
+.plus-row > .ico { flex: none; font-size: 20px; color: var(--dim); }
+.plus-row-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.plus-row-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plus-row-d { font-size: 12.5px; line-height: 1.35; color: var(--dim); }
+.plus-row-d.warn { color: var(--amber); }
+.plus-row-v {
+  flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13.5px; color: var(--dim);
+}
+.plus-row > .ico.plus-row-chk { color: var(--cloud); font-size: 18px; }
+.plus-row > .ico.plus-row-chev { font-size: 16px; margin-left: -4px; }
+.plus-row.on .plus-row-l { font-weight: 600; }
+
+/* Na počítači: panel „+“ jako nabídka nad polem, bez ztmavení okna. */
+.plus-sheet.pop .plus-sheet-bg { background: transparent; }
+.plus-sheet.pop .plus-sheet-panel {
+  right: auto; width: 340px; border: 1px solid var(--border); border-radius: 14px;
+  padding: 6px; box-shadow: 0 14px 40px rgba(0, 0, 0, .45);
+  transform: translateY(6px); opacity: 0; transition: transform .14s ease, opacity .14s ease;
+}
+.plus-sheet.pop.open .plus-sheet-panel { transform: none; opacity: 1; }
+.plus-sheet.pop .plus-sheet-grip { display: none; }
+.plus-sheet.pop .plus-sheet-head { min-height: 34px; font-size: 14px; }
+.plus-sheet.pop .plus-sheet-back { width: 32px; height: 32px; font-size: 17px; }
+.plus-sheet.pop .plus-row { min-height: 38px; padding: 6px 10px; gap: 11px; font-size: 13.5px; border-radius: 9px; }
+.plus-sheet.pop .plus-row > .ico { font-size: 17px; }
+.plus-sheet.pop .plus-row-d { font-size: 11.5px; }
+.plus-sheet.pop .plus-row-v { font-size: 12.5px; }
+.plus-sheet.pop .plus-sheet-h { padding: 8px 10px 3px; font-size: 11.5px; }

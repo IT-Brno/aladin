@@ -4607,9 +4607,27 @@
         cb.checked = !!(window.HubHlas && HubHlas.auto.get());
         cb.disabled = !s.cteni;
         cb.onchange = () => { if (window.HubHlas) HubHlas.auto.set(cb.checked); };
-        row.append(cb, el('span', null, 'Číst nové odpovědi samy'));
-        row.title = 'Jen v tabu, na který se díváš, a jen na tomhle zařízení. Při hovoru se čtou vždycky.';
+        row.append(cb, el('span', null, 'Číst nové odpovědi nahlas'));
+        row.title = 'Jen v tabu, na který se díváš, a jen na tomhle zařízení.';
         cteniWrap.appendChild(row);
+        // Na telefonu se title neukáže — co platí, musí být vidět.
+        cteniWrap.appendChild(el('div', 'set-note',
+          'Zaškrtnuté: odpovědi se čtou samy. Nezaškrtnuté: jen když klepneš na 🔊 u zprávy. ' +
+          'Při hovoru s Claudem (sluchátka) se čtou vždycky. Tón si řekni přímo Claudovi ' +
+          '(„mluv pomaleji“, „klidněji“, „živěji“) — přeladí si hlas sám.'));
+        // Jak si Claude hlas na přání přeladil (hlas.js, značka [[hlas: …]]).
+        const lad = window.HubHlas && HubHlas.ladeni ? HubHlas.ladeni.get() : {};
+        const jm = {speed: 'rychlost', stability: 'stabilita', style: 'výraz'};
+        const kusy = Object.keys(jm).filter((k) => typeof lad[k] === 'number').map((k) => jm[k] + ' ' + lad[k]);
+        if (kusy.length) {
+          const r = el('div', 'set-note');
+          r.append(el('span', null, 'Hlas je přeladěný: ' + kusy.join(' · ') + ' '));
+          const b = el('button', 'btn ghost', 'Vrátit výchozí');
+          b.type = 'button';
+          b.onclick = () => { HubHlas.ladeni.reset(); r.remove(); };
+          r.appendChild(b);
+          cteniWrap.appendChild(r);
+        }
       }
     }
 

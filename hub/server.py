@@ -1442,7 +1442,8 @@ class Handler(BaseHTTPRequestHandler):
                 if text and (voice or eleven.aktivni()):
                     try:
                         return self._json({"proud": True, "id": eleven.priprav(
-                            text, voice, str(payload.get("model_id") or ""))})
+                            text, voice, str(payload.get("model_id") or ""),
+                            payload.get("ladeni"))})
                     except (ValueError, RuntimeError) as exc:
                         return self._json({"proud": False, "error": str(exc)})
                 return self._json({"proud": False, "error": "Předčítání není zapnuté — vyber hlas v Nastavení → Hlas."})
@@ -1460,7 +1461,8 @@ class Handler(BaseHTTPRequestHandler):
                     if not text:
                         raise ValueError("Není co přečíst.")
                     return self._send(200, eleven.rec(text, str(payload.get("voice_id") or ""),
-                                                      str(payload.get("model_id") or "")), "audio/mpeg")
+                                                      str(payload.get("model_id") or ""),
+                                                      payload.get("ladeni")), "audio/mpeg")
             except (ValueError, RuntimeError) as exc:
                 return self._json({"error": str(exc)}, 400)
             return self._json({"error": "Neznámý požadavek."}, 404)

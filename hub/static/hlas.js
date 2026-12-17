@@ -12,6 +12,13 @@
 
 (function (global) {
   const KLIC_AUTO = 'hub-hlas-predcitat';
+  /* Ladění hlasu na přání („mluv rychleji“, „klidněji“): Claude do odpovědi
+     dá značku [[hlas: rychlost=1.1 stabilita=0.7 vyraz=0.3]] (pokyn mu dává
+     hub/core.py, hlas_prompt). Značka se nezobrazí ani nepřečte, jen se
+     zapamatuje na tomhle zařízení a jde s každým dalším čtením do ElevenLabs. */
+  const KLIC_LADENI = 'hub-hlas-ladeni';
+  const ZNACKA = /\[\[\s*hlas\s*:([^\]]*)\]\]\s*/gi;
+  const LADENI_KLICE = {rychlost: 'speed', stabilita: 'stability', vyraz: 'style', 'výraz': 'style'};
   const MAX_NAHRAVKA_S = 5 * 60;
   const KUS = 500;                     // znaků na jedno předčítání (věty se nedělí)
 
@@ -329,10 +336,41 @@
     }, true);
   }
 
+  /* ── ladění hlasu ─────────────────────────────────────────────────────── */
+  function ladeniNacti() {
+    try {
+      const o = JSON.parse(localStorage.getItem(KLIC_LADENI) || '{}');
+      return o && typeof o === 'object' ? o : {};
+    } catch (_) { return {}; }
+  }
+
+  function ladeniPouzij(obsah) {
+    if (/v[yý]choz|reset|normáln|normaln/i.test(obsah)) {
+      try { localStorage.removeItem(KLIC_LADENI); } catch (_) { /* nic */ }
+      return;
+    }
+    const o = ladeniNacti();
+    for (const [, k, v] of String(obsah).matchAll(/([a-zá-ž]+)\s*[=:]\s*(-?\d+(?:[.,]\d+)?)/gi)) {
+      const klic = LADENI_KLICE[k.toLowerCase()];
+      const n = parseFloat(v.replace(',', '.'));
+      if (klic && isFinite(n)) o[klic] = n;
+    }
+    try { localStorage.setItem(KLIC_LADENI, JSON.stringify(o)); } catch (_) { /* nic */ }
+  }
+
+  /* Text bez značek. `pouzit` = značku i provést (nová odpověď, ne klik na 🔊
+     u staré zprávy — ta by vrátila dávno přenastavený hlas). */
+  function bezZnacky(text, pouzit) {
+    return String(text || '').replace(ZNACKA, (_, obsah) => {
+      if (pouzit) ladeniPouzij(obsah);
+      return '';
+    });
+  }
+
   /* ── předčítání ───────────────────────────────────────────────────────── */
   /* Z Markdownu jen to, co se dá říct: kód, adresy a značky pryč. */
   function plain(md) {
-    return String(md || '')
+    return bezZnacky(md, false)
       .replace(/```[\s\S]*?```/g, ' ')
       .replace(/`([^`\n]+)`/g, '$1')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
@@ -372,7 +410,7 @@
      Když proud nejde připravit, zkusí se celý kus najednou (hlas-rec).
      Vrací {audio, uklid}. */
   async function zvuk(text, opts) {
-    const telo = JSON.stringify(Object.assign({text}, opts || {}));
+    const telo = JSON.stringify(Object.assign({text}, opts || {}, {ladeni: ladeniNacti()}));
     const r = await io.api('hlas-pripravit', JSON.parse(telo));
     if (r && r.proud && r.id) {
       const a = new Audio(io.url('hlas-proud') + '&id=' + encodeURIComponent(r.id));
@@ -457,6 +495,8 @@
   function speak(text, btn, notice, opts) {
     if (hraje && btn && hraje.btn === btn) { stopVse(); return; }
     if (btn) stopVse();                 // klik na jiné tlačítko = tohle hned
+    text = bezZnacky(text, !btn);
+    if (!text.trim()) return;           // odpověď byla jen značka
     fronta.push({text, btn, opts});
     dalsi(notice);
   }
@@ -618,13 +658,17 @@
      Mikrofon je zapnutý celou dobu a hlas jde po 100 ms kouscích rovnou do
      živého přepisu ElevenLabs (scribe_v2_realtime, WebSocket). Text se píše
      do pole za chodu a po krátké pauze (VAD) se pošle Claudovi — žádné
-     „nahrát → nahrát → odeslat“. Claude odpovídá a čte nahlas a mezitím se
-     dál poslouchá: když začneš mluvit do řeči, čtení se přeruší a zpráva
-     počká ve frontě, dokud Claude nedopracuje. Když živý přepis nejde
-     (starší tarif, firewall), hovor přejde na původní režim po větách. */
+     „nahrát → nahrát → odeslat“. Když živý přepis nejde (starší tarif,
+     firewall), hovor přejde na původní režim po větách.
+
+     Zatímco Claude mluví (a chvíli po něm), mikrofon do přepisu nic neposílá
+     a co se mezitím přepíše, zahodí se. Dřív se dalo skákat do řeči — jenže
+     telefon z reproduktoru slyší Clauda, potlačení ozvěny to neuhlídá, jeho
+     hlas „přerušil“ čtení a odešel jako nová zpráva. Claude si pak povídal
+     sám se sebou (Jura, 18. 12. 2026). */
   const ZIVE_WS = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
   const ZIVE_TICHO_S = 0.8;            // pauza, po které se věta uzavře a pošle
-  const ZIVE_PRAH_PRERUSENI = 0.16;    // úroveň hlasu, která přeruší Claudovo čtení
+  const ZIVE_DOZVUK_MS = 1500;         // po dočtení ještě chvíli neposlouchat (ozvěna, VAD)
   const ZIVE_BEZ_RECI_S = 600;         // 10 min ticha a nečinný Claude → konec hovoru
 
   async function ziveMikrofon(naPcm, naUroven) {
@@ -751,24 +795,31 @@
     const h = hovorStav;
     if (z.konec || h.zive !== z) return;
     const text = String(m.text || '').trim();
+    // Co se přepsalo, zatímco Claude mluvil, je jeho vlastní hlas z reproduktoru.
+    if (ziveHluse(z)) {
+      if (h.input && typ !== 'partial_transcript') h.input.value = '';
+      return;
+    }
     if (typ === 'partial_transcript') {
       if (!text) return;
       z.rec = Date.now();
-      // Mluví Claude a člověk mu skáče do řeči → čtení se přeruší.
-      if (z.preruseno === false && z.hlasite >= 250 && Date.now() - z.hlasiteOd < 1500) { z.preruseno = true; stopVse(); }
       if (h.input) h.input.value = text;
       return;
     }
     if (typ !== 'committed_transcript' && typ !== 'committed_transcript_with_timestamps') return;
     if (h.input) h.input.value = '';
     if (!text) return;
-    // Zbytek Claudova vlastního hlasu z reproduktorů (ozvěna) se neposílá.
-    if (z.hraje && z.preruseno !== true) return;
-    z.preruseno = null;
     z.posledni = Date.now();
     try { h.opts.odeslat(text); } catch (err) {
       if (h.opts.notice) h.opts.notice(chyba('Zprávu se nepodařilo odeslat', err));
     }
+  }
+
+  /* Je teď mikrofon „hluchý“? Claude mluví (nebo má co číst), nebo dočetl
+     před chvílí — dozvuk z reproduktoru a VAD, která větu uzavře až po pauze. */
+  function ziveHluse(z) {
+    if (hraje || fronta.length) { z.dozvukDo = Date.now() + ZIVE_DOZVUK_MS; return true; }
+    return Date.now() < (z.dozvukDo || 0);
   }
 
   function ziveHlidej() {
@@ -776,13 +827,14 @@
     const z = h.zive;
     if (!h.on || !z) return;
     const pracuje = !!(h.opts.pracuje && h.opts.pracuje());
-    const mluvi = !!(hraje || fronta.length);
-    if (mluvi && !z.hraje) { z.preruseno = false; z.hlasite = 0; }
-    if (!mluvi && z.hraje) z.preruseno = null;
+    const mluvi = ziveHluse(z);
+    // Rozepsaný přepis z doby, kdy Claude mluvil, v poli nezůstane.
+    if (mluvi && !z.hraje && h.input) h.input.value = '';
     z.hraje = mluvi;
     const f = (pracuje || mluvi) ? 'odpoved' : 'posloucha';
     if (f !== h.faze) {
-      hovorFaze(f, f === 'odpoved' ? 'Hovor: Claude odpovídá — můžeš mluvit do řeči (Esc ukončí)'
+      hovorFaze(f, f === 'odpoved' ? (mluvi ? 'Hovor: Claude mluví, pak poslouchá (Esc ukončí)'
+                                            : 'Hovor: Claude přemýšlí — můžeš ještě něco doplnit (Esc ukončí)')
                                     : 'Hovor: mluv kdykoli, Claude poslouchá (Esc ukončí)');
     }
     if (pracuje || mluvi) z.posledni = Date.now();
@@ -796,20 +848,21 @@
   async function hovorZive() {
     const h = hovorStav;
     const z = {ws: null, mic: null, input: h.input, puvodniText: h.input.value, konec: false,
-               hraje: false, preruseno: null, hlasite: 0, hlasiteOd: 0, posledni: Date.now(), rec: 0, hlidac: null};
+               hraje: false, dozvukDo: 0, posledni: Date.now(), rec: 0, hlidac: null};
     try {
       z.ws = await ziveSpoj(z);
       z.mic = await ziveMikrofon((pcm) => {
         const ws = z.ws;
         if (!ws || ws.readyState !== 1) return;
+        // Claude mluví: z mikrofonu by šel jen jeho hlas z reproduktoru.
+        if (ziveHluse(z)) return;
         let bin = '';
         const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
         ws.send(JSON.stringify({message_type: 'input_audio_chunk', audio_base_64: btoa(bin),
                                 commit: false, sample_rate: 16000}));
       }, (u, ms) => {
-        if (h.btn) h.btn.style.setProperty('--uroven', u.toFixed(2));
-        if (u > ZIVE_PRAH_PRERUSENI) { z.hlasite += ms; z.hlasiteOd = Date.now(); }
+        if (h.btn) h.btn.style.setProperty('--uroven', ziveHluse(z) ? '0' : u.toFixed(2));
       });
     } catch (err) {
       ziveKonec(z);
@@ -852,5 +905,7 @@
   }
 
   global.HubHlas = {init, ready, refresh, mic, hovor, speak, stop: stopVse, tlacitko, auto, plain,
-                    stav: () => stav, hovorBezi: () => hovorStav.on};
+                    stav: () => stav, hovorBezi: () => hovorStav.on, bezZnacky,
+                    ladeni: {get: ladeniNacti,
+                             reset: () => { try { localStorage.removeItem(KLIC_LADENI); } catch (_) { /* nic */ } }}};
 })(window);

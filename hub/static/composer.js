@@ -607,6 +607,157 @@
     return {release() { wrap.remove(); tab.pane.classList.remove('keys'); }};
   }
 
+  /* ── panel „+“ na telefonu ──────────────────────────────────────────────
+     Na úzké obrazovce se řada čipů pod polem nevejde a posouvat ji prstem
+     je otrava. Jako v appce Claude: v poli je jen „+“ a to vysune zespodu
+     panel se vším (příloha, historie, režim, model a effort…). Podnabídky se
+     v panelu otevírají jako další stránka se šipkou zpět. Jeden panel pro
+     všechny taby, žije v <body>. */
+  const sheet = {el: null, stack: [], openedAt: 0, closeTimer: null};
+
+  function sheetIsOpen() {
+    return !!(sheet.el && !sheet.el.hidden && sheet.stack.length);
+  }
+
+  function sheetEl() {
+    if (sheet.el) return sheet.el;
+    const s = el('div', 'plus-sheet');
+    s.hidden = true;
+    s.innerHTML = `
+      <div class="plus-sheet-bg"></div>
+      <div class="plus-sheet-panel" role="dialog" aria-modal="true">
+        <div class="plus-sheet-grip"></div>
+        <div class="plus-sheet-head" hidden>
+          <button class="plus-sheet-back" aria-label="Zpět">${icon('i-back')}</button>
+          <span class="plus-sheet-title"></span>
+        </div>
+        <div class="plus-sheet-list"></div>
+      </div>`;
+    document.body.appendChild(s);
+    s.querySelector('.plus-sheet-bg').onclick = sheetClose;
+    s.querySelector('.plus-sheet-back').onclick = () => {
+      sheet.stack.pop();
+      sheetRender();
+    };
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape' || !sheetIsOpen()) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (sheet.stack.length > 1) { sheet.stack.pop(); sheetRender(); } else sheetClose();
+    }, true);
+    sheet.el = s;
+    return s;
+  }
+
+  /* Na počítači stejný obsah, jen jako nabídka nad polem u tlačítka, které ji
+     otevřelo (jako v Claude Code) — panel přes celou šířku tam nedává smysl. */
+  const POP_MQ = '(min-width: 521px)';
+  function sheetPlace() {
+    const s = sheet.el;
+    const pn = s.querySelector('.plus-sheet-panel');
+    const pop = !!(sheet.anchor && window.matchMedia(POP_MQ).matches);
+    s.classList.toggle('pop', pop);
+    if (!pop) { pn.style.left = pn.style.bottom = pn.style.maxHeight = ''; return; }
+    const a = sheet.anchor.getBoundingClientRect();
+    const box = sheet.anchor.closest('.composer-box, .welcome-prompt');
+    const top = box ? Math.min(box.getBoundingClientRect().top, a.top) : a.top;
+    const w = pn.offsetWidth || 340;
+    let left = a.left;
+    if (left + w > innerWidth - 8) left = Math.max(8, a.right - w);
+    pn.style.left = left + 'px';
+    pn.style.bottom = (innerHeight - top + 6) + 'px';
+    pn.style.maxHeight = Math.max(220, top - 16) + 'px';
+  }
+
+  function sheetOpen(title, items, anchor) {
+    const s = sheetEl();
+    clearTimeout(sheet.closeTimer);
+    sheet.anchor = anchor || null;
+    sheet.stack = [{title, items}];
+    sheetRender();
+    s.hidden = false;
+    sheetPlace();
+    sheet.openedAt = Date.now();
+    // Vyjede až po vykreslení, jinak by tam prostě skočil.
+    requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('open')));
+  }
+
+  function sheetPush(title, items) {
+    // Otevřeno rovnou na podnabídku (čip modelu na počítači): prázdná první
+    // stránka by jen dělala šipku zpět do ničeho.
+    const top = sheet.stack[sheet.stack.length - 1];
+    if (top && !top.items.length) sheet.stack.pop();
+    sheet.stack.push({title, items});
+    sheetRender();
+  }
+
+  function sheetClose() {
+    if (!sheet.el || sheet.el.hidden) return;
+    sheet.stack = [];
+    sheet.el.classList.remove('open');
+    clearTimeout(sheet.closeTimer);
+    sheet.closeTimer = setTimeout(() => { sheet.el.hidden = true; }, 220);
+  }
+
+  function sheetRender() {
+    const s = sheetEl();
+    const page = sheet.stack[sheet.stack.length - 1];
+    if (!page) return sheetClose();
+    const head = s.querySelector('.plus-sheet-head');
+    head.hidden = sheet.stack.length < 2 && !page.title;
+    s.querySelector('.plus-sheet-back').hidden = sheet.stack.length < 2;
+    s.querySelector('.plus-sheet-title').textContent = page.title || '';
+    const list = s.querySelector('.plus-sheet-list');
+    list.textContent = '';
+    list.scrollTop = 0;
+    for (const item of page.items) {
+      if (item.heading) {
+        list.appendChild(el('div', 'plus-sheet-h', item.heading));
+        continue;
+      }
+      if (item.info) {
+        for (const r of item.info) {
+          const row = el('div', 'plus-sheet-info');
+          row.append(el('span', '', r.k), el('b', '', r.v));
+          list.appendChild(row);
+        }
+        continue;
+      }
+      const b = el('button', 'plus-row' + (item.on ? ' on' : ''));
+      b.innerHTML = icon(item.icon || 'i-dot') +
+        '<span class="plus-row-t"><span class="plus-row-l"></span><span class="plus-row-d"></span></span>' +
+        '<span class="plus-row-v"></span>' +
+        (item.on ? icon('i-check').replace('class="ico"', 'class="ico plus-row-chk"') : '') +
+        (item.more ? icon('i-chevron').replace('class="ico"', 'class="ico plus-row-chev"') : '');
+      b.querySelector('.plus-row-l').textContent = item.label ||
+        (item.casti || []).map((c) => c.text).join('');
+      const d = b.querySelector('.plus-row-d');
+      if (item.desc) d.textContent = item.desc; else d.remove();
+      if (item.warn) d.classList.add('warn');
+      const v = b.querySelector('.plus-row-v');
+      if (item.value) v.textContent = item.value; else v.remove();
+      if (item.color) b.style.color = item.color;
+      b.onclick = (ev) => {
+        // Doznívající ťuknutí, které panel otevřelo, nesmí rovnou vybrat první řádek.
+        if (Date.now() - sheet.openedAt < 250) return;
+        ev.stopPropagation();
+        const depth = sheet.stack.length;
+        const page = sheet.stack[depth - 1];
+        // Podnabídka se otevírá s odkladem (setTimeout 0) nebo až po načtení
+        // (výběr místa) — panel se zavře, jen když po volbě nová stránka
+        // nepřibyla a člověk mezitím nikam jinam neodešel.
+        Promise.resolve(item.run(ev)).catch(() => {}).then(() => setTimeout(() => {
+          if (sheet.stack.length === depth && sheet.stack[depth - 1] === page) sheetClose();
+        }, 60));
+      };
+      list.appendChild(b);
+    }
+    if (sheet.el.classList.contains('pop')) sheetPlace();
+  }
+
+  // Pro hub.js: showMenu se při otevřeném panelu vykreslí do něj (úvod, místo).
+  global.HubSheet = {open: sheetOpen, push: sheetPush, close: sheetClose, isOpen: sheetIsOpen};
+
   function install(tab, io) {
     const term = tab.term;
     const AG = profileOf(io.agent ? io.agent() : null);
@@ -625,19 +776,18 @@
                   autocomplete="off" autocorrect="on" autocapitalize="sentences" aria-autocomplete="none" data-form-type="other" data-1p-ignore data-lpignore="true"
                   placeholder="Napiš, s čím ti má Claude pomoct… (Enter odešle, Shift+Enter nový řádek)"></textarea>
         <div class="composer-bar">
+          <button class="composer-plus" title="Příloha, historie, režim, model…" aria-label="Další volby">${icon('i-plus')}</button>
           <!-- Nástroje jedou v jedné řadě a na úzké obrazovce se posouvají
                prstem. Odeslat a Esc zůstávají mimo posuv, pořád na očích. -->
           <div class="composer-tools">
           <!-- Kde chat běží a čí prostor (PC / server, osobní / firma) —
                přepínač, který dřív byl nahoře vedle loga (hub.js, HubMisto). -->
-          <button class="composer-chip composer-misto" data-act="misto" hidden></button>
           <button class="composer-chip" data-act="agent"
                   title="Čím tenhle tab jede. Přepnout se dá jen novým tabem — agent běží jako vlastní program.">
             <span class="composer-dot"></span><span class="val"></span> ▾</button>
           <button class="composer-chip" data-act="model"
-                  title="Přepne model.">Model: <span class="val"></span> ▾</button>
+                  title="Model a effort">${icon('i-star')}<span class="val"></span> ▾</button>
           <button class="composer-chip" data-act="slash">/ příkazy</button>
-          <button class="composer-chip composer-ctx" data-act="ctx" hidden></button>
           <button class="composer-chip" data-act="history"
                   title="Dřívější zadání. Co je napsané v poli, tím se seznam rovnou filtruje.">${icon('i-refresh')} Historie</button>
           <button class="composer-chip" data-act="file">${icon('i-image')} Příloha</button>
@@ -649,6 +799,12 @@
           <button class="composer-mic" title="Diktovat — klikni, mluv, klikni znovu" hidden>${icon('i-mic')}</button>
           <button class="composer-send" title="Odeslat (Enter)">${icon('i-up')}</button>
         </div>
+      </div>
+      <!-- Pod polem (jen počítač): kde chat běží a jak je plný kontext.
+           Na telefonu je obojí pod „+“. -->
+      <div class="composer-under">
+        <button class="composer-chip composer-misto" data-act="misto" hidden></button>
+        <button class="composer-chip composer-ctx" data-act="ctx" hidden></button>
       </div>
       <input type="file" multiple hidden>`;
     tab.pane.appendChild(root);
@@ -797,6 +953,9 @@
     const STUPNE = [['haiku', 'low'], ['sonnet', 'low'], ['sonnet', 'medium'],
                     ['opus', 'high'], ['opus', 'xhigh']];
     const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+    const EFFORT_JMENO = {low: 'Nízký', medium: 'Střední', high: 'Vysoký', xhigh: 'Extra vysoký', max: 'Maximum'};
+    const EFFORT_POPIS = {low: 'Rychle a levně, na drobnosti', medium: 'Vyvážené, na běžnou práci',
+                          high: 'Víc přemýšlí', xhigh: 'Na těžké úkoly', max: 'Nejdůkladnější, spotřebuje mnohem víc'};
     const AUTO_KEY = 'hub.auto:' + AG.id;
     let auto = AG.full && localStorage.getItem(AUTO_KEY) !== '0';
     let effort = '';         // effort, který jsme naposledy poslali
@@ -1319,6 +1478,13 @@
 
     /* ── nabídky ──────────────────────────────────────────────────────────── */
 
+    /* Nabídka z bubliny. Když je otevřený panel „+“ (telefon), přibude v něm
+       jako další stránka; jinak plovoucí nabídka nad polem jako dřív. */
+    function menu(x, y, items, opts, title) {
+      if (sheetIsOpen()) return sheetPush(title || '', items);
+      io.menu(x, y, items, opts);
+    }
+
     /* Nabídky se otevírají nad bublinu — pod ní je konec okna. Kotví se na
        horní hranu celé bubliny, ne na tlačítko, ať nepřekrývají text. */
     function anchor(ev) {
@@ -1367,7 +1533,7 @@
         if (tab.visi) tab.visi.dataset.effort = effort || '';
       }
       modelChip.textContent = AG.models.length
-        ? (auto ? 'Auto · ' + shownModel() + (effort ? ' · ' + effort : '') : shownModel() + (effort ? ' · ' + effort : ''))
+        ? (auto ? 'Auto · ' : '') + shownModel() + (effort ? ' · ' + (EFFORT_JMENO[effort] || effort) : '')
         : (AG.modelCmd || '').replace('{model}', '').trim();
     }
 
@@ -1486,7 +1652,7 @@
       if (ctxLast && ctxLast.tokens != null) {
         items.unshift({icon: 'i-bulb', label: ctxBtn.textContent.replace('Kontext: ', ''), run: () => {}});
       }
-      io.menu(x, y, items, {above: true});
+      menu(x, y, items, {above: true}, 'Kontext');
     };
 
     /* Přepnutí modelu má u každého agenta jinou cenu:
@@ -1541,28 +1707,39 @@
       }
       items.push(...vyber(hlavni));
       if (starsi.length) {
-        items.push({icon: 'i-more', label: 'Starší modely…',
-                    run: () => setTimeout(() => io.menu(x, y, vyber(starsi), {above: true}), 0)});
+        items.push({icon: 'i-more', label: sheetIsOpen() ? 'Starší modely' : 'Starší modely…',
+                    more: true,
+                    run: () => setTimeout(() => menu(x, y, vyber(starsi), {above: true}, 'Starší modely'), 0)});
       }
       if (AG.full) {
-        items.push({icon: 'i-gear', label: 'Effort' + (effort ? ' (' + effort + ')' : '') + '…',
-                    run: () => setTimeout(() => io.menu(x, y, EFFORTS.map((e) => ({
-                      icon: 'i-dot', label: e, on: !auto && e === effort,
-                      run: () => {
-                        auto = false;
-                        try { localStorage.setItem(AUTO_KEY, '0'); } catch (err) { /* soukromé okno */ }
-                        stupen = -1;
-                        submit('/effort ' + e);
-                        effort = e;
-                        syncModel();
-                      },
-                    })), {above: true}), 0)});
+        const nastavEffort = (e) => {
+          auto = false;
+          try { localStorage.setItem(AUTO_KEY, '0'); } catch (err) { /* soukromé okno */ }
+          stupen = -1;
+          submit('/effort ' + e);
+          effort = e;
+          syncModel();
+        };
+        if (sheetIsOpen()) {
+          // V panelu na telefonu je effort rovnou pod modely, jako v appce Claude.
+          items.push({heading: 'Effort'});
+          items.push(...EFFORTS.map((e) => ({
+            icon: 'i-bolt', label: EFFORT_JMENO[e] || e, on: !auto && e === effort,
+            desc: EFFORT_POPIS[e] || '', warn: e === 'max', run: () => nastavEffort(e),
+          })));
+        } else {
+          items.push({icon: 'i-gear', label: 'Effort' + (effort ? ' (' + effort + ')' : '') + '…',
+                      run: () => setTimeout(() => menu(x, y, EFFORTS.map((e) => ({
+                        icon: 'i-dot', label: e, on: !auto && e === effort, run: () => nastavEffort(e),
+                      })), {above: true}, 'Effort'), 0)});
+        }
       }
       // Na kterém předplatném Claude jede — když jich je víc (predplatne.js).
       const pd = AG.full && window.HubPredplatne &&
-        HubPredplatne.menuItem((sub) => setTimeout(() => io.menu(x, y, sub, {above: true}), 0));
-      if (pd) items.push(pd);
-      io.menu(x, y, items, {above: true});
+        HubPredplatne.menuItem((sub) => setTimeout(() => menu(x, y, sub, {above: true}, 'Předplatné'), 0));
+      if (pd) items.push(Object.assign(pd, {more: true}));
+      if (sheetIsOpen()) items.unshift({heading: 'Model'});
+      menu(x, y, items, {above: true}, 'Model a effort');
     }
 
     /* Agenta v běžícím tabu přepnout nejde — je to jiný program, ne přepínač.
@@ -1576,7 +1753,7 @@
         on: a.id === AG.id,
         run: () => { if (a.id !== AG.id && io.openWith) io.openWith(a.id, ''); },
       }));
-      if (items.length) io.menu(x, y, items, {above: true});
+      if (items.length) menu(x, y, items, {above: true}, 'Agent');
     }
 
     /* ── režim oprávnění ──────────────────────────────────────────────────── */
@@ -1632,10 +1809,11 @@
         .map(([key, label, , simple]) => ({
           icon: key === 'plan' ? 'i-note' : 'i-dot',
           label: pro ? label : simple,
+          desc: pro ? simple : '',
           on: key === mode,
           run: () => (key === 'bypass' ? chooseBypass() : setMode(key)),
         }));
-      io.menu(x, y, items, {above: true});
+      menu(x, y, items, {above: true}, 'Režim');
     }
 
     /* Bypass jde v běžícím Claude Code zapnout, jen když se tab spustil
@@ -1671,7 +1849,7 @@
         label: cmd,
         run: () => insert(cmd + ' '),
       }));
-      io.menu(x, y, items, {above: true});
+      menu(x, y, items, {above: true}, 'Příkazy');
     }
 
     /* Dřívější zadání v nabídce. Claude Code má svoje hledání (Ctrl+R), jenže
@@ -1710,7 +1888,7 @@
       if (!items.length) {
         items.push({icon: 'i-bulb', label: 'Zatím prázdno', run: () => input.focus()});
       }
-      io.menu(x, y, items, {above: true});
+      menu(x, y, items, {above: true}, 'Historie');
     }
 
     /* ── jednoduchý režim × pro pokročilé ─────────────────────────────────
@@ -1727,7 +1905,8 @@
       // až po otevření tabu, takže se podle jeho délky neschovává.
       agentBtn.hidden = !pro;
       // Model, který se nedá vybrat ani poslat vlastním příkazem, nemá chip.
-      modelBtn.hidden = !pro || (!AG.models.length && !AG.modelCmd);
+      // Model je jediný čip, který v poli zůstal — vidět i v jednoduchém režimu.
+      modelBtn.hidden = !AG.models.length && !AG.modelCmd;
       slashBtn.hidden = !pro;
       keyRow.hidden = !pro;
       askTermBtn.hidden = !pro;
@@ -2838,7 +3017,12 @@
       apply(true);
       if (shown) input.focus();
     };
-    modelBtn.onclick = modelMenu;
+    // Model a effort v jedné nabídce pod sebou (jako v Claude Code).
+    modelBtn.onclick = (ev) => {
+      if (!AG.models.length) return modelMenu(ev);
+      sheetOpen('', [], modelBtn);
+      modelMenu(ev);
+    };
     root.querySelector('[data-act=slash]').onclick = slashMenu;
     root.querySelector('[data-act=history]').onclick = historyMenu;
     root.querySelector('[data-act=file]').onclick = () => picker.click();
@@ -2850,6 +3034,51 @@
     };
 
     agentBtn.onclick = agentMenu;
+
+    /* „+“ na telefonu: všechno, co je na počítači v řadě čipů, pod sebou
+       v panelu zespodu. Model a effort jsou tu i v jednoduchém režimu —
+       na telefonu jinde nejsou. */
+    const plusBtn = root.querySelector('.composer-plus');
+    function plusMenu() {
+      syncLevel();
+      readMode();
+      // Na počítači je model v poli a místo s kontextem pod ním — v „+“ by byly dvakrát.
+      const pocitac = window.matchMedia(POP_MQ).matches;
+      const ev = {currentTarget: plusBtn};
+      const items = [{icon: 'i-image', label: 'Fotky a soubory', run: () => picker.click()}];
+      items.push({icon: 'i-refresh', label: 'Historie', desc: 'Dřívější zadání', more: true,
+                  run: () => historyMenu(ev)});
+      if (!slashBtn.hidden) {
+        items.push({icon: 'i-terminal', label: 'Příkazy', desc: '/ příkazy a skilly', more: true,
+                    run: () => slashMenu(ev)});
+      }
+      if (!modeBtn.hidden) {
+        items.push({icon: 'i-lock', label: 'Režim', value: modeChip.textContent, more: true,
+                    run: () => modeMenu(ev)});
+      }
+      if (!pocitac && (AG.models.length || AG.modelCmd)) {
+        items.push({icon: 'i-star', label: 'Model a effort', value: modelChip.textContent, more: true,
+                    run: () => modelMenu(ev)});
+      }
+      if (!agentBtn.hidden) {
+        items.push({icon: 'i-terminal', label: 'Agent', value: AG.label, more: true,
+                    run: () => agentMenu(ev)});
+      }
+      if (!pocitac && !ctxBtn.hidden) {
+        items.push({icon: 'i-chart', label: 'Kontext', value: ctxBtn.textContent.replace(/^Kontext:\s*/, ''),
+                    more: true, run: () => ctxBtn.onclick(ev)});
+      }
+      const misto = root.querySelector('[data-act=misto]');
+      if (!pocitac && misto && !misto.hidden && misto.onclick) {
+        // Výběr místa je nabídka hubu (hub.js); showMenu ji dá do panelu.
+        items.push({icon: 'i-globe', label: 'Kde chat běží',
+                    value: (misto.querySelector('.val') || misto).textContent.trim(), more: true,
+                    run: () => misto.onclick({currentTarget: plusBtn,
+                      preventDefault() {}, stopPropagation() {}})});
+      }
+      sheetOpen('', items, plusBtn);
+    }
+    plusBtn.onclick = (ev) => { ev.preventDefault(); plusMenu(); };
     syncModel();
     modeBtn.classList.add('normal');
     // Režim oprávnění cykluje Shift+Tab a hlásí se pod vstupním polem —
@@ -2874,9 +3103,16 @@
     // uříznutý — pole vypadalo rozbitě. Tam stačí krátká.
     // Dotyková klávesnice ukáže místo „Odeslat“ šipku nového řádku (ime.js).
     if (global.HubIME && global.HubIME.dotykove()) input.setAttribute('enterkeyhint', 'enter');
-    input.placeholder = window.matchMedia('(max-width: 520px)').matches
-      ? 'Napiš zprávu…'
-      : 'Napiš, s čím ti má ' + AG.label + ' pomoct… (Enter odešle, Shift+Enter nový řádek)';
+    // Mění se i s šířkou okna (otočení telefonu, zúžení okna na počítači).
+    const uzke = window.matchMedia('(max-width: 520px)');
+    const vyzva = () => {
+      if (codePrompt) return;
+      input.placeholder = uzke.matches
+        ? 'Napiš zprávu…'
+        : 'Napiš, s čím ti má ' + AG.label + ' pomoct… (Enter odešle, Shift+Enter nový řádek)';
+    };
+    vyzva();
+    if (uzke.addEventListener) uzke.addEventListener('change', vyzva);
     schedule();
 
     return {
@@ -2968,6 +3204,9 @@
         clearInterval(cekaHlidac);
         clearInterval(ctxHlidac);
         levelWatch.disconnect();
+        if (uzke.removeEventListener) uzke.removeEventListener('change', vyzva);
+        // Panel „+“ otevřený z tohoto tabu by po jeho zavření volal mrtvé funkce.
+        sheetClose();
         offRender.dispose();
         offScroll.dispose();
         offParsed.dispose();

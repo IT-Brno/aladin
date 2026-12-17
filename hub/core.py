@@ -3803,6 +3803,29 @@ def _zkrat_home(path):
 # obrázek „do chatu vložit nedokáže“ (Adam, 4. 11. 2026). Čtení (cteni.js)
 # ukáže náhled u každé cesty k obrázku v odpovědi i u souborů, které Claude
 # zapíše. Krátké — jde do každého tabu.
+HLAS_PROMPT = (
+    "## Hlas v Aladinovi\n"
+    "Odpovědi se uživateli můžou číst nahlas (ElevenLabs), při hovoru vždycky. Když chce, abys "
+    "mluvil jinak — rychleji, pomaleji, klidněji, živěji, výrazněji, věcněji —, dej do odpovědi "
+    "značku `[[hlas: rychlost=1.1]]`. Klíče: rychlost 0.7–1.2 (1 = normální), stabilita 0–1 "
+    "(vyšší = klidnější a vyrovnanější, nižší = živější a emotivnější), vyraz 0–1 (síla projevu, "
+    "0 = věcně). Klíčů může být víc najednou, nastavení platí, dokud ho nezměníš, a "
+    "`[[hlas: vychozi]]` ho vrátí. Značka se v chatu neukáže ani nepřečte. Jak mluvíš "
+    "(slova, délka, tykání, nálada), měň přímo textem odpovědi. Co jsi změnil, potvrď jednou "
+    "krátkou větou.\n"
+)
+
+
+def hlas_prompt():
+    """Pokyn k ladění hlasu — jen když je ElevenLabs napojený (jinak není co ladit)."""
+    try:
+        from . import eleven
+        return HLAS_PROMPT if eleven.aktivni() else ""
+    except Exception as exc:
+        log_error("hlas: pokyn pro tab", exc)
+        return ""
+
+
 OBRAZKY_PROMPT = (
     "## Obrázky v chatu Aladina\n"
     "Aplikace Aladin ukáže obrázek (PNG, JPG, GIF, WebP, SVG) přímo v chatu, jakmile v odpovědi "
@@ -3929,6 +3952,7 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
     if (spec.get("id") or "") == "claude":
         pokyny.append(OBRAZKY_PROMPT)
         pokyny.append(prohlizec_prompt())
+        pokyny.append(hlas_prompt())
         if not resume:
             pokyny.append(navaznost_prompt(session))
         try:

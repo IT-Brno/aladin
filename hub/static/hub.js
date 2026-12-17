@@ -4730,6 +4730,33 @@ function welcomeBar() {
   $('welcome-prompt-model').onclick = welcomeModelMenu;
   $('welcome-prompt-mode').onclick = welcomeModeMenu;
   $('welcome-prompt-slash').onclick = welcomeSlashMenu;
+  // Telefon: čipy se nevejdou, všechno je pod „+“ (panel zespodu, composer.js).
+  $('welcome-prompt-plus').onclick = (ev) => {
+    ev.preventDefault();
+    if (!window.HubSheet) return;
+    const kotva = {currentTarget: $('welcome-prompt-plus'), clientX: 12, clientY: innerHeight - 60,
+                   preventDefault() {}, stopPropagation() {}};
+    const items = [{icon: 'i-image', label: 'Fotky a soubory', run: () => picker.click()}];
+    const cip = (id, ico, label, run) => {
+      const b = $(id);
+      if (!b || b.hidden) return;
+      const v = b.querySelector('.val');
+      const val = (v ? v.textContent : '').trim();
+      items.push({icon: ico, label, value: val === label ? '' : val, more: true, run: () => run(kotva)});
+    };
+    cip('welcome-prompt-slash', 'i-terminal', 'Příkazy', welcomeSlashMenu);
+    cip('welcome-prompt-mode', 'i-lock', 'Režim', welcomeModeMenu);
+    // Na počítači jsou model a místo vidět rovnou v poli.
+    const pocitac = matchMedia('(min-width: 521px)').matches;
+    if (!pocitac) cip('welcome-prompt-model', 'i-star', 'Model', welcomeModelMenu);
+    const m = $('welcome-prompt-misto');
+    if (!pocitac && m && !m.hidden && m.onclick) {
+      items.push({icon: 'i-globe', label: 'Kde chat poběží',
+                  value: ((m.querySelector('.val') || m).textContent || '').trim(), more: true,
+                  run: () => m.onclick(kotva)});
+    }
+    HubSheet.open('', items, $('welcome-prompt-plus'));
+  };
   const input = $('welcome-prompt-input');
   // Obrázek ze schránky (Ctrl+V) se přiloží, text vloží prohlížeč sám.
   input.addEventListener('paste', (ev) => {
@@ -6517,6 +6544,8 @@ const MENU_ARM_MS = 300;
 let menuArmedAt = 0;
 
 function showMenu(x, y, items, opts) {
+  // Otevřený panel „+“ na telefonu (composer.js): nabídka je jeho další stránka.
+  if (window.HubSheet && HubSheet.isOpen()) return HubSheet.push((opts && opts.title) || '', items);
   const menu = $('ctxmenu');
   menu.textContent = '';
   for (const item of items) {

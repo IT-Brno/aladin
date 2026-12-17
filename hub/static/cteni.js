@@ -355,6 +355,8 @@
      tak se kreslí stejně (a stejně se i escapuje). Bez vault.js zbyde holý
      text, což je pořád čitelné. */
   function markdown(text, image) {
+    // Značka ladění hlasu ([[hlas: …]], hlas.js) není pro oči.
+    if (global.HubHlas && global.HubHlas.bezZnacky) text = global.HubHlas.bezZnacky(text, false);
     if (global.HubVault && global.HubVault.render) {
       try {
         return global.HubVault.render(jakoHtml(text), {resolve: () => '', image: image || (() => ''), breaks: true}).html;

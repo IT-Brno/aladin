@@ -250,11 +250,42 @@ def remove():
 
 
 # ── řeč ──────────────────────────────────────────────────────────────────────
+# Ladění hlasu, které si řekne uživatel („mluv rychleji“, „klidněji“) — Claude
+# ho pošle značkou [[hlas: …]] v odpovědi (hlas.js), sem přijde jako čísla.
+# Rozsahy podle API ElevenLabs (voice_settings).
+LADENI = {"speed": (0.7, 1.2), "stability": (0.0, 1.0), "style": (0.0, 1.0)}
+
+
+def ladeni(raw):
+    """voice_settings z toho, co poslal prohlížeč — jen známé klíče v rozsahu."""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for klic, (od, do) in LADENI.items():
+        try:
+            v = float(raw.get(klic))
+        except (TypeError, ValueError):
+            continue
+        if v == v:                       # NaN pryč
+            out[klic] = round(min(do, max(od, v)), 2)
+    return out
+
+
+def _telo(text, model, nastaveni, jazyk=True):
+    body = {"text": text, "model_id": model}
+    if jazyk:
+        body["language_code"] = "cs"
+    vs = ladeni(nastaveni)
+    if vs:
+        body["voice_settings"] = vs
+    return body
+
+
 def aktivni():
     return status()["active"]
 
 
-def rec(text, voice_id="", model_id=""):
+def rec(text, voice_id="", model_id="", nastaveni=None):
     """MP3 s přečteným textem. `voice_id`/`model_id` přebijí uložené (ukázka)."""
     cfg = _load()
     key = str(cfg.get("api_key") or "")
@@ -266,11 +297,10 @@ def rec(text, voice_id="", model_id=""):
         raise ValueError("Vyber hlas v Nastavení → Hlas.")
     path = (f"/v1/text-to-speech/{urllib.parse.quote(voice)}"
             f"?output_format={FORMAT}")
-    code, data = _request(key, "POST", path,
-                          {"text": text, "model_id": model, "language_code": "cs"}, raw=True)
+    code, data = _request(key, "POST", path, _telo(text, model, nastaveni), raw=True)
     if code == 400 and "language" in json.dumps(data).lower():
         # Model, který vynucení jazyka neumí — bez něj.
-        code, data = _request(key, "POST", path, {"text": text, "model_id": model}, raw=True)
+        code, data = _request(key, "POST", path, _telo(text, model, nastaveni, False), raw=True)
     if code != 200 or not isinstance(data, bytes):
         raise RuntimeError(explain(code, data))
     return data
@@ -347,11 +377,11 @@ def zeton_zive():
 # Prohlížeč dostane jen krátké id (POST hlas-pripravit) a zvuk si stáhne jako
 # obyčejný <audio src> — přehrávat začne s prvními bajty, ještě než ElevenLabs
 # dopočítá zbytek. Text tak neleží v adrese (ani v historii, ani v logu).
-_pripravene = {}                    # id → (čas, text, hlas, model)
+_pripravene = {}                    # id → (čas, text, hlas, model, ladění)
 _zamek = threading.Lock()
 
 
-def priprav(text, voice_id="", model_id=""):
+def priprav(text, voice_id="", model_id="", nastaveni=None):
     cfg = _load()
     voice = str(voice_id or cfg.get("voice_id") or "")
     model = str(model_id or cfg.get("model_id") or VYCHOZI_MODEL)
@@ -364,7 +394,7 @@ def priprav(text, voice_id="", model_id=""):
         for k in [k for k, v in _pripravene.items() if ted - v[0] > 120]:
             del _pripravene[k]
         rid = secrets.token_urlsafe(12)
-        _pripravene[rid] = (ted, text, voice, model)
+        _pripravene[rid] = (ted, text, voice, model, ladeni(nastaveni))
     return rid
 
 
@@ -374,12 +404,11 @@ def proud(rid):
         hit = _pripravene.pop(str(rid or ""), None)
     if not hit:
         raise ValueError("Tenhle kus už vypršel.")
-    _ts, text, voice, model = hit
+    _ts, text, voice, model, vs = hit
     key = _key()
     path = (f"/v1/text-to-speech/{urllib.parse.quote(voice)}/stream"
             f"?output_format={FORMAT}")
-    for body in ({"text": text, "model_id": model, "language_code": "cs"},
-                 {"text": text, "model_id": model}):
+    for body in (_telo(text, model, vs), _telo(text, model, vs, False)):
         req = urllib.request.Request(
             API + path, method="POST", data=json.dumps(body).encode("utf-8"),
             headers={"xi-api-key": key, "Content-Type": "application/json",
