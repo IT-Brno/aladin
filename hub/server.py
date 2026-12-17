@@ -3062,6 +3062,12 @@ class Handler(BaseHTTPRequestHandler):
         elif kind == "rename" and session:
             session.title = str(msg.get("title", session.title))[:60]
             session.vlastni_nazev = True      # ručně přejmenovaný tab se sám nepřejmenuje
+            try:    # i v seznamu Chaty (ten bere název z přepisu konverzace)
+                cesta = core.transcript_for(session)
+                if cesta:
+                    chats.write_custom_title(cesta, session.title)
+            except Exception:
+                pass
             HUB.broadcast({"t": "tab-renamed", "id": sid, "title": session.title},
                           skip=conn)
         elif kind == "close" and session:

@@ -6313,6 +6313,7 @@ function renameTab(tab, value) {
   tab.el.querySelector('.tab-title').textContent = name;
   if (!ACTIVE) renderWelcomeOpen();
   if (tab.id) send({t: 'rename', id: tab.id, title: name});
+  setTimeout(() => { try { chatsOtisk = ''; loadChats(); } catch (_) {} }, 700);   // seznam Chaty ukáže nový název hned
 }
 
 /* Název změněný v jiném okně. Kdo ho tu zrovna přepisuje, tomu se nepřepíše. */

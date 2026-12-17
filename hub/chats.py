@@ -373,6 +373,24 @@ def do_domova(chat_id):
     return cwd
 
 
+def write_custom_title(path, title):
+    """Zapíše ručně změněný název do přepisu (stejně jako Claude Code při /rename),
+    aby ho seznam Chaty v postranním panelu ukázal. Bez přepisu (chat bez zprávy) nic."""
+    title = " ".join(str(title or "").split())[:120]
+    if not title or not path or not os.path.isfile(path):
+        return False
+    line = json.dumps({"type": "custom-title", "customTitle": title,
+                       "sessionId": os.path.basename(path)[:-6]}, ensure_ascii=False)
+    try:
+        with open(path, "ab") as fh:
+            fh.write(("\n" + line + "\n").encode("utf-8"))
+    except OSError:
+        return False
+    with _LOCK:
+        _CACHE.pop(path, None)
+    return True
+
+
 def title_for(path):
     """Název konverzace podle přepisu (ai-title / custom-title / první zadání),
     nebo ''. Ze stejné mezipaměti jako seznam chatů — čte se jen při změně."""
