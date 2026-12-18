@@ -4727,16 +4727,16 @@ function welcomeBar() {
   const picker = $('welcome-prompt-picker');
   $('welcome-prompt-file').onclick = () => picker.click();
   picker.onchange = () => { if (picker.files && picker.files.length) welcomePriloz(picker.files); picker.value = ''; };
-  $('welcome-prompt-model').onclick = welcomeModelMenu;
   $('welcome-prompt-mode').onclick = welcomeModeMenu;
   $('welcome-prompt-slash').onclick = welcomeSlashMenu;
-  // Telefon: čipy se nevejdou, všechno je pod „+“ (panel zespodu, composer.js).
-  $('welcome-prompt-plus').onclick = (ev) => {
+  // „+“ je jen na přílohy; model a ostatní volby jsou pod čipem s modelem (na telefonu při psaní).
+  $('welcome-prompt-plus').onclick = (ev) => { ev.preventDefault(); picker.click(); };
+  $('welcome-prompt-model').onclick = (ev) => {
     ev.preventDefault();
-    if (!window.HubSheet) return;
-    const kotva = {currentTarget: $('welcome-prompt-plus'), clientX: 12, clientY: innerHeight - 60,
+    if (!window.HubSheet) return welcomeModelMenu(ev);
+    const kotva = {currentTarget: $('welcome-prompt-model'), clientX: 12, clientY: innerHeight - 60,
                    preventDefault() {}, stopPropagation() {}};
-    const items = [{icon: 'i-image', label: 'Fotky a soubory', run: () => picker.click()}];
+    const items = [];
     const cip = (id, ico, label, run) => {
       const b = $(id);
       if (!b || b.hidden) return;
@@ -4744,20 +4744,24 @@ function welcomeBar() {
       const val = (v ? v.textContent : '').trim();
       items.push({icon: ico, label, value: val === label ? '' : val, more: true, run: () => run(kotva)});
     };
+    cip('welcome-prompt-model', 'i-star', 'Model', welcomeModelMenu);
     cip('welcome-prompt-slash', 'i-terminal', 'Příkazy', welcomeSlashMenu);
     cip('welcome-prompt-mode', 'i-lock', 'Režim', welcomeModeMenu);
-    // Na počítači jsou model a místo vidět rovnou v poli.
     const pocitac = matchMedia('(min-width: 521px)').matches;
-    if (!pocitac) cip('welcome-prompt-model', 'i-star', 'Model', welcomeModelMenu);
     const m = $('welcome-prompt-misto');
     if (!pocitac && m && !m.hidden && m.onclick) {
       items.push({icon: 'i-globe', label: 'Kde chat poběží',
                   value: ((m.querySelector('.val') || m).textContent || '').trim(), more: true,
                   run: () => m.onclick(kotva)});
     }
-    HubSheet.open('', items, $('welcome-prompt-plus'));
+    HubSheet.open('', items, $('welcome-prompt-model'));
   };
   const input = $('welcome-prompt-input');
+  const wp = $('welcome-prompt');
+  const typingSync = () => wp.classList.toggle('typing', document.activeElement === input || !!input.value.trim() || (window.HubSheet && HubSheet.isOpen()));
+  input.addEventListener('focus', typingSync);
+  input.addEventListener('input', typingSync);
+  input.addEventListener('blur', () => setTimeout(typingSync, 350));
   // Obrázek ze schránky (Ctrl+V) se přiloží, text vloží prohlížeč sám.
   input.addEventListener('paste', (ev) => {
     const files = [...((ev.clipboardData && ev.clipboardData.files) || [])];

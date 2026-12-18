@@ -776,7 +776,7 @@
                   autocomplete="off" autocorrect="on" autocapitalize="sentences" aria-autocomplete="none" data-form-type="other" data-1p-ignore data-lpignore="true"
                   placeholder="Napiš, s čím ti má Claude pomoct… (Enter odešle, Shift+Enter nový řádek)"></textarea>
         <div class="composer-bar">
-          <button class="composer-plus" title="Příloha, historie, režim, model…" aria-label="Další volby">${icon('i-plus')}</button>
+          <button class="composer-plus" title="Fotky a soubory" aria-label="Přiložit soubor">${icon('i-plus')}</button>
           <!-- Nástroje jedou v jedné řadě a na úzké obrazovce se posouvají
                prstem. Odeslat a Esc zůstávají mimo posuv, pořád na očích. -->
           <div class="composer-tools">
@@ -3018,11 +3018,7 @@
       if (shown) input.focus();
     };
     // Model a effort v jedné nabídce pod sebou (jako v Claude Code).
-    modelBtn.onclick = (ev) => {
-      if (!AG.models.length) return modelMenu(ev);
-      sheetOpen('', [], modelBtn);
-      modelMenu(ev);
-    };
+    modelBtn.onclick = (ev) => { ev.preventDefault(); optsMenu(modelBtn); };
     root.querySelector('[data-act=slash]').onclick = slashMenu;
     root.querySelector('[data-act=history]').onclick = historyMenu;
     root.querySelector('[data-act=file]').onclick = () => picker.click();
@@ -3039,13 +3035,17 @@
        v panelu zespodu. Model a effort jsou tu i v jednoduchém režimu —
        na telefonu jinde nejsou. */
     const plusBtn = root.querySelector('.composer-plus');
-    function plusMenu() {
+    function optsMenu(kotva) {
       syncLevel();
       readMode();
-      // Na počítači je model v poli a místo s kontextem pod ním — v „+“ by byly dvakrát.
+      // Na počítači je místo s kontextem pod polem — v nabídce by byly dvakrát.
       const pocitac = window.matchMedia(POP_MQ).matches;
-      const ev = {currentTarget: plusBtn};
-      const items = [{icon: 'i-image', label: 'Fotky a soubory', run: () => picker.click()}];
+      const ev = {currentTarget: kotva};
+      const items = [];
+      if (AG.models.length || AG.modelCmd) {
+        items.push({icon: 'i-star', label: 'Model a effort', value: modelChip.textContent, more: true,
+                    run: () => modelMenu(ev)});
+      }
       items.push({icon: 'i-refresh', label: 'Historie', desc: 'Dřívější zadání', more: true,
                   run: () => historyMenu(ev)});
       if (!slashBtn.hidden) {
@@ -3055,10 +3055,6 @@
       if (!modeBtn.hidden) {
         items.push({icon: 'i-lock', label: 'Režim', value: modeChip.textContent, more: true,
                     run: () => modeMenu(ev)});
-      }
-      if (!pocitac && (AG.models.length || AG.modelCmd)) {
-        items.push({icon: 'i-star', label: 'Model a effort', value: modelChip.textContent, more: true,
-                    run: () => modelMenu(ev)});
       }
       if (!agentBtn.hidden) {
         items.push({icon: 'i-terminal', label: 'Agent', value: AG.label, more: true,
@@ -3076,9 +3072,20 @@
                     run: () => misto.onclick({currentTarget: plusBtn,
                       preventDefault() {}, stopPropagation() {}})});
       }
-      sheetOpen('', items, plusBtn);
+      sheetOpen('', items, kotva);
     }
-    plusBtn.onclick = (ev) => { ev.preventDefault(); plusMenu(); };
+    // „+“ je jen na přílohy; model, effort a ostatní volby jsou pod čipem s modelem.
+    plusBtn.onclick = (ev) => { ev.preventDefault(); picker.click(); };
+    // Model a effort nejsou v „+“: na telefonu je čip s nimi vidět, jen když se píše
+    // (pole je v popředí, text je v poli nebo je otevřený panel). Klepnutí na čip
+    // ukáže ostatní modely a effort.
+    const typingSync = () => {
+      const on = document.activeElement === input || !!input.value.trim() || sheetIsOpen();
+      root.classList.toggle('typing', on);
+    };
+    input.addEventListener('focus', typingSync);
+    input.addEventListener('input', typingSync);
+    input.addEventListener('blur', () => setTimeout(typingSync, 350));
     syncModel();
     modeBtn.classList.add('normal');
     // Režim oprávnění cykluje Shift+Tab a hlásí se pod vstupním polem —
