@@ -5153,6 +5153,30 @@ button.st-tym-limit.prazdny { color: var(--dim); }
 .st-tym-pop .set-status[hidden] { display: none; }
 .st-tym-stopka-txt { color: var(--red); }
 .spotreba-pruh.stopka { border-width: 2px; }
+.spotreba-pruh a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+/* Tým: skupiny Interní / Externí a karta člověka (stats.js, osobaPanel). */
+.st-tym-skupina { margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
+.st-tym-skupina:first-child { margin-top: 0; }
+button.st-osoba-jmeno { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer;
+  color: var(--fg); text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+button.st-osoba-jmeno:hover { color: var(--accent); }
+.st-tym-row.blokovany { opacity: .55; }
+.st-tym-pop.st-osoba { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; }
+.st-osoba-radek { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; font-size: 12.5px; }
+.st-osoba-popis { flex: 0 0 120px; color: var(--dim); }
+.st-osoba-hodnota { flex: 1 1 260px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0;
+  overflow-wrap: anywhere; }
+.st-osoba-hodnota .set-input { width: auto; max-width: 100%; }
+.st-osoba-chip { display: inline-flex; align-items: center; gap: 2px; padding: 2px 2px 2px 10px; font-size: 12px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg); }
+.st-osoba-chip.ztlumeny { padding-right: 10px; color: var(--dim); }
+.st-osoba-x { min-width: 24px; min-height: 24px; padding: 0 6px; border: 0; border-radius: 999px; background: none;
+  color: var(--dim); font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.st-osoba-x:hover { color: var(--red); }
+.st-osoba-blok { color: var(--red); border-color: var(--red); }
+@media (max-width: 560px) {
+  .st-osoba-popis { flex-basis: 100%; }
+}
 @media (max-width: 820px) {
   .st-tym-sub { margin-left: 0; }
   button.st-tym-limit { flex: 1 1 auto; }
@@ -5758,7 +5782,10 @@ html:has(#appmenu:not([hidden])) .modal { top: 29px; }
   flex: 1 1 100%; width: 100%; max-width: none; min-width: 0; height: 40px;
 }
 .pristup-radek > .btn, .pristup-vsem > .btn, .pristup-pridat > .btn { flex: 1 1 auto; min-height: 40px; }
+/* E-mail účtu (i externího z registrace), komu dát přístup. */
+.pristup-pridat > input.set-input { flex: 1 1 100%; width: 100%; max-width: none; min-width: 0; height: 40px; }
 @media (min-width: 821px) {
+  .pristup-pridat > input.set-input { flex: 1 1 220px; width: auto; height: 34px; }
   .pristup-radek > span, .pristup-vsem > span { flex: 1 1 200px; }
   .pristup-radek > select, .pristup-vsem > select, .pristup-pridat > select { flex: 0 1 220px; width: auto; height: 34px; }
   .pristup-radek > .btn, .pristup-vsem > .btn, .pristup-pridat > .btn { flex: none; min-height: 0; }

@@ -39,6 +39,9 @@ VYCHOZI = {
     "usd": 5.0,          # týdenní strop v USD (odhad podle ceníku API)
     "tokeny": 300000,    # týdenní strop napsaných tokenů
     "max": 50,           # kolik účtů z registrace smí být na serveru
+    # Kontakt na technika Aladina („Jméno · e-mail · telefon“) — přidá se ke
+    # hlášce o vyčerpaném limitu. Jen na serveru, v repozitáři žádný není.
+    "technik": "",
 }
 NEPOTVRZENY_DNI = 8      # nepoužitý odkaz → účet pryč
 NA_ADRESU_ZA_HODINU = 3  # registrací z jedné IP adresy
@@ -69,6 +72,8 @@ def uloz(**zmeny):
             continue
         if k == "zapnuto":
             data[k] = bool(v)
+        elif k == "technik":
+            data[k] = " ".join(str(v).split())[:200]
         elif k == "usd":
             data[k] = max(0.0, min(1000.0, float(v)))
         else:
@@ -133,8 +138,10 @@ def stopka(out, user):
     vyčerpal, dostane místo „počkej“ nabídku předplatné připojit
     (`pripojit` — hub otevře Nastavení → Účet → Claude)."""
     from . import shared, workspace
-    if not shared.verejny(user) or not isinstance(out, dict):
+    if not isinstance(out, dict):
         return out
+    if not shared.verejny(user):
+        return _s_technikem(out)
     if workspace.claude_state(user)["mode"] == "predplatne":
         return {**out, "stopka": None, "vlastni_predplatne": True}
     st = out.get("stopka")
@@ -145,7 +152,17 @@ def stopka(out, user):
                       "(Pro nebo Max) v Nastavení → Účet → Claude a pokračuj hned, bez limitu"
                       + (f" — nebo počkej, limit se uvolní {kdy}." if kdy else ".")}
         out = {**out, "stopka": st}
-    return out
+    return _s_technikem(out)
+
+
+def _s_technikem(out):
+    """K hlášce o stopce přidá kontakt na technika Aladina (když je nastavený)."""
+    st = out.get("stopka")
+    technik = nastaveni().get("technik") or ""
+    if not (technik and isinstance(st, dict) and st.get("text")) or technik in st["text"]:
+        return out
+    return {**out, "stopka": {**st, "technik": technik,
+                              "text": st["text"].rstrip() + f" Potřebuješ víc? Ozvi se technikovi Aladina: {technik}."}}
 
 
 def _texty(odkaz, server, email, jmeno, uz_ma=False):

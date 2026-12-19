@@ -527,10 +527,35 @@
     const max = Math.max(0.01, ...lide.map((r) => Math.max(r.tyden, r.limit || 0)));
     const list = el('div', 'st-tym-rows');
     const prekresli = () => kresliTym(box);
-    for (const r of lide) {
-      const row = el('div', 'st-tym-row' + (r.stav ? ' ' + r.stav : '') + (r.stopka ? ' stopka' : ''));
-      const name = el('span', 'st-row-name', r.name || r.email);
-      name.title = r.email;
+    /* Správce: účty (interní / externí z registrace, přihlášení) a přístupy do
+       prostorů — v kartě člověka po kliknutí na jméno se dají rovnou upravit. */
+    let ucty = {}, ucData = null, pr = null;
+    if (admin) {
+      try {
+        const [ru, rp] = await Promise.all([fetch('/gw/ucty', {credentials: 'same-origin'}),
+                                            fetch('/gw/pristup', {credentials: 'same-origin'})]);
+        ucData = ru.ok ? await ru.json() : null;
+        pr = rp.ok ? await rp.json() : null;
+        for (const x of (ucData && ucData.lide) || []) ucty[x.email.toLowerCase()] = x;
+      } catch (_) { /* karta člověka pak ukáže jen spotřebu a limity */ }
+      if (!root) return;
+    }
+    const ucet = (r) => ucty[(r.email || '').toLowerCase()] || null;
+    const skupiny = admin
+      ? [['Interní', lide.filter((r) => !(ucet(r) || {}).verejny)],
+         ['Externí — z veřejné registrace', lide.filter((r) => (ucet(r) || {}).verejny)]]
+      : [['', lide]];
+    for (const [nazevSkupiny, clenove] of skupiny) {
+    if (nazevSkupiny && clenove.length) {
+      list.appendChild(el('div', 'st-tym-skupina', nazevSkupiny + ' · ' + clenove.length));
+    }
+    for (const r of clenove) {
+      const u = ucet(r);
+      const row = el('div', 'st-tym-row' + (r.stav ? ' ' + r.stav : '') + (r.stopka ? ' stopka' : '') +
+                            (u && u.disabled ? ' blokovany' : ''));
+      const name = el(admin ? 'button' : 'span', 'st-row-name' + (admin ? ' st-osoba-jmeno' : ''), r.name || r.email);
+      name.title = r.email + (admin ? ' — klikni pro kartu: účet, přístupy, blokování' : '');
+      if (admin) name.type = 'button';
       row.appendChild(name);
       const track = el('span', 'st-track');
       const fill = el('span', 'st-fill');
@@ -598,56 +623,30 @@
           pop.hidden = otevreny;
           if (!pop.hidden) { const f = pop.querySelector('input'); if (f) f.focus(); }
         };
+        const karta = osobaPanel(r, u, pr, ucData, lide, prekresli);
+        karta.hidden = true;
+        if (otevrenaOsoba === r.id) karta.hidden = false;
+        list.appendChild(karta);
+        name.onclick = () => {
+          const otevreny = !karta.hidden;
+          for (const o of list.querySelectorAll('.st-tym-pop')) o.hidden = true;
+          karta.hidden = otevreny;
+          otevrenaOsoba = karta.hidden ? null : r.id;
+        };
       } else {
         row.appendChild(el('span', 'st-tym-limit-txt', 'limit ' + limitText(r)));
         if (r.stopka) list.appendChild(el('div', 'set-note st-tym-stopka-txt', r.stopka.text));
       }
     }
+    }
     s.appendChild(list);
     box.appendChild(s);
 
-    // Správce: kdo se kdy zaregistroval a naposledy přihlásil.
-    if (admin) {
-      try {
-        const r = await fetch('/gw/ucty', {credentials: 'same-origin'});
-        const u = r.ok ? await r.json() : null;
-        if (u && u.lide && root) {
-          const kdy = (t) => t ? new Date(t * 1000).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'nikdy';
-          const novych = u.lide.filter((x) => x.created > u.ted - 7 * 86400).length;
-          const uc = section('Uživatelé a registrace',
-            `${u.lide.length} účtů, z toho ${u.lide.filter((x) => x.verejny).length} z registrace, nových za 7 dní: ${novych}. Nejnovější nahoře.`);
-          const rows = el('div', 'st-tym-rows');
-          for (const x of u.lide.slice(0, 60)) {
-            const row = el('div', 'st-tym-row');
-            const n = el('span', 'st-row-name', x.name || x.email);
-            n.title = x.email;
-            row.appendChild(n);
-            row.appendChild(el('span', 'st-tym-preslo', (x.disabled ? 'zablokovaný · ' : '') + (x.verejny ? 'registrace' : x.role)));
-            row.appendChild(el('span', 'st-tym-preslo', 'od ' + kdy(x.created)));
-            row.appendChild(el('span', 'st-tym-preslo', 'přihlášen ' + kdy(x.naposledy)));
-            if (x.email !== (u.ja || '')) {
-              const b = el('button', 'st-tym-limit prazdny', x.disabled ? 'odblokovat' : 'blokovat');
-              b.type = 'button';
-              b.onclick = async () => {
-                if (!x.disabled && !confirm(`Zablokovat ${x.name || x.email}? Hned ho to odhlásí.`)) return;
-                b.disabled = true;
-                try {
-                  const rr = await fetch('/gw/ucty', {method: 'POST', credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
-                    body: JSON.stringify({email: x.email, akce: x.disabled ? 'povolit' : 'blokovat'})});
-                  const dd = await rr.json().catch(() => ({}));
-                  if (!rr.ok) throw new Error(dd.error || 'Nepovedlo se.');
-                  kresliTym(box);
-                } catch (err) { b.disabled = false; alert((err && err.message) || 'Nepovedlo se.'); }
-              };
-              row.appendChild(b);
-            }
-            rows.appendChild(row);
-          }
-          uc.appendChild(rows);
-          box.appendChild(uc);
-        }
-      } catch (_) { /* přehled je bonus, statistiky se nerozbijí */ }
+    // Správce: kolik je účtů a nových (detail každého je v jeho kartě).
+    if (admin && ucData && ucData.lide) {
+      const novych = ucData.lide.filter((x) => x.created > ucData.ted - 7 * 86400).length;
+      s.appendChild(el('div', 'set-note', `${ucData.lide.length} účtů, z toho ${ucData.lide.filter((x) => x.verejny).length} ` +
+        `externích z registrace, nových za 7 dní: ${novych}. Kliknutím na jméno otevřeš kartu člověka.`));
     }
 
     // Správce: kdo je jak blízko skutečnému limitu předplatného.
@@ -677,6 +676,156 @@
       p.appendChild(rows);
       box.appendChild(p);
     }
+  }
+
+  /* Karta člověka (jen správce): účet, spotřeba, přístupy do prostorů — kdo
+     smí k němu, kam smí on, a do tvého prostoru — s úpravou rovnou tady, a
+     blokování. Přístupy jdou přes /gw/pristup (brána je hlídá a zapisuje). */
+  let otevrenaOsoba = null;
+  async function pristupGw(payload) {
+    const r = await fetch('/gw/pristup', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'}, body: JSON.stringify(payload)});
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Nepovedlo se, zkus to znovu.');
+    return d;
+  }
+  function osobaPanel(r, u, pr, ucData, lide, hotovo) {
+    const pop = el('div', 'st-tym-pop st-osoba');
+    const kdy = (t) => t ? new Date(t * 1000).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric', year: '2-digit',
+                                                                       hour: '2-digit', minute: '2-digit'}) : 'nikdy';
+    const ja = ((ucData && ucData.ja) || '').toLowerCase();
+    const jaId = (lide.find((x) => (x.email || '').toLowerCase() === ja) || {}).id;
+    const jsemTo = (r.email || '').toLowerCase() === ja;
+    const jmeno = (o) => (o && (o.name || o.email)) || '?';
+    const chyba = el('div', 'set-status warn');
+    chyba.hidden = true;
+    const zkus = async (fn, el_) => {
+      if (el_) el_.disabled = true;
+      try { await fn(); hotovo(); } catch (err) { chyba.textContent = err.message; chyba.hidden = false; if (el_) el_.disabled = false; }
+    };
+    const radek = (popis, obsah) => {
+      const row = el('div', 'st-osoba-radek');
+      row.appendChild(el('span', 'st-osoba-popis', popis));
+      const v = el('span', 'st-osoba-hodnota');
+      for (const o of [].concat(obsah)) if (o) v.appendChild(typeof o === 'string' ? document.createTextNode(o) : o);
+      row.appendChild(v);
+      pop.appendChild(row);
+      return v;
+    };
+    const druh = u ? (u.verejny ? 'externí (veřejná registrace)' : u.role === 'admin' ? 'interní · správce' : 'interní')
+                   : '';
+    radek('Účet', [r.email, druh ? ' · ' + druh : '', u && u.disabled ? ' · zablokovaný' : '']);
+    if (u) radek('Přihlášení', `od ${kdy(u.created)} · naposledy ${kdy(u.naposledy)} · ${u.zarizeni || 0} zařízení`);
+    radek('Spotřeba', `7 dní ${dolary(r.tyden)} · dnes ${dolary(r.dnes)} · ${cislo(r.tokenu || 0)} tokenů · ` +
+                      `${Math.round((r.podil || 0) * 100)} % týmu` + (limitText(r) ? ' · limit ' + limitText(r) : ''));
+    if (pr) {
+      const roles = pr.role || [];
+      const roleSel = (value, prazdne) => {
+        const sel = el('select', 'set-input');
+        const opts = (prazdne ? [{id: '', label: prazdne}] : []).concat(roles);
+        if (value && !opts.some((o) => o.id === value)) opts.push({id: value, label: (pr.vyjimka && pr.vyjimka.label) || value});
+        for (const o of opts) {
+          const op = el('option', null, o.label);
+          op.value = o.id;
+          if (o.id === (value || '')) op.selected = true;
+          sel.appendChild(op);
+        }
+        return sel;
+      };
+      const vse = pr.vse || [];
+      const vsem = pr.vse_vsem || [];
+      // Do tvého prostoru
+      if (!jsemTo) {
+        const moje = (pr.moje || []).find((g) => g.id === r.id);
+        const sel = roleSel(moje ? moje.role : '', 'Bez přístupu');
+        sel.onchange = () => zkus(() => sel.value
+          ? pristupGw({akce: 'pridat', email: r.email, role: sel.value})
+          : pristupGw({akce: 'odebrat', host: r.id}), sel);
+        radek('Do tvého prostoru', sel);
+      }
+      // Kam smí on
+      const kam = vse.filter((x) => x.host.id === r.id && x.vlastnik.id !== jaId);
+      const kamV = radek('Smí k', kam.length ? [] : 'nikomu dalšímu');
+      for (const x of kam) {
+        const chip = el('span', 'st-osoba-chip', jmeno(x.vlastnik) + ' — ' + x.label);
+        const pryc = el('button', 'st-osoba-x', '×');
+        pryc.type = 'button';
+        pryc.title = 'Odebrat přístup';
+        pryc.onclick = () => zkus(() => pristupGw({akce: 'odebrat', host: r.id, vlastnik: x.vlastnik.id}), pryc);
+        chip.appendChild(pryc);
+        kamV.appendChild(chip);
+      }
+      if (u && !u.verejny) {
+        for (const v of vsem.filter((v) => v.vlastnik.id !== r.id)) {
+          kamV.appendChild(el('span', 'st-osoba-chip ztlumeny', jmeno(v.vlastnik) + ' — ' + v.label + ' (všichni na serveru)'));
+        }
+      }
+      // Kdo smí k němu
+      const k = vse.filter((x) => x.vlastnik.id === r.id);
+      const kV = radek('K němu smí', k.length || vsem.some((v) => v.vlastnik.id === r.id) ? [] : 'nikdo');
+      for (const x of k) {
+        const chip = el('span', 'st-osoba-chip', jmeno(x.host) + ' — ' + x.label);
+        const pryc = el('button', 'st-osoba-x', '×');
+        pryc.type = 'button';
+        pryc.title = 'Odebrat přístup';
+        pryc.onclick = () => zkus(() => pristupGw({akce: 'odebrat', host: x.host.id, vlastnik: r.id}), pryc);
+        chip.appendChild(pryc);
+        kV.appendChild(chip);
+      }
+      for (const v of vsem.filter((v) => v.vlastnik.id === r.id)) {
+        const chip = el('span', 'st-osoba-chip', 'všichni na serveru — ' + v.label);
+        const pryc = el('button', 'st-osoba-x', '×');
+        pryc.type = 'button';
+        pryc.title = 'Zrušit přístup pro všechny';
+        pryc.onclick = () => zkus(() => pristupGw({akce: 'vsem-zrusit', vlastnik: r.id}), pryc);
+        chip.appendChild(pryc);
+        kV.appendChild(chip);
+      }
+      // Pustit někoho k němu
+      if (!jsemTo) {
+        const kdo = el('select', 'set-input');
+        const prazdna = el('option', null, 'Pustit k němu…');
+        prazdna.value = '';
+        kdo.appendChild(prazdna);
+        const uz = new Set(k.map((x) => x.host.id));
+        for (const c of lide) {
+          if (c.id === r.id || uz.has(c.id)) continue;
+          const uc = (ucData && ucData.lide || []).find((x) => x.email.toLowerCase() === (c.email || '').toLowerCase());
+          if (uc && uc.disabled) continue;
+          const op = el('option', null, (c.name || c.email) + (uc && uc.verejny ? ' · externí' : ''));
+          op.value = c.email;
+          kdo.appendChild(op);
+        }
+        const sel = roleSel('predplatne');
+        const btn = el('button', 'btn ghost', 'Pustit');
+        btn.type = 'button';
+        btn.onclick = () => {
+          if (!kdo.value) { chyba.textContent = 'Vyber, koho k němu pustit.'; chyba.hidden = false; return; }
+          zkus(() => pristupGw({akce: 'pridat', email: kdo.value, role: sel.value, vlastnik: r.id}), btn);
+        };
+        radek('Pustit k němu', [kdo, sel, btn]);
+      }
+    }
+    // Blokování
+    if (u && !jsemTo) {
+      const b = el('button', 'btn ghost' + (u.disabled ? '' : ' st-osoba-blok'), u.disabled ? 'Odblokovat' : 'Zablokovat');
+      b.type = 'button';
+      b.onclick = async () => {
+        if (!u.disabled && !confirm(`Zablokovat ${u.name || u.email}? Hned ho to odhlásí.`)) return;
+        zkus(async () => {
+          const rr = await fetch('/gw/ucty', {method: 'POST', credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
+            body: JSON.stringify({email: u.email, akce: u.disabled ? 'povolit' : 'blokovat'})});
+          const dd = await rr.json().catch(() => ({}));
+          if (!rr.ok) throw new Error(dd.error || 'Nepovedlo se.');
+        }, b);
+      };
+      const t = el('div', 'st-tym-tlacitka');
+      t.appendChild(b);
+      pop.appendChild(t);
+    }
+    pop.appendChild(chyba);
+    return pop;
   }
 
   /* Rozbalovací panel s limity jednoho člověka (jen správce): tři pole,

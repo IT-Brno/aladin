@@ -166,6 +166,18 @@ class Registrace(unittest.TestCase):
             self.assertIsNone(vlastni["stopka"])
             self.assertTrue(vlastni["vlastni_predplatne"])
             self.assertEqual(registrace.stopka(out, clen)["stopka"], out["stopka"])
+        # Kontakt na technika: přidá se do hlášky všem (registrace i tým), jen jednou.
+        registrace.uloz(technik="Jan Technik · jan@example.cz · +420 600 000 000")
+        with mock.patch.object(workspace, "claude_state", return_value={"mode": "api"}):
+            for kdo in (u, clen):
+                st = registrace.stopka(out, kdo)["stopka"]
+                self.assertIn("technikovi Aladina: Jan Technik · jan@example.cz", st["text"])
+                self.assertEqual(st["technik"], "Jan Technik · jan@example.cz · +420 600 000 000")
+                self.assertEqual(registrace.stopka({"stopka": st}, kdo)["stopka"]["text"].count("Jan Technik"), 1)
+            self.assertEqual(registrace.stopka({"stopka": None}, clen), {"stopka": None})
+        registrace.uloz(technik="")
+        with mock.patch.object(workspace, "claude_state", return_value={"mode": "api"}):
+            self.assertEqual(registrace.stopka(out, clen), out)
 
     def test_klic_jen_pro_registraci(self):
         from gateway import config, workspace

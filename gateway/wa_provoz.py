@@ -99,6 +99,12 @@ KONTEXT_MALA = ("* Tohle je malá skupina (dva lidé a ty), nikdo tě neoslovil.
                 "někdo se loučí, zdraví, děkuje, přeje dobrou noc nebo se ptá do prázdna. Odpověz krátce, přátelsky "
                 "a v tónu, jakým si píšou, a podle konverzace (třeba kdo kam jde a co dělali). Když si ti dva jen "
                 "povídají mezi sebou nebo se na něco ptají jeden druhého, napiš jen [[ticho]].")
+KONTEXT_NAVAZUJE = ("* Poslední zpráva přišla hned po tvé odpovědi a nikdo tě v ní neoslovil. Když reaguje na tebe "
+                    "nebo na to, cos napsal (výtka, pochvala, díky, oprava, doplňující otázka, prosba, abys psal "
+                    "jinak), odpověz krátce. Když si lidé povídají o něčem jiném, napiš jen [[ticho]].")
+KONTEXT_STYL = ("* Když tě tu někdo požádá, abys psal jinak (kratší, v bodech, bez emoji, formálněji…), potvrď to "
+                "jednou krátkou větou a na konec odpovědi přidej značku [[styl: jak tu psát, pár slov]]. "
+                "Zapamatuju si ji pro tuhle skupinu (nahradí předchozí) a lidé ji neuvidí.")
 KONTEXT_DM = "* Píšeš soukromě s člověkem z firmy: {kdo}."
 
 POKYNY_NAPOJENI = """* Máš i jeho napojení (nástroje s předponou mcp__ — e-mail, kalendář, úkoly a podobně) a smíš je \
@@ -253,6 +259,31 @@ def _skupina_zapsat(slug, jid, nazev, kdo, text):
         g["zpravy"] = [z for z in g["zpravy"] if z[0] >= od] + [[int(time.time()), str(kdo)[:80], str(text)[:2000]]]
         del g["zpravy"][:-SKUPINA_ZPRAV]
         _skupiny_ulozit(slug, data)
+
+
+def _skupina_styl(slug, jid, novy=None):
+    """How the group wants Aladin to write („krátce, v bodech“). With `novy`, saves it."""
+    with _LOCK:
+        data = _skupiny_nacist(slug)
+        g = data.get(str(jid))
+        if novy is None:
+            return str((g or {}).get("styl") or "")
+        if g is None:
+            return ""
+        g["styl"] = " ".join(str(novy).split())[:300]
+        _skupiny_ulozit(slug, data)
+        return g["styl"]
+
+
+def _navazuje(slug, jid):
+    """True when the last message in the group is Aladin's own answer from a moment ago."""
+    with _LOCK:
+        zpravy = _skupiny_nacist(slug).get(str(jid), {}).get("zpravy", [])
+    if not zpravy:
+        return False
+    cas, kdo, text = zpravy[-1]
+    # „[Odpověď je v podkladech …]“ is a question to the owner, not an answer: no.
+    return kdo == "Asistent" and not str(text).startswith("[") and time.time() - cas <= NAVAZUJE_S
 
 
 def _skupina_zapomenout(slug, jid):
@@ -415,6 +446,8 @@ SOUHLAS = {"ano", "jo", "joo", "jj", "jasne", "klidne", "muzes", "posli", "povol
 NESOUHLAS = {"ne", "nee", "neposilej", "nechci", "radsi", "zatim", "no", "👎"}
 POVOLENI = re.compile(r"\[\[\s*povoleni\s*:\s*cizi\s*(\d+)\s*\|\s*(.+?)\]\]", re.I | re.S)
 TICHO = re.compile(r"\[\[\s*ticho\s*\]\]", re.I)
+STYL = re.compile(r"\[\[\s*styl\s*:\s*(.*?)\]\]", re.I | re.S)
+NAVAZUJE_S = 15 * 60       # how long after Aladin's group answer an unaddressed reply may be for him
 
 
 def _odpoved_na_svoleni(text):
@@ -631,7 +664,8 @@ def _pozadat_skupinu(slug, jid, nazev, out):
 
 
 # ── hlavní vstup ─────────────────────────────────────────────────────────────
-def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehled=False, mala=False):
+def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehled=False, mala=False,
+            navazuje=False, styl=""):
     zdroje = ""
     if vlastni:
         zdroje += ZDROJE_VLASTNI.format(kdo=kdo)
@@ -641,7 +675,11 @@ def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehle
         zdroje += ZDROJE_CIZI.format(seznam="".join(f"  cizi{i} = {j}\n" for i, j in enumerate(cizi, 1)))
     kontext = KONTEXT_SKUPINA if skupina else KONTEXT_DM.format(kdo=kdo)
     if skupina and zminka:
-        kontext += "\n" + (KONTEXT_MALA if mala else KONTEXT_ZMINKA)
+        kontext += "\n" + (KONTEXT_MALA if mala else KONTEXT_NAVAZUJE if navazuje else KONTEXT_ZMINKA)
+    if skupina:
+        kontext += "\n" + KONTEXT_STYL
+        if styl:
+            kontext += f"\n* Tahle skupina chce, abys psal takhle: {styl}. Drž se toho vždycky, i v dlouhých odpovědích."
     if prehled:
         kontext += "\n" + KONTEXT_PREHLED
     return POKYNY.format(firma=_nazev_firmy(slug), zdroje=zdroje or BEZ_ZDROJU, kontext=kontext)
@@ -712,7 +750,8 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez):
     if not skupina and clovek and firmy.role(clovek, slug) == "kapitan":
         prehled = _prehled_skupin(slug)
     system = _pokyny(slug, skupina=skupina, kdo=kdo, vlastni=bool(clovek or soubory), napojeni=bool(napojeni),
-                     cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled), mala=bool(rozh.get("mala")))
+                     cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled), mala=bool(rozh.get("mala")),
+                     navazuje=bool(rozh.get("navazuje")), styl=_skupina_styl(slug, jid) if skupina else "")
     ted = time.strftime("%-d. %-m. %Y, %H:%M", time.localtime())
     system += f"\n* Teď je {ted} (středoevropský čas). Čas a datum říkej podle toho."
     dotaz = (f"Dotaz od {jmeno} (odpovídej jemu): {_s_citaci(ev, text)}" if skupina else text)
@@ -746,6 +785,12 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez):
             whatsapp.zaznam("svoleni-zadost", slug, "")
             return
         odpoved = ""        # značka bez platného majitele: z ní se nic neposílá
+    if skupina and odpoved:
+        styly = STYL.findall(odpoved)
+        if styly and styly[-1].strip():
+            _skupina_styl(slug, klic, styly[-1])
+            whatsapp.zaznam("styl", slug, "")
+        odpoved = STYL.sub("", odpoved).strip()
     odpoved, ankety = _ankety(TICHO.sub("", odpoved).strip()) if odpoved else ("", [])
     if odpoved or ankety:
         zapsat(jmeno, _s_citaci(ev, text) if skupina else text)
@@ -790,6 +835,8 @@ def udalost(slug, ev):
         _reakce(slug, ev)
         return out
 
+    if ev.get("typ") == "skupina" and ev.get("skupina"):
+        ev = {**ev, "navazuje": _navazuje(slug, ev.get("skupina"))}
     rozh = whatsapp.rozhodni(slug, ev)
     akce = rozh["akce"]
     dm = ev.get("typ") == "dm"

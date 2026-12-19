@@ -33,9 +33,11 @@ Role (vynucuje brána, ne stránka):
 
 * `predplatne` — Správa předplatného: do hubu vlastníka **vůbec** — žádná
   stránka hubu, terminál ani Claude. Host dostane stránku brány „Správa
-  předplatného“ a úzké API `/gw/pristup/predplatne` (stav, přihlášení přes
-  `claude setup-token` spuštěné skrytě v hubu vlastníka, kód, zrušení,
-  odpojení). Token i výstup terminálu zůstávají mezi hubem a bránou.
+  předplatného“ a úzké API `/gw/pristup/predplatne`: přehled všech
+  předplatných vlastníka (název, e-mail účtu, platnost, limity 5 h a týden,
+  spotřeba prostoru), přihlášení přes `claude setup-token` spuštěné skrytě
+  v hubu vlastníka (nové i obnovení), kód, zrušení, přepnutí, název a e-mail,
+  odebrání a odpojení. Token i výstup terminálu zůstávají mezi hubem a bránou.
 * `pomocnik` — Pomocník: práce v prostoru, ale bez mazání a bez nastavení,
   napojení, účtu a aktualizací — blacklist.
 * `plny` — Plný přístup: jako vlastník v hubu. Správa přístupů, heslo, 2FA,
@@ -77,7 +79,9 @@ VSEM_HOST = 0
 DENY_ALL_GUESTS = {"prostor-snapshot", "prostor-pracuje", "restore", "mcp-tool", "predplatne-host", "web-host"}
 
 # Správa předplatného: akce na /gw/pristup/predplatne (POST). Nic jiného.
-PREDPLATNE_AKCE = {"prihlasit", "kod", "zrusit", "odpojit"}
+PREDPLATNE_AKCE = {"prihlasit", "kod", "zrusit", "odpojit",
+                   # přehled všech předplatných vlastníka: přepnout, název a e-mail, odebrat
+                   "aktivovat", "upravit", "odebrat"}
 
 # Pomocník: tohle nikdy (mění nastavení, účet, napojení, maže, nebo sahá na
 # tajemství), ani GETem — řada akcí hubu běží i bez těla požadavku.
@@ -432,13 +436,18 @@ def overview(accounts, user, here=None):
               for e in read_log(uid, 100)]
     # Komu jde přístup přidat: aktivní účty na bráně (jméno a e-mail) — do výběru
     # v Nastavení → Přístup, aby se e-mail nemusel opisovat.
-    # Veřejná registrace: kdo z ní je, nevidí nikoho; ostatní nevidí je.
+    # Veřejná registrace (externí): kdo z ní je, v seznamu nevidí nikoho a ostatní
+    # nevidí jeho — jen správce vidí všechny. Přidat jde kohokoli i napsaným
+    # e-mailem (`pridat` bere jakýkoli aktivní účet), takže externí sdílí taky.
     ja_verejny = any(r["id"] == uid and r.get("verejny") for r in accounts.list())
-    lide = sorted(({"id": r["id"], "name": r["name"] or "", "email": r["email"]}
+    admin = user.get("role") == "admin"
+    lide = sorted(({"id": r["id"], "name": r["name"] or "", "email": r["email"],
+                    "externi": bool(r.get("verejny"))}
                    for r in accounts.list() if r["id"] != uid and not r["disabled"]
-                   and not r.get("verejny") and not ja_verejny),
-                  key=lambda x: (x["name"] or x["email"]).lower())
+                   and (admin or (not r.get("verejny") and not ja_verejny))),
+                  key=lambda x: (x["externi"], (x["name"] or x["email"]).lower()))
     out = {"moje": mine, "lide": lide, "kam": _kam(accounts, user), "vsem": vsem, "zaznam": zaznam,
+           "externi": bool(ja_verejny),
            "role": [{"id": r, "label": ROLE_LABELS[r]} for r in ROLES],
            "vyjimka": {"id": BLOCK, "label": BLOCK_LABEL},
            "tady": here}
@@ -473,17 +482,31 @@ def act(accounts, user, form):
     akce = str(form.get("akce") or "")
     if akce == "pridat":
         role = str(form.get("role") or "")
-        email = str(form.get("email") or "")
+        email = str(form.get("email") or "").strip()
+        if not email:
+            raise ValueError("Vyber člověka, nebo napiš jeho e-mail.")
+        owner = user
+        if form.get("vlastnik") not in (None, "") and _int(form.get("vlastnik")) != user["id"]:
+            # Správce v Statistiky → Tým pouští lidi i do cizích prostorů.
+            if user.get("role") != "admin":
+                raise PermissionError("Do cizího prostoru přístup přidává jen admin.")
+            owner = accounts.by_id(_int(form.get("vlastnik")))
+            if not owner or owner.get("disabled"):
+                raise ValueError("Takový prostor tu není.")
         target = accounts.get(email)
-        before = accounts.access_role(user["id"], target["id"]) if target else None
-        guest, old = accounts.access_set(user, email, role)
+        if not target or target.get("disabled"):
+            raise ValueError("Účet s tímhle e-mailem tu není. Ať se nejdřív zaregistruje "
+                             "(stejným e-mailem), pak ho přidej.")
+        before = accounts.access_role(owner["id"], target["id"])
+        guest, old = accounts.access_set(owner, email, role)
+        extra = {"admin": user["id"]} if owner["id"] != user["id"] else {}
         if role == BLOCK:
-            log(user["id"], guest["id"], "vyjimka", stara=old or "")
+            log(owner["id"], guest["id"], "vyjimka", stara=old or "", **extra)
         else:
-            log(user["id"], guest["id"], "role" if old else "pridat", role=role, stara=old or "")
+            log(owner["id"], guest["id"], "role" if old else "pridat", role=role, stara=old or "", **extra)
         # Nová pravidla = nové spojení (i když dosud chodil přes „všechny“).
-        if before and before != accounts.access_role(user["id"], guest["id"]):
-            LIVE.kick(user["id"], guest["id"])
+        if before and before != accounts.access_role(owner["id"], guest["id"]):
+            LIVE.kick(owner["id"], guest["id"])
         return {"ok": True}
     if akce == "role":
         role = str(form.get("role") or "")

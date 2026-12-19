@@ -195,6 +195,10 @@ class _SpiciPty:
         pass
 
 
+# Nové okno u tabu, kde Claude tak dlouho nic nevypsal, si řekne o překreslení.
+PREKRESLI_TICHO = 3.0
+
+
 class Session:
     """A pty running one bash session, plus the scrollback we replay on reload."""
 
@@ -261,6 +265,7 @@ class Session:
         self.vlastni_nazev = False
         self.posledni = time.time()
         self._vystup_at = 0.0
+        self._prekresluje = False
         self._vstup_at = 0.0
         # Kdy Claude Code po startu ukázal pole pro zprávu (❯ + patička) —
         # od té chvíle bere vstup, není třeba čekat pevnou dobu (fronta.py).
@@ -408,8 +413,41 @@ class Session:
                 conn.send_json({"t": "out", "id": self.id,
                                 "d": backlog.decode("utf-8", "replace")})
             exited = self.exited
+            ticho = time.time() - self._vystup_at >= PREKRESLI_TICHO
         if exited:
             conn.send_json({"t": "exit", "id": self.id})
+        elif ticho:
+            self.prekresli()
+
+    def prekresli(self):
+        """Ať Claude Code znovu nakreslí obrazovku (krátký resize = SIGWINCH).
+
+        Záznam pro nové okno je jen konec výstupu — po dlouhé odpovědi začíná
+        uprostřed obrazovky a pole pro zprávu v něm okno nepozná. Když Claude
+        mlčí, nic jiného ho nepřekreslí a zpráva v okně visela na „Čeká, až se
+        Claude připraví…“ (19. 12. 2026, po přepnutí okna zpátky na appku)."""
+        with self._lock:
+            if self._prekresluje or self.exited or not self.size:
+                return
+            cols, rows = self.size
+            if rows < 4:
+                return
+            self._prekresluje = True
+
+        def tam_a_zpet():
+            try:
+                self.pty.resize(cols, rows - 1)
+                time.sleep(0.2)
+                with self._lock:
+                    cols2, rows2 = self.size         # mezitím mohlo okno změnit rozměr
+                self.pty.resize(cols2, rows2)
+            except Exception:
+                pass
+            finally:
+                time.sleep(1.0)
+                with self._lock:
+                    self._prekresluje = False
+        threading.Thread(target=tam_a_zpet, daemon=True).start()
 
     def detach(self, conn):
         """The page went away. If it held the pty size, another page takes it."""

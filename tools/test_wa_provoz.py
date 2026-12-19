@@ -148,8 +148,10 @@ class Provoz(ProvozZaklad):
 
     def test_skupina_vidi_citovanou_zpravu_a_celou_konverzaci(self):
         wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+        self.odpoved = "[[ticho]]"      # unaddressed chat after his answer: he stays silent
         for i in range(120):
             wp.udalost("a", sk(TEL_C, f"zpráva {i}") | {"oznacen": False, "odpoved_botovi": False})
+        self.odpoved = "Odpověď."
         wp.udalost("a", sk(TEL_C, "co jsme řešili?") | {"citovano": {"od": "Adam", "text": "máme nehotové tasky?"}})
         system, hist, text = self.dotazy[-1]
         self.assertIn("[odpověď na Adam: „máme nehotové tasky?“]", text)
@@ -201,6 +203,7 @@ class Provoz(ProvozZaklad):
         r = wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
         self.assertEqual(r["opustit"], "")
         self.assertEqual(self.texty(wp.udalost("a", sk(TEL_CIZI, "co je nového?"))), ["Odpověď."])
+        self.odpoved = "[[ticho]]"      # right after his answer he judges it himself and stays silent
         self.assertEqual(wp.udalost("a", sk(TEL_CIZI, "jen si povídáme", oznacen=False))["odpovedi"], [])
         system, hist, text = self.dotazy[0]
         self.assertIn("skupinového chatu", system)
@@ -343,7 +346,37 @@ class Podklady(ProvozZaklad):
         self.odpoved = "Porada je ve středu."
         out = self.psat(GRP, TEL_C, "Aladine, kdy je porada?", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
         self.assertEqual(self.texty(out), ["Porada je ve středu."])
+        # Right after his answer he judges an unaddressed message himself (here: not for him).
+        self.odpoved = "[[ticho]]"
+        n = len(self.volani)
         self.assertEqual(self.psat(GRP, TEL_C, "jen tak", [TEL_K, TEL_C, TEL_CIZI])["odpovedi"], [])
+        self.assertEqual(len(self.volani), n + 1)
+        # Another message in between: plain context again, Claude is not asked.
+        self.assertEqual(self.psat(GRP, TEL_CIZI, "a co ty", [TEL_K, TEL_C, TEL_CIZI])["odpovedi"], [])
+        self.assertEqual(len(self.volani), n + 1)
+
+    def test_reakce_hned_po_odpovedi_a_zapamatovany_styl(self):
+        self.odpoved = "Tady je dlouhý přehled všech priorit…"
+        self.psat(GRP, TEL_C, "Aladine, shrň priority", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
+        self.odpoved = "Jasně, budu stručnější. [[styl: krátce, v odrážkách]]"
+        out = self.psat(GRP, TEL_C, "moc mluvíš bro - zkracuj na bulletpoints", [TEL_K, TEL_C, TEL_CIZI])
+        self.assertEqual(self.texty(out), ["Jasně, budu stručnější."])
+        self.assertIn("hned po tvé odpovědi", self.volani[-1]["system"])
+        self.assertEqual(wp._skupina_styl("a", GRP), "krátce, v odrážkách")
+        # Next time the saved style is in the instructions.
+        self.odpoved = "• středa"
+        self.psat(GRP, TEL_K, "Aladine, kdy je porada?", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
+        self.assertIn("krátce, v odrážkách", self.volani[-1]["system"])
+
+    def test_po_odpovedi_jen_chvili(self):
+        self.odpoved = "Ve středu."
+        self.psat(GRP, TEL_C, "Aladine, kdy?", [TEL_K, TEL_C, TEL_CIZI], zminen=True)
+        data = wp._skupiny_nacist("a")
+        data[GRP]["zpravy"][-1][0] -= wp.NAVAZUJE_S + 5
+        wp._skupiny_ulozit("a", data)
+        n = len(self.volani)
+        self.psat(GRP, TEL_C, "díky", [TEL_K, TEL_C, TEL_CIZI])
+        self.assertEqual(len(self.volani), n)
 
     def test_styl_skupiny(self):
         self.psat(GRP, TEL_C, "Aladine?", [TEL_K, TEL_C, TEL_CIZI], oznacen=True)
@@ -401,7 +434,8 @@ class Podklady(ProvozZaklad):
         self.assertEqual(self.texty(out), [f"@{{{TEL_CIZI}}} Rozpočet je 120 tisíc."])
         self.assertEqual(out["odpovedi"][0]["oznacit"], [TEL_CIZI])
         self.assertEqual(len(self.volani), n)
-        # podruhé už nic nečeká
+        # podruhé už nic nečeká (Claude ho posoudí jako reakci na odpověď a mlčí)
+        self.odpoved = "[[ticho]]"
         self.assertEqual(self.psat(GRP, majitel, "ano", [TEL_K, TEL_C, TEL_CIZI])["odpovedi"], [])
 
     def test_svoleni_odmitnuto(self):

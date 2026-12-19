@@ -633,7 +633,7 @@ def cmd_verxee(a, args):
 def cmd_registrace(a, args):
     """Veřejná registrace: stav, zapnutí/vypnutí, limity pro nové účty."""
     from . import posta, registrace
-    zmeny = {"usd": args.usd, "tokeny": args.tokeny, "max": args.max}
+    zmeny = {"usd": args.usd, "tokeny": args.tokeny, "max": args.max, "technik": args.technik}
     if args.action == "zapnout":
         if not posta.nastaveni():
             raise ValueError("Bez schránky (claude-hub-admin smtp set) registrace e-mail s odkazem neodešle.")
@@ -648,6 +648,7 @@ def cmd_registrace(a, args):
     print(f"Registrace: {'zapnutá' if n['zapnuto'] else 'vypnutá'}  ·  účtů z registrace {len(lide)}/{n['max']}")
     tokeny = f"{n['tokeny']:,}".replace(",", " ")
     print(f"Nové účty: klíč API brány, týdně nejvýš {n['usd']:g} USD a {tokeny} tokenů (se stopkou)")
+    print(f"Technik v hlášce o limitu: {n.get('technik') or '(není nastavený)'}")
     for r in lide:
         print(f"  {r['email']}  {r['name'] or ''}")
 
@@ -1165,6 +1166,8 @@ def build_parser():
     rg.add_argument("--usd", type=float, default=None, help="týdenní strop v USD pro nové účty")
     rg.add_argument("--tokeny", type=int, default=None, help="týdenní strop napsaných tokenů")
     rg.add_argument("--max", type=int, default=None, help="kolik účtů z registrace smí být")
+    rg.add_argument("--technik", default=None,
+                    help="kontakt na technika Aladina do hlášky o vyčerpaném limitu („Jméno · e-mail · telefon“, \"\" = smazat)")
     rg.set_defaults(func=cmd_registrace)
 
     pr = sub.add_parser("prehled", help="účty: kdy se zaregistrovali a naposledy přihlásili")

@@ -683,6 +683,26 @@ input:focus{outline:none;border-color:var(--accent)}
 .banner.err svg{color:var(--red)}
 .banner small{display:block;color:var(--dim);font-weight:400;margin-top:2px}
 .foot{display:flex;justify-content:flex-end;margin-top:6px}
+.lblrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.lblrow .lbl{margin:0}
+.pp{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-top:10px;background:var(--bg)}
+.pp.akt{border-color:color-mix(in srgb,var(--green) 55%,transparent)}
+.pp-hlava{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pp-nazev{color:var(--bright);font-weight:600;font-size:15px;margin-right:auto;min-width:0;overflow-wrap:anywhere}
+.pp-meta{color:var(--dim);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+.pp-meta.warn{color:var(--red)}
+.okno{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:8px}
+.okno .n{flex:0 0 44px;color:var(--dim)}
+.okno .tr{flex:1;height:8px;border-radius:4px;background:var(--card);overflow:hidden}
+.okno .tr i{display:block;height:100%;background:var(--green);border-radius:4px}
+.okno.blizko .tr i{background:#d29922}.okno.nad .tr i{background:var(--red)}
+.okno .v{flex:0 0 auto;min-width:96px;text-align:right;color:var(--fg)}
+.pp-akce{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.pp-uprava{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.cisla{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.cislo{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.cislo b{display:block;color:var(--bright);font-size:18px}
+.cislo span{color:var(--dim);font-size:12px}
 [hidden]{display:none!important}
 @media (max-width:480px){.badge{max-width:46vw}.btn.zpet span{display:none}}
 </style>
@@ -694,7 +714,7 @@ input:focus{outline:none;border-color:var(--accent)}
 </header>
 <main>
   <h1>Správa předplatného</h1>
-  <p class=sub>Nastavuješ, na čem jede Claude v prostoru <b>""" + who + """</b>. Nic jiného tady nevidíš ani neměníš.</p>
+  <p class=sub>Spravuješ předplatná Claude v prostoru <b>""" + who + """</b> — všechna, jejich limity a spotřebu. Do chatů a souborů tady nevidíš.</p>
 
   <div id=ok class="banner ok" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/></svg>
     <div id=okText>Předplatné je připojené.<small>Nové i běžící chaty v prostoru už jedou na něm.</small></div></div>
@@ -707,8 +727,19 @@ input:focus{outline:none;border-color:var(--accent)}
     <div id=pozn class=note hidden></div>
   </section>
 
+  <section id=seznam class=card hidden>
+    <div class=lblrow><div class=lbl>Předplatná</div><button id=limityZnovu class="btn small">Obnovit limity</button></div>
+    <div id=polozky></div>
+  </section>
+
+  <section id=spotreba class=card hidden>
+    <div class=lbl>Spotřeba prostoru za 7 dní</div>
+    <div id=cisla class=cisla></div>
+    <div id=spotrebaPozn class=note></div>
+  </section>
+
   <section id=pripojit class=card>
-    <div class=lbl>Připojit vlastní předplatné Claude</div>
+    <div class=lbl id=pripojitNadpis>Připojit vlastní předplatné Claude</div>
     <ol class=steps>
       <li id=k1 class=on><span class=num>1</span><div><div class=t>Začni přihlášení</div>
         <div class=d>Připraví odkaz na přihlášení k účtu Claude.</div>
@@ -740,7 +771,87 @@ async function gw(path, data) {
   return d;
 }
 function chyba(text) { $('errText').textContent = text || ''; $('err').hidden = !text; }
+const CAS = {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'};
+const kdy = (iso) => { const t = iso ? new Date(typeof iso === 'number' ? iso * 1000 : iso) : null;
+  return t && !isNaN(t) ? t.toLocaleString('cs-CZ', CAS) : ''; };
+const datum = (ts) => ts ? new Date(ts * 1000).toLocaleDateString('cs-CZ', {day: 'numeric', month: 'numeric', year: 'numeric'}) : '';
+const dolary = (n) => (n == null ? '–' : (n >= 100 ? Math.round(n) : Number(n).toFixed(n >= 10 ? 1 : 2)).toString().replace('.', ',') + ' $');
+const tisice = (n) => n == null ? '–' : (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' mil.' : n >= 1e3 ? Math.round(n / 1e3) + ' tis.' : String(n));
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+let obnovuje = '', upravuje = '', posledni = null;
+function okno(nazev, o) {
+  const row = el('div', 'okno');
+  row.appendChild(el('span', 'n', nazev));
+  const tr = el('span', 'tr'), i = el('i');
+  const pct = Math.max(0, Math.min(100, (o && o.pct) || 0));
+  i.style.width = Math.max(1, pct) + '%';
+  tr.appendChild(i);
+  row.appendChild(tr);
+  if (pct >= 95) row.classList.add('nad'); else if (pct >= 80) row.classList.add('blizko');
+  row.appendChild(el('span', 'v', Math.round(pct) + ' %' + (o && o.resets ? ' · ' + kdy(o.resets) : '')));
+  return row;
+}
+function polozka(it, lim, bezi) {
+  const box = el('div', 'pp' + (it.active ? ' akt' : ''));
+  const hl = el('div', 'pp-hlava');
+  hl.appendChild(el('span', 'pp-nazev', it.label));
+  if (it.active) { const pill = el('span', 'pill ok'); pill.append(el('i'), el('span', null, 'Používá se')); hl.appendChild(pill); }
+  box.appendChild(hl);
+  const meta = [it.email || 'e-mail účtu nezapsaný', it.since ? 'připojeno ' + datum(it.since) : '',
+                it.expires ? 'platí do ' + datum(it.expires) : ''].filter(Boolean).join(' · ');
+  box.appendChild(el('div', 'pp-meta' + (it.expiring ? ' warn' : ''), meta + (it.expiring ? ' — brzy vyprší, obnov přihlášení' : '')));
+  if (it.source) box.appendChild(el('div', 'pp-meta', 'odkud: ' + it.source));
+  if (lim && lim.ok) {
+    box.appendChild(okno('5 h', lim.session));
+    box.appendChild(okno('týden', lim.week));
+    if (lim.week_opus) box.appendChild(okno('Opus', lim.week_opus));
+    if (lim.week_sonnet) box.appendChild(okno('Sonnet', lim.week_sonnet));
+  } else if (lim && lim.chyba) {
+    box.appendChild(el('div', 'pp-meta warn', lim.chyba));
+  } else {
+    box.appendChild(el('div', 'pp-meta', 'Limit se zjišťuje…'));
+  }
+  const ak = el('div', 'pp-akce');
+  if (!it.active) { const b = el('button', 'btn small primary', 'Přepnout na tohle'); b.onclick = () => akce('aktivovat', {id: it.id}); ak.appendChild(b); }
+  const u = el('button', 'btn small', 'Název a e-mail'); u.onclick = () => { upravuje = upravuje === it.id ? '' : it.id; if (posledni) kresli(posledni); }; ak.appendChild(u);
+  const o = el('button', 'btn small', 'Obnovit přihlášení');
+  o.title = 'Nový token pro tohle předplatné (stejné místo i název) — když brzy vyprší nebo přestal fungovat.';
+  o.hidden = bezi; o.onclick = () => { obnovuje = it.id; akce('prihlasit', {obnovit: it.id}); }; ak.appendChild(o);
+  const x = el('button', 'btn small danger', 'Odebrat');
+  x.onclick = () => { if (confirm('Odebrat předplatné „' + it.label + '“ z prostoru?')) akce('odebrat', {id: it.id}); };
+  ak.appendChild(x);
+  box.appendChild(ak);
+  if (upravuje === it.id) {
+    const f = el('div', 'pp-uprava');
+    const n = el('input'); n.value = it.label; n.placeholder = 'Název, třeba „Max — práce“';
+    const m = el('input'); m.type = 'email'; m.value = it.email || ''; m.placeholder = 'E-mail účtu Claude (jen pro přehled)';
+    const ul = el('button', 'btn small primary', 'Uložit');
+    ul.onclick = () => { upravuje = ''; akce('upravit', {id: it.id, nazev: n.value.trim() || it.label, email: m.value.trim()}); };
+    f.append(n, m, ul);
+    box.appendChild(f);
+  }
+  return box;
+}
+function kresliSpotrebu(sp) {
+  $('spotreba').hidden = !sp;
+  if (!sp) return;
+  const c = $('cisla'); c.textContent = '';
+  const dlazdice = (hodnota, popis) => { const d = el('div', 'cislo'); d.append(el('b', null, hodnota), el('span', null, popis)); c.appendChild(d); };
+  dlazdice(dolary(sp.tyden), '7 dní (odhad podle ceníku API)');
+  dlazdice(dolary(sp.dnes), 'dnes');
+  dlazdice(tisice(sp.tokenu), 'tokenů napsal Claude');
+  const pc = (sp.pocitac || {}).tyden;
+  if (pc) dlazdice(dolary(pc), 'z toho na počítači');
+  const lim = sp.limity || {};
+  const casti = [];
+  if (lim.usd) casti.push(lim.usd + ' $');
+  if (lim.tokeny) casti.push(tisice(lim.tokeny) + ' tokenů');
+  if (lim.pct) casti.push(lim.pct + ' % předplatného');
+  $('spotrebaPozn').textContent = casti.length ? 'Týdenní limit od správce: ' + casti.join(' · ') + (lim.stopka ? ' (se stopkou)' : '') + '.'
+    : 'Na předplatném se neplatí — čísla ukazují, kolik by to stálo přes API.';
+}
 function kresli(d) {
+  posledni = d;
   const u = d.ucet || {}, p = d.prihlaseni || {}, mode = (d.rezim || {}).mode;
   const [cls, txt] = REZIM[mode] || ['nic', mode || '?'];
   $('pill').className = 'pill ' + cls; $('rezim').textContent = txt;
@@ -753,8 +864,19 @@ function kresli(d) {
   if (pripojeno && (prave || p.state === 'done')) $('ok').hidden = false;
   if (!pripojeno) $('ok').hidden = true;
   chyba(p.state === 'error' ? p.error : '');
-  $('pripojit').hidden = pripojeno && !bezi;
+  const seznam = (d.rezim || {}).predplatna || [];
+  $('seznam').hidden = !seznam.length;
+  const pol = $('polozky'); pol.textContent = '';
+  for (const it of seznam) pol.appendChild(polozka(it, (d.limity || {})[it.id], bezi));
+  kresliSpotrebu(d.spotreba);
+  if (!bezi) obnovuje = '';
+  const obn = seznam.find((it) => it.id === obnovuje);
+  $('pripojitNadpis').textContent = obn ? 'Obnovit přihlášení: ' + obn.label
+    : seznam.length ? 'Přidat další předplatné Claude' : 'Připojit vlastní předplatné Claude';
+  $('prihlasit').textContent = seznam.length ? 'Přidat předplatné' : 'Připojit předplatné';
+  $('pripojit').hidden = false;
   $('odpojit').hidden = !pripojeno || bezi;
+  if (seznam.length > 1) $('odpojit').textContent = 'Odpojit všechna předplatná (zpět na firemní přístup)';
   $('prihlasit').hidden = bezi;
   $('k1').className = bezi ? 'hotovo' : 'on';
   $('k2').className = bezi && p.url ? 'on' : '';
@@ -767,7 +889,7 @@ function kresli(d) {
   clearTimeout(timer);
   if (bezi) timer = setTimeout(nacti, 2000);
 }
-async function nacti() { try { kresli(await gw('/gw/pristup/predplatne')); } catch (e) { chyba(e.message); } }
+async function nacti(obnovit) { try { kresli(await gw('/gw/pristup/predplatne' + (obnovit ? '?obnovit=1' : ''))); } catch (e) { chyba(e.message); } }
 async function akce(a, extra, btn) {
   if (Date.now() < zamek) return;
   const tl = [...document.querySelectorAll('button')]; tl.forEach((b) => b.disabled = true);
@@ -780,7 +902,8 @@ async function akce(a, extra, btn) {
   } catch (e) { chyba(e.message); }
   finally { tl.forEach((b) => b.disabled = false); }
 }
-$('prihlasit').onclick = () => akce('prihlasit');
+$('prihlasit').onclick = () => { obnovuje = ''; akce('prihlasit'); };
+$('limityZnovu').onclick = async () => { const b = $('limityZnovu'); b.disabled = true; await nacti(true); b.disabled = false; };
 $('poslat').onclick = () => { const k = $('kod').value.trim(); if (!k) return; akce('kod', {kod: k}); $('kod').value = ''; };
 $('kod').onkeydown = (e) => { if (e.key === 'Enter') $('poslat').click(); };
 $('zrusit').onclick = () => akce('zrusit');
@@ -3153,35 +3276,76 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             if akce not in pristup.PREDPLATNE_AKCE:
                 pristup.log(owner["id"], user["id"], "zamitnuto", akce_hosta=akce[:30])
                 return self._json({"error": "Tohle Správa předplatného nesmí."}, 403)
-            if akce == "odpojit":
-                # Stejné jako „Odpojit“ u vlastníka: zpátky na firemní přístup.
-                workspace.remove_predplatne(owner)
-                pristup.log(owner["id"], user["id"], "predplatne-odpojit")
-                self._preved_prihlaseni(owner)
-                self._owner_notice(owner, f"{jmeno} odpojil(a) vlastní předplatné — nové chaty "
-                                          "jedou zase přes firmu.")
-            else:
+            sid = str(form.get("id") or "")[:16]
+            nazev = lambda: next((it["label"] for it in workspace.predplatna_verejne(owner)[0]   # noqa: E731
+                                  if it["id"] == sid), "předplatné")
+            try:
+                if akce == "odpojit":
+                    # Stejné jako „Odpojit“ u vlastníka: zpátky na firemní přístup.
+                    workspace.remove_predplatne(owner)
+                    pristup.log(owner["id"], user["id"], "predplatne-odpojit")
+                    self._preved_prihlaseni(owner)
+                    self._owner_notice(owner, f"{jmeno} odpojil(a) vlastní předplatné — nové chaty "
+                                              "jedou zase přes firmu.")
+                elif akce == "aktivovat":
+                    n = nazev()
+                    if workspace.set_active_predplatne(owner, sid):
+                        self._preved_prihlaseni(owner)
+                        pristup.log(owner["id"], user["id"], "predplatne-prepnout", nazev=n)
+                        self._owner_notice(owner, f"{jmeno} přepnul(a) Clauda v tvém prostoru na „{n}“.")
+                elif akce == "upravit":
+                    if form.get("nazev") is not None:
+                        workspace.rename_predplatne(owner, sid, form.get("nazev"))
+                    if form.get("email") is not None:
+                        workspace.email_predplatne(owner, sid, form.get("email"))
+                    pristup.log(owner["id"], user["id"], "predplatne-upravit", nazev=nazev())
+                elif akce == "odebrat":
+                    n = nazev()
+                    if workspace.remove_predplatne(owner, sid):
+                        self._preved_prihlaseni(owner)
+                        pristup.log(owner["id"], user["id"], "predplatne-odebrat", nazev=n)
+                        self._owner_notice(owner, f"{jmeno} odebral(a) předplatné „{n}“ z tvého prostoru.")
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+            if akce in ("prihlasit", "kod", "zrusit"):
                 try:
                     hub = self.hubs.get(owner)
                 except RuntimeError as exc:
                     return self._json({"error": str(exc)}, 503)
                 action = {"prihlasit": "start", "kod": "kod", "zrusit": "zrusit"}[akce]
+                if akce == "prihlasit":
+                    # Nové předplatné, nebo obnovení vybraného (stejné místo i název).
+                    from . import predplatna
+                    obnovit = str(form.get("obnovit") or "")[:16]
+                    if obnovit and obnovit not in {it["id"] for it in workspace.predplatna_verejne(owner)[0]}:
+                        return self._json({"error": "Tohle předplatné už neexistuje — obnov stránku."}, 400)
+                    predplatna.cekej(owner, replace=obnovit, label=str(form.get("nazev") or "")[:80])
                 out = self._hub_call(hub, "predplatne-host",
                                      {"action": action, "code": str(form.get("kod") or "")[:500]})
                 pristup.log(owner["id"], user["id"], "predplatne-" + akce)
                 if out.get("error") and not out.get("state"):
                     return self._json({"error": out["error"]}, 502)
-        return self._json(self._predplatne_stav(owner, user, jmeno))
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        return self._json(self._predplatne_stav(owner, user, jmeno,
+                                                obnovit=(query.get("obnovit") or [""])[0] == "1"))
 
-    def _predplatne_stav(self, owner, user, jmeno):
+    def _predplatne_stav(self, owner, user, jmeno, obnovit=False):
+        from . import predplatna, spotreba
+
         def rezim():
-            # Host vidí jen režim, ne názvy a seznam předplatných vlastníka.
-            st = workspace.claude_state(owner)
-            for k in ("label", "predplatna", "aktivni"):
-                st.pop(k, None)
-            return st
-        out = {"vlastnik": owner.get("name") or owner["email"], "rezim": rezim(),
-               "prihlaseni": {"state": "idle", "url": "", "error": ""}, "ucet": {}}
+            # Vlastník pustil hosta spravovat předplatné — vidí všechna (bez tokenů).
+            return workspace.claude_state(owner)
+        out = {"vlastnik": owner.get("name") or owner["email"], "vlastnik_email": owner["email"],
+               "rezim": rezim(), "prihlaseni": {"state": "idle", "url": "", "error": ""}, "ucet": {}}
+        if out["rezim"].get("predplatna"):
+            try:
+                out.update(predplatna.limity(owner, cekat=4.0, obnovit=obnovit))
+            except Exception as exc:          # limity jsou bonus, přehled se nerozbije
+                _errlog("predplatne limity", exc)
+        try:
+            out["spotreba"] = spotreba.stopka_pro(self.accounts.list(), owner).get("radek")
+        except Exception as exc:
+            _errlog("predplatne spotreba", exc)
         proc = self.hubs.procs.get(owner["id"]) if self.hubs else None
         if proc and proc.alive():
             st = self._hub_call(proc, "predplatne-host", {"action": "stav"}, timeout=10)

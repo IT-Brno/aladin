@@ -460,7 +460,10 @@ def predplatna(user):
                 and OAUTH_TOKEN_RE.fullmatch(str(it.get("token") or ""))):
             clean.append({"id": it["id"], "token": it["token"], "created": int(it.get("created") or 0),
                           "label": str(it.get("label") or "")[:80],
-                          "source": str(it.get("source") or "")[:80]})
+                          "source": str(it.get("source") or "")[:80],
+                          # E-mail účtu Claude — z tokenu zjistit nejde (setup-token
+                          # nemá user:profile), zapíše ho člověk sám.
+                          "email": str(it.get("email") or "")[:120]})
     active = str(data.get("active") or "")
     if clean and active not in {it["id"] for it in clean}:
         active = clean[0]["id"]
@@ -588,12 +591,27 @@ def rename_predplatne(user, sid, label):
         _uloz_predplatna(user, items, active)
 
 
+def email_predplatne(user, sid, email):
+    """E-mail účtu Claude u předplatného (jen pro přehled; prázdný = smazat)."""
+    email = str(email or "").strip()[:120]
+    if email and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Tohle nevypadá jako e-mail.")
+    with _predplatne_zamek(user):
+        items, active = predplatna(user)
+        item = next((it for it in items if it["id"] == sid), None)
+        if not item:
+            raise ValueError("Tohle předplatné už neexistuje — obnov stránku.")
+        item["email"] = email
+        _uloz_predplatna(user, items, active)
+
+
 def predplatne_verejne(item, active=""):
     """Předplatné bez tokenu — tohle smí ven (prohlížeč, appka, výpis správce)."""
     created = int(item.get("created") or 0)
     expires = created + TOKEN_DAYS * 86400 if created else 0
     return {"id": item["id"], "label": item.get("label") or NAZEV_PREDPLATNEHO,
             "source": item.get("source") or "", "since": created, "expires": expires,
+            "email": item.get("email") or "",
             "expiring": bool(expires) and expires - time.time() < 30 * 86400,
             "active": item["id"] == active}
 

@@ -7259,7 +7259,18 @@ async function hlidejLimit() {
   bar.className = 'spotreba-pruh ' + (stav === 'stopka' ? 'nad stopka' : stav === 'jinde' ? 'blizko' : stav);
   bar.textContent = '';
   const t = document.createElement('span');
-  t.textContent = text;
+  // Kontakt na technika (e-mail, telefon) z hlášky o stopce jde rovnou kliknout.
+  const KONTAKT = /([^\s·,:;]+@[^\s·,:;]+\.[a-z]{2,})|(\+?\d[\d ]{7,}\d)/gi;
+  let posledni = 0;
+  for (const m of (stav === 'stopka' && STOPKA.technik ? text.matchAll(KONTAKT) : [])) {
+    t.append(text.slice(posledni, m.index));
+    const a = document.createElement('a');
+    a.textContent = m[0];
+    a.href = m[1] ? 'mailto:' + m[1] : 'tel:' + m[2].replace(/\s+/g, '');
+    t.appendChild(a);
+    posledni = m.index + m[0].length;
+  }
+  t.append(text.slice(posledni));
   const x = document.createElement('button');
   x.textContent = '×';
   x.title = stav === 'stopka' ? 'Skrýt (zprávy Claudovi se stejně nepošlou, dokud stopka platí)'

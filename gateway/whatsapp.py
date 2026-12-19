@@ -511,9 +511,11 @@ def rozhodni(slug, udalost):
     """Co udělat s příchozí zprávou. `udalost`:
 
         {"typ": "dm" | "skupina", "od": "<číslo odesílatele>", "skupina": "<jid>",
-         "text": "...", "oznacen": bool, "odpoved_botovi": bool, "zminen": bool}
+         "text": "...", "oznacen": bool, "odpoved_botovi": bool, "zminen": bool,
+         "navazuje": bool}
 
-    `oznacen` = skutečné @označení, `zminen` = jen jméno v textu („Aladine“, „AI“…).
+    `oznacen` = skutečné @označení, `zminen` = jen jméno v textu („Aladine“, „AI“…),
+    `navazuje` = zpráva přišla krátce po Aladinově odpovědi ve skupině.
 
     Vrací {"akce": ...}:
         ticho    — neodpovídat, nic neukládat
@@ -577,7 +579,10 @@ def rozhodni(slug, udalost):
     # Malá skupina (nanejvýš dva lidé + Aladin): čte každou zprávu a sám zváží,
     # jestli se hodí odpovědět (pozdrav, dobrou noc, díky) — jinak [[ticho]].
     mala = 1 <= len(udalost.get("clenove") or []) <= MALA_SKUPINA
-    if not (primo or udalost.get("zminen") or mala):
+    # Right after Aladin's own answer a reply often goes to him without his name
+    # („moc mluvíš“, „díky“, „a co termín?“) — he decides himself, like a mention.
+    navazuje = bool(udalost.get("navazuje"))
+    if not (primo or udalost.get("zminen") or mala or navazuje):
         return {"akce": "kontext"}
     if (cislo_firmy(slug) or {}).get("skupiny_jen_firma") and not clen and not host:
         return {"akce": "kontext"}
@@ -585,7 +590,8 @@ def rozhodni(slug, udalost):
         # Jen zmínka jménem nestojí za upozornění na limit; ve skupině by to rušilo.
         return {"akce": "limit"} if primo else {"akce": "kontext"}
     return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": not primo,
-            "mala": mala and not (primo or udalost.get("zminen"))}
+            "mala": mala and not (primo or udalost.get("zminen") or navazuje),
+            "navazuje": navazuje and not (primo or udalost.get("zminen"))}
 
 
 def pridal_bota(slug, jid, tel_pridavatele):

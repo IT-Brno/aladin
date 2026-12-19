@@ -2801,9 +2801,9 @@
       const wrap = el('div', 'acc-sec');
       wrap.appendChild(el('div', 'set-title', 'Přístup'));
       wrap.appendChild(el('div', 'set-note',
-        'Pusť do svého prostoru někoho z týmu — třeba aby ti nastavil předplatné —, nebo všechny ' +
-        'na serveru najednou. Přístup můžeš kdykoli odebrat, platí to hned. Do tvého prostoru se ' +
-        'přepnou v přepínači vlevo nahoře (vedle Osobní a firem).'));
+        'Pusť do svého prostoru někoho dalšího — vyber ho, nebo napiš e-mail jeho účtu (třeba aby ti ' +
+        'nastavil předplatné). Přístup můžeš kdykoli odebrat, platí to hned. Do tvého prostoru se ' +
+        'přepne v přepínači vlevo nahoře (vedle Osobní a firem).'));
       const list = el('div');
       const log = el('div');
       const gw = async (payload) => {
@@ -2844,7 +2844,9 @@
         vyjimka = d.vyjimka || null;
         const vsem = d.vsem || null;
         list.textContent = '';
-        list.appendChild(vsemBlok(vsem));
+        // Externí účet (z registrace) tým serveru nezná — „Všichni na serveru“ mu
+        // nenabízíme; jen když je zapnuté, ať ho jde zrušit.
+        if (!d.externi || vsem) list.appendChild(vsemBlok(vsem));
         if (!d.moje.length && !vsem) list.appendChild(el('div', 'set-note', 'Zatím sem nikdo jiný nesmí.'));
         if (d.moje.length && vsem) {
           list.appendChild(el('div', 'set-note',
@@ -2871,32 +2873,42 @@
           row.appendChild(del);
           list.appendChild(row);
         }
-        // Komu přístup dát: výběr z lidí na bráně (ne opisování e-mailu), pak typ přístupu.
+        // Komu přístup dát: výběr z lidí na bráně, nebo napsaný e-mail (externí lidi
+        // z registrace v seznamu nejsou — ani oni nevidí tým), pak typ přístupu.
         const uz = new Set(d.moje.map((g) => g.id));
         const volni = (d.lide || []).filter((c) => !uz.has(c.id));
         const add = el('div', 'set-row pristup-pridat');
-        if (!volni.length) {
-          add.appendChild(el('span', 'set-note', (d.lide || []).length
-            ? 'Všichni na serveru už mají vlastní přístup.' : 'Na serveru nejsou další účty.'));
-        } else {
-          const kdo = el('select', 'set-input');
+        let kdo = null;
+        if (volni.length) {
+          kdo = el('select', 'set-input');
           const prazdna = el('option', null, 'Vyber člověka…');
           prazdna.value = '';
           kdo.appendChild(prazdna);
           for (const c of volni) {
-            const o = el('option', null, (c.name || c.email) + (c.name ? ' · ' + c.email : ''));
+            const o = el('option', null, (c.name || c.email) + (c.name ? ' · ' + c.email : '') +
+                                         (c.externi ? ' · externí' : ''));
             o.value = c.email;
             kdo.appendChild(o);
           }
-          const sel = roleSelect('predplatne', !!vsem);
-          sel.title = 'Typ přístupu';
-          const btn = el('button', 'btn primary', 'Přidat');
-          btn.onclick = () => {
-            if (!kdo.value) return io.toast('Vyber člověka.');
-            run({akce: 'pridat', email: kdo.value, role: sel.value}, 'Přístup přidán.');
-          };
-          add.append(kdo, sel, btn);
         }
+        const mail = el('input', 'set-input');
+        mail.type = 'email';
+        mail.autocomplete = 'off';
+        mail.placeholder = volni.length ? 'nebo e-mail' : 'E-mail jeho účtu v Aladinovi';
+        mail.title = 'Účet na tomhle serveru (i externí z registrace). Kdo ho nemá, ať se nejdřív zaregistruje.';
+        if (kdo) kdo.onchange = () => { if (kdo.value) mail.value = ''; };
+        mail.oninput = () => { if (kdo && mail.value) kdo.value = ''; };
+        const sel = roleSelect('predplatne', !!vsem);
+        sel.title = 'Typ přístupu';
+        const btn = el('button', 'btn primary', 'Přidat');
+        btn.onclick = () => {
+          const email = (mail.value || '').trim() || (kdo && kdo.value) || '';
+          if (!email) return io.toast(kdo ? 'Vyber člověka, nebo napiš jeho e-mail.' : 'Napiš e-mail jeho účtu.');
+          run({akce: 'pridat', email, role: sel.value}, 'Přístup přidán.');
+        };
+        mail.onkeydown = (ev) => { if (ev.key === 'Enter') btn.click(); };
+        if (kdo) add.appendChild(kdo);
+        add.append(mail, sel, btn);
         list.appendChild(add);
         log.textContent = '';
         if (d.zaznam && d.zaznam.length) {
