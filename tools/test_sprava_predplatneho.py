@@ -64,6 +64,7 @@ class SpravaPredplatneho(unittest.TestCase):
         self.a.add("tom@seznam.cz", "heslo-heslo-1", name="Tom", verejny=True)
         self.a.add("jura@firma.cz", "heslo-heslo-2", name="Jura", role="admin")
         self.tom, self.jura = self.a.get("tom@seznam.cz"), self.a.get("jura@firma.cz")
+        workspace.remove_predplatne(self.tom)          # same account id in every test
         self.s1 = workspace.save_predplatne(self.tom, TOK1, "appka", label="Pro — doma")
         self.s2 = workspace.save_predplatne(self.tom, TOK2, "appka", label="Max — práce")
         lim = {self.s1: {"ok": True, "session": {"pct": 12, "resets": ""}, "week": {"pct": 40, "resets": ""}}}
@@ -95,10 +96,31 @@ class SpravaPredplatneho(unittest.TestCase):
         self.assertEqual((p["label"], p["email"]), ("Pro — Tom", "tom@gmail.com"))
         _, (code, d) = self.call({"akce": "upravit", "id": self.s1, "email": "neni-email"})
         self.assertEqual(code, 400)
+        _, (code, d) = self.call({"akce": "upravit", "id": self.s1, "tarif": "max20"})
+        p = next(x for x in d["rezim"]["predplatna"] if x["id"] == self.s1)
+        self.assertEqual((p["tarif"], p["tarif_nazev"], p["email"]), ("max20", "Max 20×", "tom@gmail.com"))
+        _, (code, d) = self.call({"akce": "upravit", "id": self.s1, "tarif": "ultra"})
+        self.assertEqual(code, 400)
         h, (code, d) = self.call({"akce": "odebrat", "id": self.s2})
         self.assertEqual([p["id"] for p in d["rezim"]["predplatna"]], [self.s1])
         self.assertIn("Max — práce", h.notices[0])
         self.assertIn("predplatne-odebrat", [e["akce"] for e in pristup.read_log(self.tom["id"], 50)])
+
+    def test_email_a_tarif_pri_pripojeni(self):
+        # what the guest typed before signing in lands on the new subscription
+        predplatna.cekej(self.tom, label="Max — Renata", email="renata@seznam.cz", tarif="max5")
+        meta = predplatna.vyzvedni_meta(self.tom)
+        sid = workspace.save_predplatne(self.tom, "sk-ant-oat01-" + "c" * 90, "v prostoru", label=meta["label"],
+                                        replace=meta["replace"], email=meta["email"], tarif=meta["tarif"])
+        p = next(x for x in workspace.predplatna_verejne(self.tom)[0] if x["id"] == sid)
+        self.assertEqual((p["label"], p["email"], p["tarif_nazev"]), ("Max — Renata", "renata@seznam.cz", "Max 5×"))
+        # a bad e-mail never throws away a valid token
+        sid2 = workspace.save_predplatne(self.tom, "sk-ant-oat01-" + "d" * 90, "x", email="spatne", tarif="nic")
+        p = next(x for x in workspace.predplatna_verejne(self.tom)[0] if x["id"] == sid2)
+        self.assertEqual((p["email"], p["tarif"]), ("", ""))
+        # signing in with a bad e-mail is refused up front
+        _, (code, d) = self.call({"akce": "prihlasit", "email": "spatne"})
+        self.assertEqual(code, 400)
 
     def test_bez_pristupu_nic(self):
         _, (code, d) = self.call(role=None)

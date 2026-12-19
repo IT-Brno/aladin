@@ -333,6 +333,8 @@
               <button class="composer-chip" data-act="slash" id="welcome-prompt-slash" hidden>/ příkazy</button>
               <button class="composer-chip" data-act="model" id="welcome-prompt-model" title="Model pro nový chat" hidden><span class="val"></span></button>
               <button class="composer-chip" data-act="mode" id="welcome-prompt-mode"><span class="val"></span></button>
+              <!-- Jediný čip v řadě: všechno ostatní (kde chat poběží, model, režim…) je v nabídce. -->
+              <button class="composer-chip composer-moznosti" data-act="moznosti" id="welcome-prompt-opts" title="Možnosti: kde chat poběží, model, režim…"><svg class="ico"><use href="#i-gear"/></svg><span class="lbl">Možnosti</span> ▾</button>
             </div>
             <span class="spacer"></span>
             <button id="welcome-prompt-mic" class="composer-mic" title="Diktovat česky — klikni, mluv, klikni znovu" aria-label="Diktovat" hidden><svg class="ico"><use href="#i-mic"/></svg></button>

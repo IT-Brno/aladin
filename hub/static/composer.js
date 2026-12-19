@@ -785,8 +785,11 @@
           <button class="composer-chip" data-act="agent"
                   title="Čím tenhle tab jede. Přepnout se dá jen novým tabem — agent běží jako vlastní program.">
             <span class="composer-dot"></span><span class="val"></span> ▾</button>
-          <button class="composer-chip" data-act="model"
-                  title="Model a effort">${icon('i-star')}<span class="val"></span> ▾</button>
+          <!-- Možnosti: kde chat běží, model a effort, režim, kontext, historie,
+               příkazy — všechno v jedné nabídce (na počítači i na telefonu).
+               Model se drží ve .val jen pro nabídku, v poli ho nevidět. -->
+          <button class="composer-chip composer-moznosti" data-act="model"
+                  title="Možnosti: kde chat běží, model a effort, režim…">${icon('i-gear')}<span class="lbl">Možnosti</span><span class="val" hidden></span> ▾</button>
           <button class="composer-chip" data-act="slash">/ příkazy</button>
           <button class="composer-chip" data-act="history"
                   title="Dřívější zadání. Co je napsané v poli, tím se seznam rovnou filtruje.">${icon('i-refresh')} Historie</button>
@@ -1535,6 +1538,8 @@
       modelChip.textContent = AG.models.length
         ? (auto ? 'Auto · ' : '') + shownModel() + (effort ? ' · ' + (EFFORT_JMENO[effort] || effort) : '')
         : (AG.modelCmd || '').replace('{model}', '').trim();
+      modelBtn.title = 'Možnosti: kde chat běží, model a effort, režim…' +
+        (modelChip.textContent ? '\nTeď: ' + modelChip.textContent : '');
     }
 
     // Hlavička je v prvních řádcích — hledá se jen chvíli po startu tabu.
@@ -3038,10 +3043,17 @@
     function optsMenu(kotva) {
       syncLevel();
       readMode();
-      // Na počítači je místo s kontextem pod polem — v nabídce by byly dvakrát.
-      const pocitac = window.matchMedia(POP_MQ).matches;
       const ev = {currentTarget: kotva};
       const items = [];
+      // Kde chat běží (Počítač / server, osobní / firma / cizí prostor) — nahoře.
+      const misto = root.querySelector('[data-act=misto]');
+      if (misto && !misto.hidden && misto.onclick) {
+        // Výběr místa je nabídka hubu (hub.js); showMenu ji dá do panelu.
+        items.push({icon: 'i-globe', label: 'Kde chat běží',
+                    value: (misto.querySelector('.val') || misto).textContent.trim(), more: true,
+                    run: () => misto.onclick({currentTarget: kotva,
+                      preventDefault() {}, stopPropagation() {}})});
+      }
       if (AG.models.length || AG.modelCmd) {
         items.push({icon: 'i-star', label: 'Model a effort', value: modelChip.textContent, more: true,
                     run: () => modelMenu(ev)});
@@ -3060,17 +3072,9 @@
         items.push({icon: 'i-terminal', label: 'Agent', value: AG.label, more: true,
                     run: () => agentMenu(ev)});
       }
-      if (!pocitac && !ctxBtn.hidden) {
+      if (!ctxBtn.hidden) {
         items.push({icon: 'i-chart', label: 'Kontext', value: ctxBtn.textContent.replace(/^Kontext:\s*/, ''),
                     more: true, run: () => ctxBtn.onclick(ev)});
-      }
-      const misto = root.querySelector('[data-act=misto]');
-      if (!pocitac && misto && !misto.hidden && misto.onclick) {
-        // Výběr místa je nabídka hubu (hub.js); showMenu ji dá do panelu.
-        items.push({icon: 'i-globe', label: 'Kde chat běží',
-                    value: (misto.querySelector('.val') || misto).textContent.trim(), more: true,
-                    run: () => misto.onclick({currentTarget: plusBtn,
-                      preventDefault() {}, stopPropagation() {}})});
       }
       sheetOpen('', items, kotva);
     }

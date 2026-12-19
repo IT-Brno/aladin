@@ -139,7 +139,9 @@
           'lokal'  = Claude Code na tomhle počítači (id '' = běžné přihlášení). */
   function zeServeru(st) {
     st = st || {};
-    return {kde: 'server', items: (st.predplatna || []).map((p) => Object.assign({}, p)),
+    // E-mail a tarif účtu zadává člověk (z tokenu je nezjistí ani Claude Code).
+    return {kde: 'server', items: (st.predplatna || []).map((p) => Object.assign(
+              {sub: [p.tarif_nazev, p.email].filter(Boolean).join(' · ')}, p)),
             limity: st.limity || {}, pocita: !!st.limity_pocita, raw: st};
   }
 

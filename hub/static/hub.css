@@ -5626,7 +5626,7 @@ html[data-pole-skryto~="kontext"] .composer-ctx,
 html[data-pole-skryto~="historie"] .composer-chip[data-act=history],
 html[data-pole-skryto~="priloha"] .composer-chip[data-act=file],
 html[data-pole-skryto~="slash"] .composer-chip[data-act=slash],
-html[data-pole-skryto~="model"] .composer-chip[data-act=model],
+
 html[data-pole-skryto~="rezim"] .composer-chip[data-act=mode],
 html[data-pole-skryto~="mic"] .composer-mic { display: none !important; }
 
@@ -6371,23 +6371,28 @@ select.set-input { min-width: 9.5rem; width: auto; max-width: 100%; }
 .composer-plus:hover, .composer-plus:active { background: var(--card-hover); }
 /* V poli zůstává jen model; příloha, historie, režim, příkazy a agent jsou
    pod „+“. Místo a kontext jsou na počítači pod polem. */
-.composer-tools > .composer-chip:not([data-act=model]):not([data-act=misto]) { display: none; }
+.composer-tools > .composer-chip:not([data-act=model]):not([data-act=misto]):not([data-act=moznosti]) { display: none; }
 .composer .composer-tools {
   justify-content: flex-end;
   -webkit-mask-image: none; mask-image: none; padding-right: 0;
 }
 .welcome-prompt-bar .composer-tools > [data-act=model] { margin-left: auto; }
-.composer-under { display: flex; align-items: center; gap: 4px; padding: 4px 2px 0; }
-.composer-under:not(:has(> :not([hidden]))) { display: none; }
+/* Místo a kontext jsou v Možnostech (composer.js, optsMenu) — pod polem nejsou. */
+.composer-under { display: none !important; }
+/* Motivy (claude) dávají čipu s modelem font-size 0 a ukazují jen .val —
+   u Možností se má ukázat popisek, ne model. */
+html body .composer-chip.composer-moznosti { color: var(--fg-bright); font-size: 13px; gap: 6px; flex: none; }
+html body .composer-chip.composer-moznosti .ico { width: 14px; height: 14px; }
+html body .composer-chip.composer-moznosti .lbl { font-size: 13px; }
+/* Úvod: v řadě jen Možnosti, ostatní čipy jsou zdroj dat pro nabídku (hub.js). */
+.welcome-prompt-bar .composer-tools > .composer-chip:not(#welcome-prompt-opts) { display: none !important; }
 .composer:not(.on) .composer-under { display: none; }
 .composer-under .composer-chip { font-size: 11.5px; }
 @media (max-width: 520px) {
   .composer-under { display: none !important; }
-  /* Na telefonu je v řadě jen „+“, při psaní čip s modelem a effortem, mikrofon, hovor a odeslat. */
-  .composer-tools { display: none; }
-  .composer.typing .composer-tools, .welcome-prompt.typing .composer-tools { display: flex; flex: 0 1 auto; min-width: 0; margin-right: 2px; }
-  .composer.typing .composer-tools > .composer-chip.composer-misto, .welcome-prompt.typing .composer-tools > .composer-chip.composer-misto { display: none; }
-  .composer.typing .composer-tools > [data-act=model], .welcome-prompt.typing .composer-tools > [data-act=model] { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Na telefonu je v řadě „+“, Možnosti, mikrofon, hovor a odeslat. */
+  .composer-tools, .welcome-prompt .composer-tools { display: flex; flex: 0 1 auto; min-width: 0; margin-right: 2px; }
+  .composer-tools > .composer-chip.composer-misto { display: none; }
   .composer-bar { gap: 6px; }
   .composer-plus { width: 36px; height: 36px; font-size: 19px; margin-right: auto; }
 }

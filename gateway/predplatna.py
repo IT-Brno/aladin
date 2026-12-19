@@ -65,11 +65,13 @@ def limity(user, cekat=0.0, obnovit=False):
     return {"limity": out, "limity_pocita": pocita}
 
 
-def cekej(user, replace="", label=""):
-    """Prostor začal přihlášení (`claude setup-token`) — k čemu token bude."""
+def cekej(user, replace="", label="", email="", tarif=""):
+    """Prostor začal přihlášení (`claude setup-token`) — k čemu token bude
+    (a e-mail a tarif účtu, které z tokenu zjistit nejde)."""
     with _lock:
         _cekajici[user["id"]] = {"replace": str(replace or "")[:16],
-                                 "label": str(label or "")[:80], "t": time.time()}
+                                 "label": str(label or "")[:80], "email": str(email or "")[:120],
+                                 "tarif": str(tarif or "")[:16], "t": time.time()}
 
 
 def zrus(user):
@@ -83,4 +85,5 @@ def vyzvedni_meta(user):
         meta = _cekajici.pop(user["id"], None) or {}
     if meta and time.time() - meta.get("t", 0) > CEKANI:
         meta = {}
-    return {"replace": meta.get("replace", ""), "label": meta.get("label", "")}
+    return {"replace": meta.get("replace", ""), "label": meta.get("label", ""),
+            "email": meta.get("email", ""), "tarif": meta.get("tarif", "")}

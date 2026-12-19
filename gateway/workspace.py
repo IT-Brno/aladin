@@ -463,7 +463,8 @@ def predplatna(user):
                           "source": str(it.get("source") or "")[:80],
                           # E-mail účtu Claude — z tokenu zjistit nejde (setup-token
                           # nemá user:profile), zapíše ho člověk sám.
-                          "email": str(it.get("email") or "")[:120]})
+                          "email": str(it.get("email") or "")[:120],
+                          "tarif": it.get("tarif") if it.get("tarif") in TARIFY else ""})
     active = str(data.get("active") or "")
     if clean and active not in {it["id"] for it in clean}:
         active = clean[0]["id"]
@@ -512,7 +513,19 @@ def _volny_nazev(items):
     return f"{NAZEV_PREDPLATNEHO} {n}"
 
 
-def save_predplatne(user, token, source="", label="", replace="", activate=True):
+# Tarif předplatného — stejně jako e-mail ho z setup-tokenu nezjistí nikdo
+# (ani Claude Code v prostoru), vybere ho člověk při připojení.
+TARIFY = {"pro": "Pro", "max5": "Max 5×", "max20": "Max 20×", "team": "Team", "enterprise": "Enterprise"}
+
+
+def _email_ok(email):
+    email = str(email or "").strip()[:120]
+    if email and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Tohle nevypadá jako e-mail.")
+    return email
+
+
+def save_predplatne(user, token, source="", label="", replace="", activate=True, email="", tarif=""):
     """Přidá předplatné (nebo obnoví token u `replace`) a vrátí jeho id.
 
     Nové se rovnou zapne — kdo právě klikl na Authorize, chce na něm jet.
@@ -523,6 +536,11 @@ def save_predplatne(user, token, source="", label="", replace="", activate=True)
         raise ValueError("Tohle nevypadá jako token předplatného Claude (sk-ant-oat01-…).")
     label = re.sub(r"\s+", " ", str(label or "")).strip()[:80]
     source = str(source or "").strip()[:80]
+    try:
+        email = _email_ok(email)
+    except ValueError:
+        email = ""                       # špatný e-mail nesmí zahodit platný token
+    tarif = tarif if tarif in TARIFY else ""
     with _predplatne_zamek(user):
         items, active = predplatna(user)
         same = next((it for it in items if it["token"] == token), None)
@@ -544,6 +562,11 @@ def save_predplatne(user, token, source="", label="", replace="", activate=True)
             sid = secrets.token_hex(4)
             items.append({"id": sid, "token": token, "created": int(time.time()),
                           "label": label or _volny_nazev(items), "source": source})
+        item = next(it for it in items if it["id"] == sid)
+        if email:
+            item["email"] = email
+        if tarif:
+            item["tarif"] = tarif
         if activate or not active:
             active = sid
         _uloz_predplatna(user, items, active)
@@ -591,18 +614,27 @@ def rename_predplatne(user, sid, label):
         _uloz_predplatna(user, items, active)
 
 
-def email_predplatne(user, sid, email):
-    """E-mail účtu Claude u předplatného (jen pro přehled; prázdný = smazat)."""
-    email = str(email or "").strip()[:120]
-    if email and not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", email):
-        raise ValueError("Tohle nevypadá jako e-mail.")
+def udaje_predplatne(user, sid, email=None, tarif=None):
+    """E-mail účtu Claude a tarif u předplatného (jen pro přehled).
+    None = neměnit, prázdný řetězec = smazat."""
+    if email is not None:
+        email = _email_ok(email)
+    if tarif is not None and tarif not in TARIFY and tarif != "":
+        raise ValueError("Neznámý tarif.")
     with _predplatne_zamek(user):
         items, active = predplatna(user)
         item = next((it for it in items if it["id"] == sid), None)
         if not item:
             raise ValueError("Tohle předplatné už neexistuje — obnov stránku.")
-        item["email"] = email
+        if email is not None:
+            item["email"] = email
+        if tarif is not None:
+            item["tarif"] = tarif
         _uloz_predplatna(user, items, active)
+
+
+def email_predplatne(user, sid, email):
+    udaje_predplatne(user, sid, email=email)
 
 
 def predplatne_verejne(item, active=""):
@@ -611,7 +643,8 @@ def predplatne_verejne(item, active=""):
     expires = created + TOKEN_DAYS * 86400 if created else 0
     return {"id": item["id"], "label": item.get("label") or NAZEV_PREDPLATNEHO,
             "source": item.get("source") or "", "since": created, "expires": expires,
-            "email": item.get("email") or "",
+            "email": item.get("email") or "", "tarif": item.get("tarif") or "",
+            "tarif_nazev": TARIFY.get(item.get("tarif") or "", ""),
             "expiring": bool(expires) and expires - time.time() < 30 * 86400,
             "active": item["id"] == active}
 
