@@ -2460,11 +2460,20 @@
       /* Spravovat účet člena: odemknout přihlášení, vynulovat ověření v telefonu,
          odkaz na nové heslo, zablokovat. Brána: /gw/tym akce odemknout / overeni /
          heslo-odkaz / blokovat (gateway/tym.py). */
+      let otevrenyClen = null;
       function spravovat(c, row) {
         const panel = el('div', 'clen-sprava');
-        panel.hidden = true;
-        const prepinac = el('button', 'btn ghost', 'Spravovat');
-        prepinac.onclick = () => { panel.hidden = !panel.hidden; prepinac.classList.toggle('on', !panel.hidden); };
+        // Stays open across nacti() (every action reloads the list).
+        panel.hidden = otevrenyClen !== c.id;
+        const prepinac = el('button', 'btn ghost' + (panel.hidden ? '' : ' on'), 'Spravovat');
+        prepinac.onclick = () => {
+          panel.hidden = !panel.hidden;
+          otevrenyClen = panel.hidden ? null : c.id;
+          prepinac.classList.toggle('on', !panel.hidden);
+          prepinac.setAttribute('aria-expanded', String(!panel.hidden));
+          // The opened panel may sit below the fold of the settings pane.
+          if (!panel.hidden) panel.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+        };
         row.appendChild(prepinac);
         const kdo = c.name || c.email;
         const akce = async (btn, payload, hotovo) => {

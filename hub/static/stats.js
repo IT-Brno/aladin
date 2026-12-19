@@ -334,12 +334,52 @@
 
     const tymBox = el('div', 'st-tym');
     body.appendChild(tymBox);
-    kresliTym(tymBox);
+    // Server admin: other people live in their own tab (Ostatní), as cards.
+    if (!spravce()) kresliTym(tymBox);
 
     const foot = el('div', 'set-note',
       'Počítáno z ~/.claude — tokeny z přepisů sezení, zprávy z historie. ' +
       (data.rescanned ? `Nově přečteno ${data.rescanned} souborů.` : 'Z mezipaměti.'));
     body.appendChild(foot);
+    if (spravce()) zalozky(body);
+  }
+
+  /* ── Moje × Ostatní (jen správce na serveru) ───────────────────────────
+     Moje = vlastní statistiky jako dřív; Ostatní = každý člověk na serveru
+     ve vlastní kartě se vším, co o něm brána ví. */
+  let zalozka = 'moje';
+  const spravce = () => {
+    const u = io && io.state && io.state.config && io.state.config.gateway_user;
+    return !!(u && u.role === 'admin');
+  };
+  function zalozky(body) {
+    const moje = el('div', 'st-zalozka');
+    while (body.firstChild) moje.appendChild(body.firstChild);
+    const ostatni = el('div', 'st-zalozka');
+    const lista = el('div', 'st-prepinac');
+    lista.setAttribute('role', 'tablist');
+    const tlacitka = {};
+    let nakresleno = false;
+    const ukaz = (k) => {
+      zalozka = k;
+      moje.hidden = k !== 'moje';
+      ostatni.hidden = k !== 'ostatni';
+      for (const [kk, b] of Object.entries(tlacitka)) {
+        b.classList.toggle('on', kk === k);
+        b.setAttribute('aria-selected', String(kk === k));
+      }
+      if (k === 'ostatni' && !nakresleno) { nakresleno = true; kresliTym(ostatni); }
+    };
+    for (const [k, t] of [['moje', 'Moje'], ['ostatni', 'Ostatní']]) {
+      const b = el('button', 'st-prepinac-btn', t);
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.onclick = () => ukaz(k);
+      tlacitka[k] = b;
+      lista.appendChild(b);
+    }
+    body.append(lista, moje, ostatni);
+    ukaz(zalozka);
   }
 
   /* ── tým: spotřeba po lidech a týdenní limity ────────────────────────────
@@ -541,6 +581,7 @@
       if (!root) return;
     }
     const ucet = (r) => ucty[(r.email || '').toLowerCase()] || null;
+    if (admin) { kartyLidi(box, d, lide, ucet, ucData, pr, prekresli); return; }
     const skupiny = admin
       ? [['Interní', lide.filter((r) => !(ucet(r) || {}).verejny)],
          ['Externí — z veřejné registrace', lide.filter((r) => (ucet(r) || {}).verejny)]]
@@ -678,6 +719,222 @@
     }
   }
 
+  /* ── Ostatní: karta pro každého člověka (jen správce) ─────────────────
+     Všechno, co brána o člověku ví: spotřeba po dnech, limit předplatného
+     (5 h a týden), z čeho se počítá, sezení, projekty, modely, zařízení,
+     účet a přihlášení. Pod tím limit a přístupy k úpravě rovnou v kartě. */
+  const REZIM = {predplatne: 'vlastní předplatné', ucet: 'přihlášení v prostoru', api: 'klíč API', zadne: 'Claude nepřipojený'};
+  const model = (m) => {
+    const c = String(m || '').replace(/^claude-/, '').replace(/-\d{8}$/, '').split('-');
+    if (!c[0]) return '?';
+    return c[0][0].toUpperCase() + c[0].slice(1) + (c.length > 1 ? ' ' + c.slice(1).join('.') : '');
+  };
+  const kdyCas = (t) => t ? new Date(t * 1000).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric',
+    hour: '2-digit', minute: '2-digit'}) : 'nikdy';
+  function poslednich7(r) {
+    const mapa = {};
+    for (const x of r.dny || []) mapa[x.den] = x.cost || 0;
+    const out = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.now() - i * 864e5);
+      const k = d.toISOString().slice(0, 10);
+      out.push({value: mapa[k] || 0, label: k, full: k, tick: DNY[(d.getDay() + 6) % 7]});
+    }
+    return out;
+  }
+
+  function kartyLidi(box, d, lide, ucet, ucData, pr, prekresli) {
+    const ja = (((io.state.config || {}).gateway_user || {}).email || (ucData && ucData.ja) || '').toLowerCase();
+    const ostatni = lide.filter((r) => (r.email || '').toLowerCase() !== ja);
+    box.textContent = '';
+    const s = section('Ostatní na serveru',
+      'Každý má svou kartu. Cena je odhad podle ceníku API (server i počítač na stejném předplatném); ' +
+      'na předplatném se neplatí. ' + (d.stari != null && d.stari > 90 ? 'Stav před ' + Math.round(d.stari / 60) + ' min.' : ''));
+    if (!ostatni.length) {
+      s.appendChild(el('div', 'set-note', 'Na serveru zatím nikdo další není.'));
+      box.appendChild(s);
+      return;
+    }
+    // Souhrn nahoře.
+    const tiles = el('div', 'st-tiles st-souhrn');
+    const celkem = ostatni.reduce((a, r) => a + (r.tyden || 0), 0);
+    const aktivni = ostatni.filter((r) => (r.tyden || 0) > 0).length;
+    tiles.appendChild(tile(String(ostatni.length), tvar(ostatni.length, 'člověk', 'lidé', 'lidí'),
+      aktivni + ' ' + tvar(aktivni, 'pracoval', 'pracovali', 'pracovalo') + ' za 7 dní'));
+    tiles.appendChild(tile(dolary(celkem), 'za 7 dní', 'dnes ' + dolary(ostatni.reduce((a, r) => a + (r.dnes || 0), 0))));
+    const nad = ostatni.filter((r) => r.stav === 'nad' || r.stopka).length;
+    tiles.appendChild(tile(String(nad), 'nad limitem', ostatni.filter((r) => r.stav === 'blizko').length + ' blízko'));
+    if (ucData && ucData.lide) {
+      const novych = ucData.lide.filter((x) => x.created > ucData.ted - 7 * 86400).length;
+      tiles.appendChild(tile(String(novych), 'nových účtů', 'za 7 dní · ' + ucData.lide.filter((x) => x.verejny).length + ' externích'));
+    }
+    s.appendChild(tiles);
+    let hledat = null;
+    if (ostatni.length > 6) {
+      hledat = el('input', 'set-input st-lide-hledat');
+      hledat.type = 'search';
+      hledat.placeholder = 'Hledat člověka…';
+      s.appendChild(hledat);
+    }
+    const skupiny = [['Interní', ostatni.filter((r) => !(ucet(r) || {}).verejny)],
+                     ['Externí — z veřejné registrace', ostatni.filter((r) => (ucet(r) || {}).verejny)]];
+    const karty = [];
+    for (const [nazev, clenove] of skupiny) {
+      if (!clenove.length) continue;
+      s.appendChild(el('div', 'st-tym-skupina', nazev + ' · ' + clenove.length));
+      const grid = el('div', 'st-lide');
+      for (const r of clenove) {
+        const k = kartaCloveka(r, ucet(r), pr, ucData, lide, prekresli);
+        karty.push([k, ((r.name || '') + ' ' + r.email).toLowerCase()]);
+        grid.appendChild(k);
+      }
+      s.appendChild(grid);
+    }
+    if (hledat) {
+      hledat.oninput = () => {
+        const q = hledat.value.trim().toLowerCase();
+        for (const [k, t] of karty) k.hidden = !!q && !t.includes(q);
+      };
+    }
+    box.appendChild(s);
+  }
+
+  function kartaCloveka(r, u, pr, ucData, lide, prekresli) {
+    const k = el('div', 'st-clovek' + (r.stopka || r.stav === 'nad' ? ' nad' : r.stav === 'blizko' ? ' blizko' : '') +
+                        (u && u.disabled ? ' blokovany' : ''));
+    // Hlavička: kdo, štítky.
+    const hlava = el('div', 'st-clovek-hlava');
+    const jm = r.name || (u && u.name) || r.email;
+    const ini = jm.split(/[\s.@]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+    hlava.appendChild(el('span', 'acc-avatar st-clovek-avatar', ini || '?'));
+    const id = el('div', 'st-clovek-id');
+    id.appendChild(el('strong', null, jm));
+    if (jm !== r.email) id.appendChild(el('small', null, r.email));
+    hlava.appendChild(id);
+    const stitky = el('div', 'st-clovek-stitky');
+    const stitek = (t, c, title) => { const x = el('span', 'st-stitek' + (c ? ' ' + c : ''), t); if (title) x.title = title; stitky.appendChild(x); };
+    if (u) stitek(u.verejny ? 'externí' : u.role === 'admin' ? 'správce' : 'interní');
+    if (u && u.disabled) stitek('zablokovaný', 'cervena');
+    if (r.stopka) stitek('stopka', 'cervena', 'Nové zprávy Claudovi neodejdou' + (r.stopka.do ? ' — uvolní se ' + kdyText(r.stopka.do) : '') + '.');
+    else if (r.stav === 'nad') stitek('nad limitem', 'cervena');
+    else if (r.stav === 'blizko') stitek('blízko limitu', 'zluta');
+    if (r.vyjimka) stitek('výjimka', '', 'Povoleno do ' + kdyText(r.vyjimka.do));
+    hlava.appendChild(stitky);
+    k.appendChild(hlava);
+
+    // Čísla.
+    const cisla = el('div', 'st-clovek-cisla');
+    const cislo_ = (v, popis, title) => {
+      const b = el('div', 'st-clovek-cislo');
+      b.append(el('b', null, v), el('span', null, popis));
+      if (title) b.title = title;
+      cisla.appendChild(b);
+    };
+    cislo_(dolary(r.tyden || 0), '7 dní', rozpad(r));
+    cislo_(dolary(r.dnes || 0), 'dnes');
+    cislo_(cislo(r.tokenu || 0), 'tokenů', 'Napsané tokeny (výstup Clauda) za 7 dní');
+    cislo_(Math.round((r.podil || 0) * 100) + ' %', 'podíl týmu');
+    k.appendChild(cisla);
+
+    // Limit předplatného.
+    const p = r.plan;
+    const predpl = el('div', 'st-clovek-blok');
+    predpl.appendChild(el('div', 'st-clovek-nadpis', 'Předplatné · ' + (REZIM[r.rezim] || r.rezim || '—')));
+    if (p && p.ok) {
+      if (p.session) predpl.appendChild(planRadek('5 hodin', p.session, true));
+      if (p.week) predpl.appendChild(planRadek('Týden', p.week, true));
+      if (p.week_opus) predpl.appendChild(planRadek('Týden — Opus', p.week_opus, true));
+      if (p.stare) predpl.appendChild(el('div', 'set-note', 'Poslední známý stav.'));
+    } else {
+      const pc = r.procenta || {};
+      predpl.appendChild(el('div', 'set-note', (pc.pct != null ? 'Týden ' + Math.round(pc.pct) + ' %. ' : '') + pctZdroj(pc)));
+    }
+    k.appendChild(predpl);
+
+    // Spotřeba po dnech.
+    const graf = el('div', 'st-clovek-blok');
+    graf.appendChild(el('div', 'st-clovek-nadpis', 'Posledních 7 dní'));
+    graf.appendChild(bars(poslednich7(r), {unit: ' $'}));
+    graf.appendChild(el('div', 'set-note', rozpad(r)));
+    k.appendChild(graf);
+
+    // Co dělal.
+    const a = r.aktivita || {};
+    const info = el('div', 'st-clovek-blok st-clovek-info');
+    const radek = (popis, obsah) => {
+      const row = el('div', 'st-osoba-radek');
+      row.appendChild(el('span', 'st-osoba-popis', popis));
+      const v = el('span', 'st-osoba-hodnota');
+      for (const o of [].concat(obsah)) if (o) v.appendChild(typeof o === 'string' ? document.createTextNode(o) : o);
+      row.appendChild(v);
+      info.appendChild(row);
+    };
+    if (r.aktivita) {
+      radek('Na serveru', !a.sezeni ? 'za 7 dní bez práce s Claudem'
+        : `${a.sezeni} sezení · ${cislo(a.odpovedi || 0)} odpovědí Clauda` +
+          (a.posledni ? ' · naposledy ' + kdyCas(Date.parse(a.posledni) / 1000) : ''));
+      if ((a.projekty || []).length) {
+        radek('Projekty', a.projekty.map((x) => {
+          const c = el('span', 'st-osoba-chip', x.nazev + ' · ' + dolary(x.cena));
+          c.title = x.sezeni + ' ' + tvar(x.sezeni, 'sezení', 'sezení', 'sezení');
+          return c;
+        }));
+      }
+      if ((a.modely || []).length) {
+        radek('Modely', a.modely.map((x) => el('span', 'st-osoba-chip ztlumeny', model(x.nazev) + ' · ' + cislo(x.odpovedi))));
+      }
+    }
+    const zar = ((r.pocitac || {}).zarizeni || []);
+    if (zar.length) {
+      radek('Počítače', zar.map((z) => {
+        const c = el('span', 'st-osoba-chip' + (z.stejne ? '' : ' ztlumeny'), z.nazev + ' · ' + kdyCas(z.cas));
+        c.title = z.stejne ? 'Na stejném předplatném — počítá se do limitu' : 'Jiné předplatné — do limitu se nepočítá';
+        return c;
+      }));
+    }
+    radek('Limit', (limitText(r) || 'bez limitu') + (r.preslo ? ' · přes limit ' + r.preslo + '×' + (r.preslo_kdy ? ' (naposledy ' + r.preslo_kdy + ')' : '') : ''));
+    if (u) radek('Účet', `od ${kdyCas(u.created)} · přihlášen(a) ${kdyCas(u.naposledy)} · ${u.zarizeni || 0} ${tvar(u.zarizeni || 0, 'zařízení', 'zařízení', 'zařízení')}`);
+    k.appendChild(info);
+
+    // Úpravy: limit, účet a přístupy, povolit.
+    const tl = el('div', 'st-clovek-tlacitka');
+    const panely = [];
+    const prepni = (btn, pop, co) => {
+      btn.onclick = () => {
+        const bylo = !pop.hidden;
+        for (const [b, pp] of panely) { pp.hidden = true; b.classList.remove('on'); }
+        pop.hidden = bylo;
+        btn.classList.toggle('on', !bylo);
+        otevrenaOsoba = bylo ? null : r.id + ':' + co;
+        if (!bylo) { pop.scrollIntoView({block: 'nearest', behavior: 'smooth'}); const f = pop.querySelector('input'); if (f) f.focus(); }
+      };
+      pop.hidden = otevrenaOsoba !== r.id + ':' + co;
+      btn.classList.toggle('on', !pop.hidden);
+      panely.push([btn, pop]);
+    };
+    const bLimit = el('button', 'btn ghost', limitText(r) ? 'Upravit limit' : 'Nastavit limit');
+    bLimit.type = 'button';
+    const pLimit = limitPanel(r, prekresli);
+    prepni(bLimit, pLimit, 'limit');
+    const bOsoba = el('button', 'btn ghost', 'Účet a přístupy');
+    bOsoba.type = 'button';
+    const pOsoba = osobaPanel(r, u, pr, ucData, lide, prekresli, true);
+    prepni(bOsoba, pOsoba, 'osoba');
+    tl.append(bLimit, bOsoba);
+    if (r.stopka && !r.vyjimka) {
+      const pust = el('button', 'btn ghost', 'Povolit do konce týdne');
+      pust.type = 'button';
+      pust.title = 'Stopka se do neděle nezapne; limit dál ukazuje, kolik čerpá.';
+      pust.onclick = async () => {
+        pust.disabled = true;
+        try { await gwSpotreba({id: r.id, akce: 'povolit'}); prekresli(); } catch (err) { pust.disabled = false; pust.title = err.message; }
+      };
+      tl.appendChild(pust);
+    }
+    k.append(tl, pLimit, pOsoba);
+    return k;
+  }
+
   /* Karta člověka (jen správce): účet, spotřeba, přístupy do prostorů — kdo
      smí k němu, kam smí on, a do tvého prostoru — s úpravou rovnou tady, a
      blokování. Přístupy jdou přes /gw/pristup (brána je hlídá a zapisuje). */
@@ -689,7 +946,7 @@
     if (!r.ok) throw new Error(d.error || 'Nepovedlo se, zkus to znovu.');
     return d;
   }
-  function osobaPanel(r, u, pr, ucData, lide, hotovo) {
+  function osobaPanel(r, u, pr, ucData, lide, hotovo, bezSouhrnu) {
     const pop = el('div', 'st-tym-pop st-osoba');
     const kdy = (t) => t ? new Date(t * 1000).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric', year: '2-digit',
                                                                        hour: '2-digit', minute: '2-digit'}) : 'nikdy';
@@ -714,9 +971,9 @@
     };
     const druh = u ? (u.verejny ? 'externí (veřejná registrace)' : u.role === 'admin' ? 'interní · správce' : 'interní')
                    : '';
-    radek('Účet', [r.email, druh ? ' · ' + druh : '', u && u.disabled ? ' · zablokovaný' : '']);
-    if (u) radek('Přihlášení', `od ${kdy(u.created)} · naposledy ${kdy(u.naposledy)} · ${u.zarizeni || 0} zařízení`);
-    radek('Spotřeba', `7 dní ${dolary(r.tyden)} · dnes ${dolary(r.dnes)} · ${cislo(r.tokenu || 0)} tokenů · ` +
+    if (!bezSouhrnu) radek('Účet', [r.email, druh ? ' · ' + druh : '', u && u.disabled ? ' · zablokovaný' : '']);
+    if (u && !bezSouhrnu) radek('Přihlášení', `od ${kdy(u.created)} · naposledy ${kdy(u.naposledy)} · ${u.zarizeni || 0} zařízení`);
+    if (!bezSouhrnu) radek('Spotřeba', `7 dní ${dolary(r.tyden)} · dnes ${dolary(r.dnes)} · ${cislo(r.tokenu || 0)} tokenů · ` +
                       `${Math.round((r.podil || 0) * 100)} % týmu` + (limitText(r) ? ' · limit ' + limitText(r) : ''));
     if (pr) {
       const roles = pr.role || [];

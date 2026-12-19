@@ -65,7 +65,7 @@ POCITAC_RELACI = 3000        # strop sezení v jednom souhrnu z počítače
 DRUHY = ("usd", "pct", "tokeny")
 
 _lock = threading.Lock()
-_stav = {"cas": 0, "bezi": False, "lide": {}}
+_stav = {"cas": 0, "bezi": False, "lide": {}, "info": {}}
 _pc_lock = threading.Lock()
 _SID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 _DEN = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -303,22 +303,42 @@ def _prepisy(home):
             continue
 
 
-def _clovek(home, cache):
+def _projekt(home, path):
+    """Project name from the transcript folder (Claude Code encodes the cwd
+    with every non-alphanumeric character as "-"); the home prefix is cut."""
+    slozka = os.path.basename(os.path.dirname(path))
+    pref = re.sub(r"[^A-Za-z0-9]", "-", home.rstrip("/"))
+    if slozka.startswith(pref):
+        slozka = slozka[len(pref):]
+    return slozka.strip("-") or "domov"
+
+
+def _clovek(home, cache, info=None):
     """{id sezení: {den: [cena, tokeny]}} z přepisů v domově. Po sezeních,
-    ne jen po dnech — podle id se pak pozná chat přenesený z počítače."""
+    ne jen po dnech — podle id se pak pozná chat přenesený z počítače.
+    `info` (dict) gets per session: project, Claude's answers, models, last."""
     relace = {}
     soubory = set()
     for path, st in _prepisy(home):
         soubory.add(path)
         c = cache.get(path)
-        if not (c and c.get("size") == st.st_size and c.get("mtime") == int(st.st_mtime)):
+        if not (c and c.get("size") == st.st_size and c.get("mtime") == int(st.st_mtime)
+                and "answers" in c):
             try:
                 r = stats._scan_file(path)
             except OSError:
                 continue
             c = cache[path] = {"size": st.st_size, "mtime": int(st.st_mtime),
-                               "days": r["days"], "dcost": r["dcost"]}
+                               "days": r["days"], "dcost": r["dcost"],
+                               "answers": r["totals"]["answers"],
+                               "models": {m: v["answers"] for m, v in r["models"].items()},
+                               "last": r["last"] or ""}
         sid = os.path.basename(path)[:-6]
+        if info is not None:
+            old = info.get(sid) or {}
+            if (c.get("answers") or 0) >= (old.get("answers") or 0):
+                info[sid] = {"projekt": _projekt(home, path), "answers": c.get("answers") or 0,
+                             "models": c.get("models") or {}, "last": c.get("last") or ""}
         per = relace.setdefault(sid, {})
         for den, usd in (c.get("dcost") or {}).items():
             out = (c.get("days") or {}).get(den, 0)
@@ -331,13 +351,14 @@ def _clovek(home, cache):
 def _projdi(users):
     cache = _load(CACHE)
     videne = set()
-    lide = {}
+    lide, info = {}, {}
     for u in users:
         try:
             home = workspace.home_for(u)
         except OSError:
             continue
-        relace, soubory = _clovek(home, cache)
+        kdo = info[u["email"].lower()] = {}
+        relace, soubory = _clovek(home, cache, kdo)
         videne |= soubory
         lide[u["email"].lower()] = relace
     for gone in set(cache) - videne:
@@ -346,7 +367,7 @@ def _projdi(users):
         _save(CACHE, cache)
     except OSError:
         pass
-    return lide
+    return lide, info
 
 
 def preslo():
@@ -387,9 +408,10 @@ def _zapocti(radky):
 
 def _na_pozadi(users):
     try:
-        lide = _projdi(users)
+        lide, info = _projdi(users)
         with _lock:
             _stav["lide"] = lide
+            _stav["info"] = info
             _stav["cas"] = time.time()
         _zneplatni()
         _zapocti(_radky(users))
@@ -634,7 +656,7 @@ def _radky(users, now=None):
     else:
         pamatuj = False
     with _lock:
-        lide, cas = dict(_stav["lide"]), _stav["cas"]
+        lide, cas, info = dict(_stav["lide"]), _stav["cas"], dict(_stav.get("info") or {})
         plan, plan_klic = dict(_plan["lide"]), dict(_plan["klic"])
     pcs = _pocitace()
     lim_vse, vyj, kolikrat = limity(), vyjimky(now), preslo()
@@ -696,6 +718,7 @@ def _radky(users, now=None):
             "preslo_kdy": (kolikrat.get(email) or {}).get("naposledy") or "",
             "zablokovany": bool(u.get("disabled")),
             "plan": p,
+            "aktivita": _aktivita(srv, info.get(email) or {}, hranice),
             "_dny": dny, "_klic": plan_klic.get(u["id"]) if p and p.get("ok") else None,
         })
     soucet = sum(r["tyden"] for r in out)
@@ -732,6 +755,31 @@ def _radky(users, now=None):
             _memo.update(klic=klic, t=time.time(), radky=out)
         return [dict(r) for r in out]
     return out
+
+
+def _aktivita(srv, info, hranice):
+    """What a person did on the server in the last 7 days, from the same
+    transcripts: sessions, Claude's answers, projects by cost, models, last."""
+    sezeni, odpovedi, posledni = 0, 0, ""
+    projekty, modely = {}, {}
+    for sid, per in srv.items():
+        cena = sum(v[0] for den, v in per.items() if den >= hranice)
+        if not any(den >= hranice for den in per):
+            continue
+        i = info.get(sid) or {}
+        sezeni += 1
+        odpovedi += int(i.get("answers") or 0)
+        posledni = max(posledni, str(i.get("last") or ""))
+        pr = projekty.setdefault(i.get("projekt") or "?", {"cena": 0.0, "sezeni": 0})
+        pr["cena"] += cena
+        pr["sezeni"] += 1
+        for m, n in (i.get("models") or {}).items():
+            if m and m != "<synthetic>":
+                modely[m] = modely.get(m, 0) + int(n or 0)
+    return {"sezeni": sezeni, "odpovedi": odpovedi, "posledni": posledni,
+            "projekty": [{"nazev": k, "cena": round(v["cena"], 2), "sezeni": v["sezeni"]}
+                         for k, v in sorted(projekty.items(), key=lambda x: -x[1]["cena"])[:8]],
+            "modely": [{"nazev": k, "odpovedi": v} for k, v in sorted(modely.items(), key=lambda x: -x[1])[:5]]}
 
 
 def _vyhodnot(r, lim, vyj, zaznam, spocitano, now):
