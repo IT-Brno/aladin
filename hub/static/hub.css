@@ -3558,8 +3558,8 @@ body:not(.pokrocile) #projects-count { display: none !important; }
 .onb-tile.hlas-voice { cursor: default; flex: 0 1 calc(50% - 6px); min-width: 14rem; }
 .hlas-voice > span:nth-child(2) { flex: 1; }
 .hlas-play { width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid;
-  place-items: center; background: var(--accent); cursor: pointer; }
-.hlas-play svg { width: 18px; height: 18px; fill: #fff; margin-left: 2px; }
+  place-items: center; background: var(--kontrast); cursor: pointer; }
+.hlas-play svg { width: 18px; height: 18px; fill: var(--kontrast-na); margin-left: 2px; }
 .hlas-play:hover { filter: brightness(1.1); }
 .hlas-auto { margin-top: 10px; font-size: 13px; }
 .hlas-play .hlas-i-stop, .hlas-play .hlas-spin { display: none; }
@@ -3567,7 +3567,7 @@ body:not(.pokrocile) #projects-count { display: none !important; }
 .hlas-play.hraje .hlas-i-stop { display: block; margin-left: 0; }
 .hlas-play.pripravuje .hlas-i-stop { display: none; }
 .hlas-play.pripravuje .hlas-spin { display: block; width: 18px; height: 18px; border-radius: 50%;
-  border: 2.5px solid rgba(255,255,255,.35); border-top-color: #fff;
+  border: 2.5px solid color-mix(in srgb, var(--kontrast-na) 30%, transparent); border-top-color: var(--kontrast-na);
   animation: hlas-spin .8s linear infinite; }
 @keyframes hlas-spin { to { transform: rotate(360deg); } }
 

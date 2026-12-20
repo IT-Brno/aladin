@@ -278,6 +278,7 @@
           const pred = input.value;
           const mezera = pred && !/\s$/.test(pred) ? ' ' : '';
           input.value = pred + mezera + text;
+          diktoval = Date.now();          // namluvil jsi to → odpověď se přečte i bez zapnutého čtení
           input.dispatchEvent(new Event('input', {bubbles: true}));
           input.focus();
           input.setSelectionRange(input.value.length, input.value.length);
@@ -492,6 +493,11 @@
   }
 
   /* Přečíst text; `btn` se během čtení rozsvítí a druhým klikem čtení zastaví. */
+  // Kdy jsi naposledy diktoval do pole: pár minut potom se odpovědi čtou nahlas, i když je
+  // „Číst nové odpovědi nahlas“ vypnuté (celá odpověď, i když má víc částí).
+  let diktoval = 0;
+  const DIKTOVANI_MS = 5 * 60 * 1000;
+
   function speak(text, btn, notice, opts) {
     if (hraje && btn && hraje.btn === btn) { stopVse(); return; }
     if (btn) stopVse();                 // klik na jiné tlačítko = tohle hned
@@ -530,6 +536,7 @@
     // Během hovoru se odpovědi čtou vždycky.
     get() {
       if (hovorStav.on) return true;
+      if (diktoval && Date.now() - diktoval < DIKTOVANI_MS) return true;
       try { return localStorage.getItem(KLIC_AUTO) === '1'; } catch (_) { return false; }
     },
     set(on) { try { localStorage.setItem(KLIC_AUTO, on ? '1' : '0'); } catch (_) { /* nic */ } },

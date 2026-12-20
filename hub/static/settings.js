@@ -4680,7 +4680,7 @@
         cteniWrap.appendChild(row);
         // Na telefonu se title neukáže — co platí, musí být vidět.
         cteniWrap.appendChild(el('div', 'set-note',
-          'Zaškrtnuté: odpovědi se čtou samy. Nezaškrtnuté: jen když klepneš na 🔊 u zprávy. ' +
+          'Zaškrtnuté: odpovědi se čtou samy. Nezaškrtnuté: jen když klepneš na 🔊 u zprávy — nebo když zprávu nadiktuješ mikrofonem: pár minut potom se odpovědi čtou samy. ' +
           'Při hovoru s Claudem (vlnka) se čtou vždycky. Tón si řekni přímo Claudovi ' +
           '(„mluv pomaleji“, „klidněji“, „živěji“) — přeladí si hlas sám.'));
         // Jak si Claude hlas na přání přeladil (hlas.js, značka [[hlas: …]]).
