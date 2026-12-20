@@ -303,6 +303,63 @@ def _prepisy(home):
             continue
 
 
+try:
+    from zoneinfo import ZoneInfo
+    _PRAHA = ZoneInfo("Europe/Prague")
+except Exception:                                # pragma: no cover
+    _PRAHA = None
+
+
+def _obsah(path):
+    """What a person did in one transcript: the session's AI title, how many
+    prompts they typed per day and hour (Prague time), which tools Claude used."""
+    from datetime import datetime, timezone
+    titul, nastroje, hodiny, prompty = "", {}, {}, 0
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if "ai-title" in line:
+                try:
+                    titul = str(json.loads(line).get("aiTitle") or titul)[:120]
+                except ValueError:
+                    pass
+                continue
+            if '"assistant"' in line and "tool_use" in line:
+                try:
+                    blocks = (json.loads(line).get("message") or {}).get("content") or []
+                except ValueError:
+                    continue
+                for b in blocks if isinstance(blocks, list) else []:
+                    if isinstance(b, dict) and b.get("type") == "tool_use":
+                        n = str(b.get("name") or "")[:60]
+                        if n:
+                            nastroje[n] = nastroje.get(n, 0) + 1
+                continue
+            if '"user"' not in line or "isMeta" in line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
+                continue
+            c = (e.get("message") or {}).get("content")
+            if isinstance(c, list):
+                if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+                    continue
+                c = " ".join(str(b.get("text") or "") for b in c if isinstance(b, dict))
+            if not isinstance(c, str) or not c.strip() or c.lstrip().startswith("<"):
+                continue
+            try:
+                t = datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00"))
+                t = t.astimezone(_PRAHA) if _PRAHA else t.astimezone(timezone.utc)
+            except ValueError:
+                continue
+            h = hodiny.setdefault(t.strftime("%Y-%m-%d"), [0] * 24)
+            h[t.hour] += 1
+            prompty += 1
+    return {"titul": titul, "nastroje": nastroje, "hodiny": hodiny, "prompty": prompty}
+
+
 def _projekt(home, path):
     """Project name from the transcript folder (Claude Code encodes the cwd
     with every non-alphanumeric character as "-"); the home prefix is cut."""
@@ -323,7 +380,7 @@ def _clovek(home, cache, info=None):
         soubory.add(path)
         c = cache.get(path)
         if not (c and c.get("size") == st.st_size and c.get("mtime") == int(st.st_mtime)
-                and "answers" in c):
+                and "answers" in c and "hodiny" in c):
             try:
                 r = stats._scan_file(path)
             except OSError:
@@ -333,12 +390,18 @@ def _clovek(home, cache, info=None):
                                "answers": r["totals"]["answers"],
                                "models": {m: v["answers"] for m, v in r["models"].items()},
                                "last": r["last"] or ""}
+            try:
+                c.update(_obsah(path))
+            except OSError:
+                pass
         sid = os.path.basename(path)[:-6]
         if info is not None:
             old = info.get(sid) or {}
             if (c.get("answers") or 0) >= (old.get("answers") or 0):
                 info[sid] = {"projekt": _projekt(home, path), "answers": c.get("answers") or 0,
-                             "models": c.get("models") or {}, "last": c.get("last") or ""}
+                             "models": c.get("models") or {}, "last": c.get("last") or "",
+                             "titul": c.get("titul") or "", "nastroje": c.get("nastroje") or {},
+                             "hodiny": c.get("hodiny") or {}, "prompty": c.get("prompty") or 0}
         per = relace.setdefault(sid, {})
         for den, usd in (c.get("dcost") or {}).items():
             out = (c.get("days") or {}).get(den, 0)
@@ -763,7 +826,8 @@ def _aktivita(srv, info, hranice):
     """What a person did on the server in the last 7 days, from the same
     transcripts: sessions, Claude's answers, projects by cost, models, last."""
     sezeni, odpovedi, posledni = 0, 0, ""
-    projekty, modely = {}, {}
+    projekty, modely, temata, nastroje = {}, {}, [], {}
+    hodiny, dny_tydne, prompty = [0] * 24, [0] * 7, 0
     for sid, per in srv.items():
         cena = sum(v[0] for den, v in per.items() if den >= hranice)
         if not any(den >= hranice for den in per):
@@ -771,6 +835,23 @@ def _aktivita(srv, info, hranice):
         i = info.get(sid) or {}
         sezeni += 1
         odpovedi += int(i.get("answers") or 0)
+        for den, hh in (i.get("hodiny") or {}).items():
+            if den < hranice:
+                continue
+            try:
+                wd = time.strptime(den, "%Y-%m-%d").tm_wday
+            except ValueError:
+                continue
+            for h, n in enumerate(hh):
+                hodiny[h] += n
+            dny_tydne[wd] += sum(hh)
+            prompty += sum(hh)
+        for n, k in (i.get("nastroje") or {}).items():
+            nastroje[n] = nastroje.get(n, 0) + int(k or 0)
+        if i.get("titul"):
+            temata.append({"titul": i["titul"], "projekt": i.get("projekt") or "?", "cena": round(cena, 2),
+                           "zprav": sum(sum(hh) for d2, hh in (i.get("hodiny") or {}).items() if d2 >= hranice),
+                           "kdy": str(i.get("last") or "")})
         posledni = max(posledni, str(i.get("last") or ""))
         pr = projekty.setdefault(i.get("projekt") or "?", {"cena": 0.0, "sezeni": 0})
         pr["cena"] += cena
@@ -778,7 +859,10 @@ def _aktivita(srv, info, hranice):
         for m, n in (i.get("models") or {}).items():
             if m and m != "<synthetic>":
                 modely[m] = modely.get(m, 0) + int(n or 0)
+    temata.sort(key=lambda x: x["kdy"], reverse=True)
     return {"sezeni": sezeni, "odpovedi": odpovedi, "posledni": posledni,
+            "prompty": prompty, "hodiny": hodiny, "dny_tydne": dny_tydne, "temata": temata[:10],
+            "nastroje": [{"nazev": k, "pocet": v} for k, v in sorted(nastroje.items(), key=lambda x: -x[1])[:8]],
             "projekty": [{"nazev": k, "cena": round(v["cena"], 2), "sezeni": v["sezeni"]}
                          for k, v in sorted(projekty.items(), key=lambda x: -x[1]["cena"])[:8]],
             "modely": [{"nazev": k, "odpovedi": v} for k, v in sorted(modely.items(), key=lambda x: -x[1])[:5]]}

@@ -18,10 +18,14 @@ def _zapis(slozka, sid, kdy, model, kolik):
     os.makedirs(slozka, exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(kdy))
     with open(os.path.join(slozka, sid + ".jsonl"), "w") as fh:
+        fh.write(json.dumps({"type": "ai-title", "aiTitle": "Téma " + sid}) + "\n")
+        fh.write(json.dumps({"type": "assistant", "timestamp": stamp, "message": {"content": [
+            {"type": "tool_use", "name": "Bash"}, {"type": "tool_use", "name": "Edit"}]}}) + "\n")
         for i in range(kolik):
             fh.write(json.dumps({"timestamp": stamp, "requestId": f"r{i}", "message": {
                 "id": f"m{i}", "model": model,
                 "usage": {"input_tokens": 10, "output_tokens": 1000}}}) + "\n")
+            fh.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": f"dotaz {i}"}}) + "\n")
             # Same answer again (one line per block) must not be counted twice.
             fh.write(json.dumps({"timestamp": stamp, "requestId": f"r{i}", "message": {
                 "id": f"m{i}", "model": model,
@@ -55,6 +59,11 @@ class Aktivita(unittest.TestCase):
         self.assertEqual(a["projekty"][0]["sezeni"], 2)
         self.assertEqual(a["modely"][0], {"nazev": "claude-opus-5-5", "odpovedi": 5})
         self.assertTrue(a["posledni"])
+        self.assertEqual(a["prompty"], 7)
+        self.assertEqual(sum(a["hodiny"]), 7)
+        self.assertEqual(sum(a["dny_tydne"]), 7)
+        self.assertEqual({t["titul"] for t in a["temata"]}, {"Téma s1", "Téma s2", "Téma s3"})
+        self.assertEqual(a["nastroje"][0]["pocet"], 3)
 
     def test_stara_mezipamet_se_precte_znovu(self):
         cache = {}

@@ -17,7 +17,7 @@ import os
 import secrets
 import time
 
-from . import config, firmy, posta, poznamky, pristup, workspace
+from . import archiv, config, firmy, posta, poznamky, pristup, workspace
 
 LOG = os.path.join(config.GATEWAY_DIR, "tym.jsonl")
 
@@ -178,6 +178,7 @@ def people(accounts, hubs=None):
         out.append({
             "id": r["id"], "email": r["email"], "name": r["name"] or "",
             "role": r["role"], "blokovany": bool(r["disabled"]),
+            "archivovany": archiv.je(r["email"]),
             "verejny": bool(r.get("verejny")),
             "overeni": bool(r["twofa"]),
             "firma": accounts.company_level(dict(r)) if not r["disabled"] else "none",
@@ -277,6 +278,18 @@ def posta_akce(admin, action, form):
     return {"ok": True, "posta": posta.verejne()}
 
 
+def _zrusit(accounts, email):
+    """Smaže účet i vazby (stejně jako `claude-hub-admin remove`); jeho domov se
+    jen odloží stranou (`_smazany-…`), data se nemažou. Vrací text s cestou."""
+    import contextlib
+    import io
+    import types
+    from . import admin as spravce
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        spravce.cmd_remove(accounts, types.SimpleNamespace(email=email))
+    return out.getvalue().strip()
+
+
 def act(accounts, admin, form, hubs=None, base=""):
     """Provede jednu akci z Nastavení → Tým. Vrací odpověď pro stránku."""
     action = str(form.get("akce") or "")
@@ -323,6 +336,38 @@ def act(accounts, admin, form, hubs=None, base=""):
             hubs.restart({"id": row["id"]})      # zastavit jeho prostor hned
         _log(admin, email, "zablokovat" if on else "odblokovat")
         return {"ok": True}
+    if action == "archivovat":
+        on = bool(form.get("zapnout"))
+        if on and row["id"] == admin["id"]:
+            raise ValueError("Sám sebe archivovat nejde.")
+        accounts.set_disabled(email, on)       # archive = deactivated + hidden
+        if on:
+            archiv.uloz(email, admin.get("email", ""))
+            pristup.forget_user(row["id"])
+            if hubs:
+                hubs.restart({"id": row["id"]})
+        else:
+            archiv.vrat(email)
+        _log(admin, email, "archivovat" if on else "z-archivu")
+        return {"ok": True}
+    if action == "zrusit":
+        if row["id"] == admin["id"]:
+            raise ValueError("Sám sebe zrušit nejde.")
+        if str(form.get("potvrzeni") or "").strip().lower() != email.lower():
+            raise ValueError("Pro zrušení účtu napiš jeho e-mail přesně.")
+        if row["role"] == "admin" and sum(1 for r in accounts.list()
+                                          if r["role"] == "admin" and not r["disabled"]
+                                          and r["id"] != row["id"]) < 1:
+            raise ValueError("Tohle je poslední správce, ten zrušit nejde.")
+        if hubs:
+            try:
+                hubs.restart({"id": row["id"]})
+            except Exception:
+                pass
+        zprava = _zrusit(accounts, email)
+        archiv.vrat(email)
+        _log(admin, email, "zrusit")
+        return {"ok": True, "zprava": zprava}
     if action == "overeni":
         accounts.reset_totp(email)
         _log(admin, email, "reset-overeni")

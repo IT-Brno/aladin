@@ -2427,7 +2427,8 @@
             'Server zatím e-maily neposílá — nastav schránku v kartě E-mail serveru, jinak po přidání ' +
             'dostaneš odkaz, který člověku pošleš sám.'));
         }
-        const lide = (d.lide || []).slice().sort((a, b) =>
+        const vsichni = (d.lide || []).slice();
+        const lide = vsichni.filter((c) => !c.archivovany).sort((a, b) =>
           (b.role === 'admin') - (a.role === 'admin') || (a.name || a.email).localeCompare(b.name || b.email, 'cs'));
         for (const c of lide) {
           const row = el('div', 'set-row clen-row');
@@ -2454,6 +2455,30 @@
           }
           list.appendChild(row);
           if (c.id !== d.ja) list.appendChild(spravovat(c, row));
+        }
+        // Archive: collapsed, restore with one click.
+        const archiv = vsichni.filter((c) => c.archivovany);
+        if (archiv.length) {
+          const det = el('details', 'clen-archiv');
+          if (otevrenyClen && archiv.some((c) => c.id === otevrenyClen)) det.open = true;
+          det.appendChild(el('summary', null, 'Archiv · ' + archiv.length));
+          for (const c of archiv) {
+            const row = el('div', 'set-row clen-row');
+            const kdo = el('div', 'clen-kdo');
+            kdo.appendChild(el('div', null, c.name || c.email));
+            kdo.appendChild(el('div', 'set-note', [c.name ? c.email : '', 'archivovaný — data zůstávají'].filter(Boolean).join(' · ')));
+            row.appendChild(kdo);
+            const vratit = el('button', 'btn ghost', 'Vrátit z archivu');
+            vratit.onclick = async () => {
+              vratit.disabled = true;
+              try { await gw({akce: 'archivovat', id: c.id, zapnout: false}); io.toast((c.name || c.email) + ' je zpět.'); nacti(); }
+              catch (err) { io.toast(err.message); vratit.disabled = false; }
+            };
+            row.appendChild(vratit);
+            det.appendChild(row);
+            if (c.id !== d.ja) det.appendChild(spravovat(c, row));
+          }
+          list.appendChild(det);
         }
       }
 
@@ -2514,12 +2539,34 @@
           };
           radek('Ověření kódem z aplikace v mobilu je zapnuté.', b);
         }
-        const blok = el('button', 'btn ghost' + (c.blokovany ? '' : ' danger'), c.blokovany ? 'Odblokovat účet' : 'Zablokovat účet');
-        blok.onclick = async () => {
-          if (!c.blokovany && !(await potvrd('Účet se zablokuje a jeho prostor se zastaví. Data zůstanou.', 'Zablokovat'))) return;
-          akce(blok, {akce: 'blokovat', zapnout: !c.blokovany}, () => io.toast(c.blokovany ? 'Odblokováno.' : 'Zablokováno.'));
+        if (!c.archivovany) {
+          const blok = el('button', 'btn ghost', c.blokovany ? 'Znovu aktivovat účet' : 'Deaktivovat účet');
+          blok.onclick = async () => {
+            if (!c.blokovany && !(await potvrd('Účet se deaktivuje: ' + kdo + ' se nepřihlásí a jeho prostor se zastaví. ' +
+              'Data zůstanou a kdykoli ho znovu aktivuješ.', 'Deaktivovat'))) return;
+            akce(blok, {akce: 'blokovat', zapnout: !c.blokovany}, () => io.toast(c.blokovany ? 'Znovu aktivní.' : 'Deaktivováno.'));
+          };
+          radek(c.blokovany ? 'Účet je deaktivovaný, nepřihlásí se.' : 'Dočasně — dovolená, podezřelá aktivita. Jde vrátit.', blok);
+          const arch = el('button', 'btn ghost', 'Archivovat');
+          arch.onclick = async () => {
+            if (!(await potvrd(kdo + ' se deaktivuje a zmizí ze seznamů do Archivu. Data zůstávají, z archivu ho jedním klikem vrátíš.', 'Archivovat'))) return;
+            akce(arch, {akce: 'archivovat', zapnout: true}, () => io.toast('Archivováno.'));
+          };
+          radek('Člověk skončil, ale data chceš zachovat. Zmizí ze Členů i Statistik.', arch);
+        }
+        const zrus = el('button', 'btn danger', 'Zrušit účet');
+        zrus.onclick = async () => {
+          const e = (c.email || '').toLowerCase();
+          const odp = global.HubDialog && global.HubDialog.prompt
+            ? await global.HubDialog.prompt('Účet ' + kdo + ' se smaže natrvalo, jeho prostor se zastaví a odpojí ze všech sdílení. ' +
+                'Složka s daty se odloží stranou (_smazany-…), jde obnovit jen ručně na serveru. Pro potvrzení napiš e-mail: ' + c.email,
+                '', {title: 'Zrušit účet', ok: 'Zrušit účet', danger: true})
+            : prompt('Pro zrušení napiš e-mail: ' + c.email);
+          if (odp == null) return;
+          if (String(odp).trim().toLowerCase() !== e) { io.toast('E-mail nesouhlasí, účet zůstává.'); return; }
+          akce(zrus, {akce: 'zrusit', potvrzeni: String(odp).trim()}, () => io.toast('Účet ' + kdo + ' je zrušený.'));
         };
-        radek(c.blokovany ? 'Účet je zablokovaný, nepřihlásí se.' : 'Odchod z firmy nebo podezřelá aktivita.', blok);
+        radek('Nevratné. Data se odloží stranou, ne smažou; účet i přihlášení zaniknou.', zrus);
         return panel;
       }
       nacti();

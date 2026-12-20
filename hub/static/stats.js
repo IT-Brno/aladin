@@ -933,6 +933,43 @@
     if (u) radek('Účet', `od ${kdyCas(u.created)} · přihlášen(a) ${kdyCas(u.naposledy)} · ${u.zarizeni || 0} ${tvar(u.zarizeni || 0, 'zařízení', 'zařízení', 'zařízení')}`);
     k.appendChild(info);
 
+    // Kdy a na co Aladina používá: hodiny, dny v týdnu, témata chatů, nástroje.
+    if (a.prompty) {
+      const kdy = el('div', 'st-clovek-blok');
+      const hod = a.hodiny || [];
+      const vrchol = hod.reduce((m, v, h) => (v > hod[m] ? h : m), 0);
+      kdy.appendChild(el('div', 'st-clovek-nadpis', 'Kdy píše — ' + cislo(a.prompty) + ' ' +
+        tvar(a.prompty, 'zpráva', 'zprávy', 'zpráv') + ' za 7 dní, nejvíc ' + vrchol + ':00–' + vrchol + ':59'));
+      kdy.appendChild(bars(hod.map((v, h) => ({value: v, label: h + ':00', full: h + ':00–' + h + ':59',
+        tick: h % 6 === 0 ? String(h) : ''})), {unit: ' zpráv'}));
+      const dt = a.dny_tydne || [];
+      const nejDen = dt.reduce((m, v, i) => (v > dt[m] ? i : m), 0);
+      kdy.appendChild(el('div', 'set-note', 'Dny: ' + DNY.map((d, i) => d + ' ' + (dt[i] || 0)).join(' · ') +
+        ' — nejvíc ' + DNY[nejDen]));
+      k.appendChild(kdy);
+    }
+    if ((a.temata || []).length || (a.nastroje || []).length) {
+      const tema = el('div', 'st-clovek-blok st-clovek-info');
+      tema.appendChild(el('div', 'st-clovek-nadpis', 'Na co Aladina používá'));
+      for (const t of a.temata || []) {
+        const row = el('div', 'st-tema');
+        row.appendChild(el('span', 'st-tema-titul', t.titul));
+        row.appendChild(el('span', 'st-tema-meta', [t.projekt, t.zprav ? t.zprav + ' ' + tvar(t.zprav, 'zpráva', 'zprávy', 'zpráv') : '',
+          t.kdy ? kdyCas(Date.parse(t.kdy) / 1000) : ''].filter(Boolean).join(' · ')));
+        tema.appendChild(row);
+      }
+      if ((a.nastroje || []).length) {
+        const ch = el('div', 'st-tema-nastroje');
+        ch.appendChild(el('span', 'st-osoba-popis', 'Co Claude dělal'));
+        for (const n of a.nastroje) {
+          const c = el('span', 'st-osoba-chip ztlumeny', n.nazev.replace(/^mcp__/, '').replace(/__/g, ' › ') + ' · ' + cislo(n.pocet));
+          ch.appendChild(c);
+        }
+        tema.appendChild(ch);
+      }
+      k.appendChild(tema);
+    }
+
     // Úpravy: limit, povolit.
     const tl = el('div', 'st-clovek-tlacitka');
     const panely = [];

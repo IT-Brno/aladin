@@ -3426,10 +3426,11 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"ok": True})
         if method != "GET":
             return self._json({"error": "Jen GET nebo POST."}, 405)
+        from . import archiv
         lide = [{"email": r["email"], "name": r["name"], "role": r["role"], "created": r["created"],
                  "naposledy": r["naposledy"], "zarizeni": r["zarizeni"],
                  "disabled": bool(r["disabled"]), "verejny": bool(r["verejny"])}
-                for r in self.accounts.prehled()]
+                for r in archiv.bez_archivu(self.accounts.prehled())]
         return self._json({"lide": lide, "ted": time.time(), "ja": user.get("email")})
 
     def _gw_spotreba(self, method, user):
@@ -3439,7 +3440,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         from . import spotreba
         admin = user.get("role") == "admin"
         if method == "GET":
-            data = spotreba.prehled(self.accounts.list(), None if admin else user["email"],
+            from . import archiv
+            data = spotreba.prehled(archiv.bez_archivu(self.accounts.list()), None if admin else user["email"],
                                     wait=2.0)
             data["admin"] = admin
             return self._json(data)
