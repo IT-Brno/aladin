@@ -309,7 +309,7 @@
     }
 
     // Zbytek (GitHub, odkud se počítá) je jen pro pokročilé.
-    if (!pro) return;
+    if (!pro) { konec(body); return; }
 
     // ── GitHub ───────────────────────────────────────────────────────────
     const gh = data.github || {};
@@ -332,6 +332,12 @@
     }
     body.appendChild(s5);
 
+    konec(body);
+  }
+
+  /* Tail of the window, shared by the simple and the advanced mode: the team
+     section (or, for a server admin, the Moje / Ostatní tabs) and the footer. */
+  function konec(body) {
     const tymBox = el('div', 'st-tym');
     body.appendChild(tymBox);
     // Server admin: other people live in their own tab (Ostatní), as cards.
