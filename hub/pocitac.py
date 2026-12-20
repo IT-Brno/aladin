@@ -61,7 +61,7 @@ READ_OPS = frozenset({"info", "ls", "read", "find", "download", "sessions", "ses
 SAFE_OPS = frozenset({"ps", "notify"})
 # Mění počítač nebo vidí obrazovku a schránku — při „ptát se“ jen po souhlasu člověka.
 ASK_OPS = frozenset({"write", "edit", "upload", "run", "session_send", "screenshot", "clipboard_get",
-                     "clipboard_set", "open"})
+                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type"})
 ALL_OPS = READ_OPS | SAFE_OPS | ASK_OPS
 ALLOWED = {"cteni": READ_OPS | SAFE_OPS, "ptat": ALL_OPS, "vse": ALL_OPS}
 MCP_NAME = "pocitac"
@@ -461,7 +461,8 @@ def _remember(op, args, reply, started):
     what = str(args.get("command") if op == "run" else
                args.get("target") if op == "open" else
                args.get("message") if op == "notify" else
-               args.get("path") or ("" if op in ("screenshot", "ps", "clipboard_get", "clipboard_set") else "~"))
+               str(args.get("name") or args.get("app") or "") if op in ("ui_click", "ui_type") else
+               args.get("path") or ("" if op in ("screenshot", "ps", "clipboard_get", "clipboard_set", "ui_list") else "~"))
     if reply["ok"] and op == "run" and reply["result"].get("timed_out"):
         reply = {"ok": False, "error": "přerušeno po časovém limitu"}   # jen pro výpis
     entry = {"op": op, "what": what[:160], "at": started, "ok": reply["ok"],
@@ -508,10 +509,14 @@ def _preview(op, args):
         return f"tab {args.get('tab')}: {str(args.get('text') or '')[:400]}"
     if op == "clipboard_set":
         return str(args.get("text") or "")[:300]
+    if op in ("ui_click", "ui_type"):
+        what = f"{args.get('name') or ('prvek č. ' + str(args.get('index')))} v {args.get('app') or 'okně'}"
+        return what + (f"\n„{str(args.get('text') or '')[:300]}“" if op == "ui_type" else "")
     return ""
 
 
-_OP_TEXT = {"session_send": "napsat do běžící session", "run": "spustit příkaz", "write": "zapsat soubor", "edit": "upravit soubor",
+_OP_TEXT = {"ui_list": "podívat se, jaká tlačítka a pole jsou v oknech", "ui_click": "kliknout v okně aplikace",
+            "ui_type": "psát do pole v okně aplikace", "session_send": "napsat do běžící session", "run": "spustit příkaz", "write": "zapsat soubor", "edit": "upravit soubor",
             "upload": "nahrát soubor na počítač", "open": "otevřít",
             "screenshot": "udělat snímek obrazovky", "clipboard_get": "přečíst schránku",
             "clipboard_set": "zapsat do schránky"}
@@ -1121,6 +1126,17 @@ def op_screenshot(_args):
     return {"mime": "image/png", "bytes": len(png), "data": base64.b64encode(png).decode("ascii")}
 
 
+def _ui(fn):
+    from . import atspi
+
+    def run(args):
+        try:
+            return getattr(atspi, fn)(args)
+        except atspi.UiError as exc:
+            raise TaskError(str(exc))
+    return run
+
+
 def op_clipboard_get(_args):
     if core.IS_MAC:
         argvs = [["pbpaste"]]
@@ -1269,7 +1285,8 @@ OPS = {"sessions": op_sessions, "session_read": op_session_read, "session_send":
        "download": op_download, "write": op_write, "edit": op_edit,
        "upload": op_upload, "run": op_run, "ps": op_ps, "notify": op_notify,
        "screenshot": op_screenshot, "clipboard_get": op_clipboard_get,
-       "clipboard_set": op_clipboard_set, "open": op_open}
+       "clipboard_set": op_clipboard_set, "open": op_open,
+       "ui_list": _ui("op_list"), "ui_click": _ui("op_click"), "ui_type": _ui("op_type")}
 
 
 # ── úkoly na později ─────────────────────────────────────────────────────────

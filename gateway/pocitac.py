@@ -36,7 +36,7 @@ READ_OPS = frozenset({"info", "ls", "read", "find", "download", "sessions", "ses
 SAFE_OPS = frozenset({"ps", "notify"})
 # Mění počítač nebo vidí, co má člověk na obrazovce a ve schránce.
 ASK_OPS = frozenset({"write", "edit", "upload", "run", "session_send", "screenshot", "clipboard_get",
-                     "clipboard_set", "open"})
+                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type"})
 ALL_OPS = READ_OPS | SAFE_OPS | ASK_OPS
 # „ptat“ = čtení bez ptaní, vše ostatní jen po souhlasu člověka (appka na počítači
 # nebo hub v prostoru; rozhoduje počítač, brána jen předává).
@@ -94,6 +94,9 @@ def summary(op, args):
         return {"screenshot": "snímek obrazovky", "clipboard_get": "schránka", "ps": "procesy"}[op]
     if op == "notify":
         return _text(args.get("message"), 160)
+    if op in ("ui_list", "ui_click", "ui_type"):
+        return {"ui_list": "prvky oken", "ui_click": "klik v okně", "ui_type": "psaní do pole"}[op] + \
+            (": " + _text(args.get("name") or args.get("app"), 100) if args.get("name") or args.get("app") else "")
     if op in ("sessions", "session_read", "session_send"):
         return {"sessions": "sessions", "session_read": f"čtení tabu {_text(args.get('tab'), 10)}",
                 "session_send": f"zpráva do tabu {_text(args.get('tab'), 10)}"}[op]

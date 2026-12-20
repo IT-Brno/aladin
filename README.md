@@ -700,6 +700,7 @@ k prostoru přihlašuješ.
 | `sessions`, `session_cist` | běžící taby s Claude Code na počítači a co se v nich děje (jen novinky přes `dal`) | jen čtení |
 | `session_napsat` | zpráva do běžící session, jako by ji napsal člověk | plný nebo souhlas |
 | `procesy`, `oznameni` | seznam běžících programů; oznámení uživateli (okno appky + systém) | jen čtení |
+| `ui_prvky`, `ui_klik`, `ui_psat` | tlačítka, nabídky a pole oken podle přístupnosti (AT-SPI, jen Linux): vypsat, kliknout podle názvu, psát do pole — přesnější než hádat z obrázku | souhlas |
 | `snimek_obrazovky`, `schranka_cist`, `schranka_zapsat`, `otevrit` | obrazovka jako obrázek, schránka, otevření souboru / adresy ve výchozí aplikaci | plný nebo souhlas |
 
 **Ptát se na souhlas (od 2.61).** Třetí stupeň mezi „jen čtení“ a „plný“: čtení a

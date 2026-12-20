@@ -71,6 +71,9 @@ v prostoru uživatele.
 - Snímek obrazovky (`snimek_obrazovky`) a schránka ukazují, co má uživatel právě před sebou
   — používej je jen tehdy, když to opravdu potřebuješ, a nic z toho nepřepisuj dál,
   než je nutné.
+- Okna ovládej přednostně přes `ui_prvky` → `ui_klik` / `ui_psat` (přístupnost, přesné názvy) a až
+  když aplikace prvky nenabízí, hádej z `snimek_obrazovky`. Po kliknutí si výsledek ověř dalším
+  `ui_prvky` (štítky ukazují třeba výsledek nebo hlášku).
 - Když počítač není připojený, řekni uživateli, ať má na počítači otevřenou appku
   Aladin a v Nastavení → Účet zapnutý přístup pro Clauda ze serveru.
 - Běžící sessions (taby s Claude Code) na počítači: `sessions` je vypíše, `session_cist`
@@ -300,6 +303,30 @@ TOOLS = [
      "description": "Snímek celé obrazovky počítače uživatele jako obrázek. Ukáže, co má uživatel "
                     "před sebou — při přístupu „ptá se na souhlas“ potřebuje jeho souhlas.",
      "inputSchema": {"type": "object", "properties": {"pocitac": _PC}}},
+    {"name": "ui_prvky",
+     "description": "Vypíše tlačítka, odkazy, nabídky a pole, která jsou právě vidět v oknech aplikací na "
+                    "počítači uživatele (Linux; podle přístupnosti, ne z obrázku). Každý řádek má číslo, "
+                    "které pak přijme ui_klik a ui_psat. Přesnější a rychlejší než hádat z snímku obrazovky. "
+                    "Chromium a Electron aplikace se musí spustit s --force-renderer-accessibility. "
+                    "Při přístupu „ptá se na souhlas“ potřebuje souhlas.",
+     "inputSchema": {"type": "object", "properties": {
+         "aplikace": {"type": "string", "description": "Jen aplikace, jejíž jméno to obsahuje (např. nautilus)."},
+         "limit": {"type": "integer", "description": "Nejvýš kolik prvků (výchozí 80)."}, "pocitac": _PC}}},
+    {"name": "ui_klik",
+     "description": "Klikne na prvek v okně aplikace na počítači uživatele podle názvu (a role) nebo čísla z "
+                    "ui_prvky. Klikne přes přístupnost, bez souřadnic. Potřebuje souhlas.",
+     "inputSchema": {"type": "object", "properties": {
+         "nazev": {"type": "string", "description": "Název prvku (přesný, jinak část)."},
+         "role": {"type": "string", "description": "Třeba „push button“, „menu item“, „link“."},
+         "aplikace": {"type": "string"},
+         "cislo": {"type": "integer", "description": "Číslo ze seznamu ui_prvky (stejné aplikace/limit)."},
+         "pocitac": _PC}}},
+    {"name": "ui_psat",
+     "description": "Přepíše obsah textového pole v okně aplikace na počítači uživatele. Pole vybere "
+                    "názvem nebo číslem z ui_prvky. Potřebuje souhlas.",
+     "inputSchema": {"type": "object", "required": ["text"], "properties": {
+         "text": {"type": "string"}, "nazev": {"type": "string"}, "role": {"type": "string"},
+         "aplikace": {"type": "string"}, "cislo": {"type": "integer"}, "pocitac": _PC}}},
     {"name": "schranka_cist",
      "description": "Přečte text, který má uživatel ve schránce (Ctrl+C) na počítači. Potřebuje souhlas.",
      "inputSchema": {"type": "object", "properties": {"pocitac": _PC}}},
@@ -826,6 +853,31 @@ def t_procesy(a):
             + "\n" + (res.get("text") or "(nic)"))
 
 
+def _ui_args(a):
+    args = {"app": a.get("aplikace") or "", "name": a.get("nazev") or "", "role": a.get("role") or ""}
+    if a.get("cislo") is not None:
+        args["index"] = a["cislo"]
+    return args
+
+
+def t_ui_prvky(a):
+    args = {"app": a.get("aplikace") or ""}
+    if a.get("limit"):
+        args["limit"] = a["limit"]
+    res, pc = on_pc("ui_list", args, a.get("pocitac"))
+    return f"Prvky v oknech na počítači {pc} ({res.get('count')}):\n{res.get('text') or '(nic)'}"
+
+
+def t_ui_klik(a):
+    res, pc = on_pc("ui_click", _ui_args(a), a.get("pocitac"))
+    return f"Kliknuto na počítači {pc}: {res.get('clicked')}."
+
+
+def t_ui_psat(a):
+    res, pc = on_pc("ui_type", {**_ui_args(a), "text": a.get("text") or ""}, a.get("pocitac"))
+    return f"Napsáno na počítači {pc}: {res.get('typed')} znaků do {res.get('into')}."
+
+
 def t_sessions(a):
     res, pc = on_pc("sessions", {}, a.get("pocitac"))
     rows = res.get("sessions") or []
@@ -861,7 +913,7 @@ HANDLERS = {"sessions": t_sessions, "session_cist": t_session_cist,
             "nechat_ukol": t_nechat_ukol, "ukoly_pro_pocitac": t_ukoly,
             "zrusit_ukol": t_zrusit_ukol, "snimek_obrazovky": t_snimek,
             "schranka_cist": t_schranka_cist, "schranka_zapsat": t_schranka_zapsat,
-            "otevrit": t_otevrit, "oznameni": t_oznameni, "procesy": t_procesy,
+            "otevrit": t_otevrit, "oznameni": t_oznameni, "procesy": t_procesy, "ui_prvky": t_ui_prvky, "ui_klik": t_ui_klik, "ui_psat": t_ui_psat,
             "prohlizec_karty": t_prohlizec_karty, "prohlizec_aktivita": t_prohlizec_aktivita,
             "prohlizec_zaznam": t_prohlizec_zaznam, "prohlizec_stranka": t_prohlizec_stranka,
             "prohlizec_snimek": t_prohlizec_snimek, "prohlizec_klik": t_prohlizec_klik,
