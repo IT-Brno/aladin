@@ -707,7 +707,9 @@ def _radky(users, now=None):
             "id": u["id"], "email": u["email"], "name": u.get("name") or "",
             "tyden": round(tyden, 2), "tokenu": tokenu,
             "dnes": round((dny.get(dnes) or {}).get("cost", 0.0), 2),
-            "dny": [{"den": den, "cost": round(d["cost"], 2), "cost_pc": round(d["cost_pc"], 2)}
+            "tokenu_dnes": int((dny.get(dnes) or {}).get("out", 0)),
+            "dny": [{"den": den, "cost": round(d["cost"], 2), "cost_pc": round(d["cost_pc"], 2),
+                     "out": int(d["out"])}
                     for den, d in sorted(dny.items())],
             "server": {"tyden": round(tyden - tyden_pc, 2), "tokenu": tokenu - tokenu_pc},
             "pocitac": {"tyden": round(tyden_pc, 2), "tokenu": tokenu_pc,
