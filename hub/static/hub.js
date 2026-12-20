@@ -1001,7 +1001,7 @@ async function prostorMenuPc(ev) {
       items.push({icon: sp.id ? 'i-lock' : 'i-user', on: sp.active,
                   label: sp.id || sp.firma ? sp.name + ' · ' + sp.label : 'Můj prostor',
                   color: sp.firma ? 'var(--firma)' : undefined,
-                  run: () => { if (!sp.active) vyberProstorPc(sp); }});
+                  run: () => { if (sp.pracovat === false) return otevriProstorNaServeru(sp); if (!sp.active) vyberProstorPc(sp); }});
     }
   }
   const known = (STATE.config.gw_servers || []).filter((s) => !s.active);
@@ -1017,6 +1017,19 @@ async function prostorMenuPc(ev) {
   items.push({icon: 'i-user', label: 'Přidat server…',
               run: () => HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'})});
   showMenu(r.left, r.bottom, items);
+}
+
+/* Prostor, kde Claude z počítače pracovat nesmí (Správa předplatného): okno se
+   otevře na serveru rovnou v něm. */
+async function otevriProstorNaServeru(sp, sv) {
+  try {
+    if (sv && !sv.active) {
+      await vyberServerPc(sv);
+      if (!STATE.config.gw_logged_in || STATE.config.gw_server !== sv.server) return;
+    }
+    const res = await HubServer.go(hubIO(), {vstoupit: sp.id}).catch((e) => ({error: e.message}));
+    if (res && res.error) toast(res.error);
+  } catch (e) { toast(e.message); }
 }
 
 async function vyberProstorPc(sp) {
@@ -4403,6 +4416,7 @@ async function mistoMenu(ev) {
                     label: jmeno + ' · ' + (sp.firma || sp.id ? sp.name : 'Osobní'),
                     run: async () => {
                       if (zde) return;
+                      if (sp.pracovat === false) return otevriProstorNaServeru(sp, sv);
                       await vyberPcProstor(sv, sp);      // výchozí místo + mosty pro tenhle server
                       await mistoTabu(vyber);
                       renderMistoChips();
@@ -5287,6 +5301,8 @@ async function reload() {
   renderFooter();
   renderPlace();
   loadProstory();                    // cizí prostory do přepínače (jen na serveru)
+  // Appka poslala okno rovnou do cizího prostoru (Správa předplatného…).
+  { const vst = HubServer.takeVstoupit(); if (vst && onServer() && !STATE.guest) prostorJdi(vst); }
   renderDoctor();
   renderWelcome();
   renderNewTabButtons();

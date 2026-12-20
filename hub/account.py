@@ -537,8 +537,10 @@ def spaces(server=""):
             out.append({"id": 0, "firma": slug, "name": f.get("nazev") or slug,
                         "label": f.get("role") or "Firma", "active": cur == 0 and firma_ted == slug})
     for k in data.get("kam") or []:
+        # `pracovat` chybí u starší brány — ta posílala jen prostory, kde Claude pracovat smí.
         out.append({"id": int(k["id"]), "name": k.get("name") or k.get("email") or "?",
-                    "label": k.get("label") or "", "active": cur == int(k["id"])})
+                    "label": k.get("label") or "", "active": cur == int(k["id"]),
+                    "pracovat": bool(k.get("pracovat", True))})
     return {"spaces": out, "active": cur, "server": base}
 
 
@@ -556,6 +558,8 @@ def set_space(space_id, firma=""):
     hit = next((s for s in res["spaces"] if s["id"] == want and str(s.get("firma") or "") == firma), None)
     if not hit:
         return {"error": "Do tohohle prostoru přístup nemáš."}
+    if hit.get("pracovat") is False:
+        return {"error": "V tomhle prostoru máš jen Správu předplatného — otevře se na serveru, Claude z počítače tam nepracuje."}
     core.save_config({"gw_space": want, "gw_space_name": "" if want == 0 else hit["name"],
                       "gw_firma": firma, "gw_firma_name": hit["name"] if firma else ""})
     return spaces()

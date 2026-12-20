@@ -3790,9 +3790,11 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if not user:
             return self._json({"error": "Nepřihlášeno."}, 401)
         if route == "/gw/mcp-pc/prostory":
-            # Prostory, kam smí počítač (hosté jen jako Pomocník / Plný přístup).
-            kam = [k for k in pristup.kam_only(self.accounts, user)["kam"]
-                   if k.get("role") in mcp_pc.HOST_ROLE]
+            # Všechny prostory, kam mě vlastník pustil — stejný seznam jako v hubu na
+            # serveru. Claude na počítači smí pracovat jen v těch s rolí Pomocník / Plný
+            # přístup (`pracovat`); ostatní (Správa předplatného) se v appce otevřou na serveru.
+            kam = [{**k, "pracovat": k.get("role") in mcp_pc.HOST_ROLE}
+                   for k in pristup.kam_only(self.accounts, user)["kam"]]
             return self._json({"ok": True, "kam": kam, "firmy": mcp_pc.firmy_pc(user)})
         if route == "/gw/mcp-pc":
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)

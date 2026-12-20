@@ -27,6 +27,16 @@
   // Prostor je vždycky nový, appka u člověka může být starší — a co nezná,
   // to po návratu na počítač tiše přeskočí a okno problikne zpátky.
   const APP_KEY = 'hub.appVersion';
+  const VSTOUPIT_KEY = 'hub.vstoupit';
+
+  /* Id prostoru, do kterého měla appka okno rovnou zavést (jednou, pak zmizí). */
+  function takeVstoupit() {
+    try {
+      const v = sessionStorage.getItem(VSTOUPIT_KEY);
+      sessionStorage.removeItem(VSTOUPIT_KEY);
+      return v ? Number(v) : 0;
+    } catch (_) { return 0; }
+  }
 
   // Věta od serveru (česky) projde; výpadek spojení nebo syrový výpis
   // (Failed to fetch, HTTP 502, Traceback…) se nahradí lidskou větou.
@@ -73,6 +83,9 @@
       const app = /&app=([0-9.]{1,20})(?:&|$)/.exec(location.hash);
       // Appka před 2.14.1 verzi neposílala — prázdná = starší.
       sessionStorage.setItem(APP_KEY, app ? app[1] : '');
+      // Appka chce rovnou do cizího prostoru (Správa předplatného…): hub ho po načtení otevře.
+      const vst = /&vstoupit=(\d{1,9})(?:&|$)/.exec(location.hash);
+      if (vst) sessionStorage.setItem(VSTOUPIT_KEY, vst[1]);
       /* Navíc i trvale: sessionStorage zmizí s oknem, a když se appka otevře rovnou na serveru
          (pamatuje si ho) nebo vznikne druhé okno, cesta zpátky na počítač by chyběla. */
       // Jen od 2.120 (stálý port a token hubu na počítači): starší hub po každém restartu
@@ -146,7 +159,7 @@
   }
 
   /* ── na počítači: přejít na server ───────────────────────────────────────── */
-  async function go(io) {
+  async function go(io, opts) {
     // Jednou, před prvním vstupem do prostoru: smí Claude ze serveru sahat
     // i na tenhle počítač? Bez odpovědi by o tom člověk nevěděl.
     const cfg = io.state && io.state.config;
@@ -168,7 +181,8 @@
     global.HUB_LEAVING = true;
     const version = (io.state && io.state.version && io.state.version.version) || '';
     location.href = res.url + '#local=' + encodeURIComponent(here.toString()) +
-      '&app=' + encodeURIComponent(version);
+      '&app=' + encodeURIComponent(version) +
+      (opts && opts.vstoupit ? '&vstoupit=' + Number(opts.vstoupit) : '');
     return {ok: true};
   }
 
@@ -548,7 +562,7 @@
     return root;
   }
 
-  global.HubServer = {captureLocal, localBack, backTo, go, panel, gate,
+  global.HubServer = {takeVstoupit, captureLocal, localBack, backTo, go, panel, gate,
                       isAppWindow, hostOf, appAtLeast, oldAppNote, friendly};
 
 })(window);
