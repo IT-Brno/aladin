@@ -4660,7 +4660,7 @@
       const umi = el('div', 'set-note hlas-umi');
       umi.textContent = ev.connected
         ? 'Zapnuté: 🎙 diktování do pole, 🔊 předčítání odpovědí a 🎧 hovor s Claudem — ' +
-          'klikni na sluchátka vedle mikrofonu, mluv, po chvilce ticha se to pošle a odpověď se přečte.'
+          'klikni na vlnku vedle mikrofonu, mluv, po chvilce ticha se to pošle a odpověď se přečte.'
         : 'Bez ElevenLabs mikrofon, hovor ani předčítání nejsou. Napoj ho vlastním API klíčem ' +
           '(platí se kredity tvého účtu ElevenLabs).';
       cteniWrap.appendChild(umi);
@@ -4681,7 +4681,7 @@
         // Na telefonu se title neukáže — co platí, musí být vidět.
         cteniWrap.appendChild(el('div', 'set-note',
           'Zaškrtnuté: odpovědi se čtou samy. Nezaškrtnuté: jen když klepneš na 🔊 u zprávy. ' +
-          'Při hovoru s Claudem (sluchátka) se čtou vždycky. Tón si řekni přímo Claudovi ' +
+          'Při hovoru s Claudem (vlnka) se čtou vždycky. Tón si řekni přímo Claudovi ' +
           '(„mluv pomaleji“, „klidněji“, „živěji“) — přeladí si hlas sám.'));
         // Jak si Claude hlas na přání přeladil (hlas.js, značka [[hlas: …]]).
         const lad = window.HubHlas && HubHlas.ladeni ? HubHlas.ladeni.get() : {};

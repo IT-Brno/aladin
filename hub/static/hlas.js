@@ -4,7 +4,7 @@
  * přepis řeči (Scribe) a hlas (Text to Speech, proudem). Kdo ElevenLabs
  * napojený nemá (Nastavení → Hlas), mikrofon, Hovor ani 🔊 nevidí.
  *
- * Hovor: klik na sluchátka → mluvíš, po chvilce ticha se řeč přepíše a sama
+ * Hovor: klik na vlnku → mluvíš, po chvilce ticha se řeč přepíše a sama
  * odešle Claudovi, jeho odpověď se přečte nahlas a mikrofon se zase zapne.
  * Jako hlasový agent, jen se mluví s Claudem v tomhle chatu.
  */
@@ -538,7 +538,7 @@
   /* ── hovor s Claudem ─────────────────────────────────────────────────────
      Jako hlasový agent: poslouchá → po tichu přepíše a pošle → Claude odpovídá
      a odpověď se čte (cteni.js přes auto) → až dočte a Claude nepracuje,
-     poslouchá znovu. Druhý klik na sluchátka nebo Esc hovor ukončí. */
+     poslouchá znovu. Druhý klik na vlnku nebo Esc hovor ukončí. */
   const TICHO_MS = 1300;               // tolik ticha po řeči = domluvil
   const PRAH = 0.07;                   // úroveň z měřiče (0–1), nad ní je řeč
   const MAX_VETA_S = 90;
@@ -881,7 +881,7 @@
     return true;
   }
 
-  /* Tlačítko se sluchátky vedle mikrofonu. opts: {odeslat(text), pracuje(), notice}. */
+  /* Tlačítko s vlnkou vedle mikrofonu. opts: {odeslat(text), pracuje(), notice}. */
   function hovor(btn, input, opts = {}) {
     if (!btn || !input || !opts.odeslat) return;
     btn.hidden = true;
