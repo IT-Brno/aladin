@@ -34,6 +34,7 @@
     box.append(seznam, lista);
     let data = null;
     let timer = null;
+    const zkouseno = new Set();      // co už se v průvodci samo instalovalo
     const otevreno = new Set();      // u kterých položek je rozbalený ruční návod
 
     const chyba = (e) => (io.toast ? io.toast(e.message || String(e)) : alert(e.message || e));
@@ -53,6 +54,12 @@
       kresli();
       if (opts.onChange) opts.onChange(data);
       if (data.job && data.job.running) timer = setTimeout(() => nacti(true), POLL);
+      else if (opts.auto) {
+        // V průvodci se chybějící věci doinstalují samy, jedna po druhé;
+        // co se jednou nepovedlo, se znovu nezkouší (ruční návod se ukáže).
+        const dalsi = viditelne().find((p) => !p.ok && p.auto && !p.ceka_na.length && !zkouseno.has(p.id));
+        if (dalsi) { zkouseno.add(dalsi.id); instaluj(dalsi); }
+      }
     }
 
     // Ke které funkci z průvodce (onboarding.js, krok Funkce) položka patří.
