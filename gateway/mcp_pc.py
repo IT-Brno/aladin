@@ -24,6 +24,8 @@ a Gemini dávají smysl jen tam, kde běží — ty se nenabízejí.
 import json
 import re
 
+from hub import github_repa
+
 from . import firmy, mcp, mcp_sdilene, safefs, workspace
 
 JMENO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}")
@@ -43,12 +45,41 @@ def _servery(user):
     return servers if isinstance(servers, dict) else {}
 
 
+def _pravidla_github(user, jmeno):
+    """Seznam rep účtu GitHubu z prostoru (~/.claude/hub-github-repa.json).
+    Chybí nebo je poškozený → prázdný = nepustí nic."""
+    home = workspace.home_for(user)
+    raw = safefs.read_text(home, ".claude/hub-github-repa.json", 1024 * 1024) if home else None
+    try:
+        u = ((json.loads(raw or "{}").get("ucty") or {}).get(jmeno) or {})
+    except (ValueError, AttributeError):
+        u = {}
+    return github_repa.Pravidla(u.get("repa") or {} if u.get("zapnuto") else {})
+
+
+def _posli(owner, jmeno, sluzba, relace, msg):
+    """Zpráva napojení z prostoru přes bránu; GitHub jen do vybraných rep."""
+    entry = {"kind": "ucet", "owner": int(owner["id"]), "account": jmeno, "service": sluzba}
+
+    def poslat(m):
+        return mcp_sdilene.POOL.get("pc-" + jmeno, int(owner["id"]), relace, entry).send(m)
+    try:
+        if sluzba == "github":
+            return github_repa.pres_filtr(_pravidla_github(owner, jmeno), msg, poslat)
+        return poslat(msg)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Služba není k dosažení: {exc}") from None
+
+
 def _moje(user):
     """Napojení z prostoru, která jde obsloužit z brány: {jméno: služba}."""
     out = {}
     for jmeno, spec in _servery(user).items():
         if not isinstance(spec, dict) or not JMENO.fullmatch(str(jmeno)) or jmeno in VYNECHAT \
                 or jmeno.startswith(("sdilene-", "server-")) or jmeno == ALADIN:
+            continue
+        if github_repa.je_most(spec) and jmeno.startswith("github-"):
+            out[jmeno] = "github"          # jen vybraná repa — přes filtr (volani)
             continue
         url = str(spec.get("url") or "")
         if url.startswith("https://"):
@@ -186,12 +217,7 @@ def volani(h, user, jmeno, relace, msg, kam=None, firma=""):
         sluzba = _moje(owner).get(jmeno)
         if not sluzba:
             raise PermissionError("Tohle napojení v prostoru nemá.")
-        entry = {"kind": "ucet", "owner": int(owner["id"]), "account": jmeno, "service": sluzba}
-        item = mcp_sdilene.POOL.get("pc-" + jmeno, int(owner["id"]), relace, entry)
-        try:
-            return item.send(msg)
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"Služba není k dosažení: {exc}") from None
+        return _posli(owner, jmeno, sluzba, relace, msg)
     if jmeno == ALADIN:
         vault = _vault_firmy(user, firma)
         odpoved = (_aladin_firma(h, user, vault, msg) if vault
@@ -202,9 +228,4 @@ def volani(h, user, jmeno, relace, msg, kam=None, firma=""):
     sluzba = _moje(user).get(jmeno)
     if not sluzba:
         raise PermissionError("Tohle napojení v prostoru na serveru nemáš.")
-    entry = {"kind": "ucet", "owner": int(user["id"]), "account": jmeno, "service": sluzba}
-    item = mcp_sdilene.POOL.get("pc-" + jmeno, int(user["id"]), relace, entry)
-    try:
-        return item.send(msg)
-    except (OSError, ValueError) as exc:
-        raise RuntimeError(f"Služba není k dosažení: {exc}") from None
+    return _posli(user, jmeno, sluzba, relace, msg)

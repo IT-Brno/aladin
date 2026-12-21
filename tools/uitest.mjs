@@ -135,13 +135,24 @@ for (const jmeno of profily) {
     t('terminálový tab jde otevřít', true);
 
     // Tab s agentem — teprve v něm je bublina s polem na psaní.
-    // Na úzkém rozvržení (telefon) je #btn-new-agent schovaný — nový chat je pod „+" v liště.
-    if (await page.locator('#btn-new-agent').isVisible()) {
+    // Nový chat se otevírá tím, co je zrovna vidět: „+ Nový chat" v liště tabů,
+    // tužka v horní liště (telefon), jinak „Nový chat" v panelu (motiv Claude
+    // lištu tabů na počítači schová; zavřený šuplík je mimo obrazovku, ale
+    // isVisible() ho za viditelný považuje — proto kontrola polohy).
+    const naObrazovce = (sel) => page.locator(sel).evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && getComputedStyle(e).visibility !== 'hidden';
+    }).catch(() => false);
+    if (await naObrazovce('#btn-new-agent')) {
       await page.click('#btn-new-agent');
-    } else {
+    } else if (await naObrazovce('#btn-new-top')) {
       await page.click('#btn-new-top');
-      await page.waitForTimeout(450);     // hub první 0,3 s po otevření menu klik ignoruje (MENU_ARM_MS)
-      await page.locator('.ctxmenu button').first().click();
+    } else {
+      if (!(await naObrazovce('#btn-drawer-new'))) {
+        await page.click('#btn-drawer');
+        await page.waitForTimeout(450);
+      }
+      await page.click('#btn-drawer-new');
     }
     const bublina = page.locator('.pane.active .composer.on .composer-input');
     /* Claude Code se u nové složky ptá na důvěru a bublina na to správně
@@ -176,33 +187,49 @@ for (const jmeno of profily) {
     t('pole na psaní se načte', nacetla, proc);
 
     if (nacetla) {
-      // Přepínání modelu — chip a jeho nabídka.
+      /* Model, příkazy i režim jsou od 2.191.1 v jedné nabídce „Možnosti"
+         (čip [data-act=model], composer.js optsMenu) — panel .plus-sheet,
+         na počítači jako bublina nad polem. Každá volba je jeho podstránka. */
       const chip = page.locator('.pane.active [data-act=model]');
-      t('chip modelu je vidět', await chip.isVisible());
-      await chip.click();
-      await page.waitForTimeout(700);
-      const polozky = await page.locator('.ctxmenu button, #ctxmenu button').count();
-      t('nabídka modelů se otevře', polozky > 0, `${polozky} položek`);
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(300);
+      const radky = page.locator('.plus-sheet.open .plus-row');
+      const zavriPanel = async () => {   // Escape vrací o stránku zpět, až z první zavře
+        for (let i = 0; i < 4 && await page.locator('.plus-sheet.open').count(); i++) {
+          await page.keyboard.press('Escape');
+          await page.waitForTimeout(300);
+        }
+      };
+      const moznost = async (nazev) => {
+        await chip.click();
+        await page.waitForTimeout(500);   // panel ignoruje klik prvních 250 ms (doznívající ťuknutí)
+        await radky.filter({ has: page.locator('.plus-row-l', { hasText: nazev }) }).first().click();
+        await page.waitForTimeout(700);
+        return page.locator('.plus-sheet.open .plus-row-l').allInnerTexts();
+      };
+      t('čip Možnosti je vidět', await chip.isVisible());
 
-      // Slash příkazy
-      await page.locator('.pane.active [data-act=slash]').click();
-      await page.waitForTimeout(700);
-      const slashu = await page.locator('.ctxmenu button, #ctxmenu button').count();
+      const modely = await moznost('Model a effort');
+      t('nabídka modelů se otevře', modely.length > 0, `${modely.length} položek`);
+      await zavriPanel();
+
+      const slashu = (await moznost('Příkazy')).length;
       t('nabídka / příkazů se otevře', slashu > 0, `${slashu} položek`);
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(300);
+      await zavriPanel();
 
-      // Režimy: Claude se pouští s možností bypassu, takže v nabídce je vždy.
-      await page.locator('.pane.active [data-act=mode]').click();
-      await page.waitForTimeout(700);
-      const rezimy = await page.locator('.ctxmenu button, #ctxmenu button').allInnerTexts();
-      t('nabídka režimů má Auto i Bypass',
-        rezimy.some((x) => /^\s*\S*\s*Bypass/.test(x)) && rezimy.some((x) => /(^|\s)Auto\s*$/.test(x)),
-        rezimy.map((x) => x.trim()).join(', '));
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(300);
+      /* Režimy: Bypass je od 2.115.0 ve výchozím stavu skrytý (Nastavení →
+         Panel a lišta → Pole na psaní → bypass). Claude se pouští s možností
+         bypassu, takže po zapnutí přepínače v nabídce být musí. Přepínač žije
+         v localStorage — ten má každý kontext Playwrightu vlastní a prázdný. */
+      const maBypass = (r) => r.some((x) => /^\s*Bypass/.test(x));
+      const maAuto = (r) => r.some((x) => /^\s*Auto\s*$/.test(x));
+      let rezimy = await moznost('Režim');
+      t('nabídka režimů má Auto, Bypass jen na přání',
+        maAuto(rezimy) && !maBypass(rezimy), rezimy.map((x) => x.trim()).join(', '));
+      await zavriPanel();
+      await page.evaluate(() => window.HubPole.set('bypass', true));
+      rezimy = await moznost('Režim');
+      t('se zapnutým bypassem má nabídka i Bypass',
+        maAuto(rezimy) && maBypass(rezimy), rezimy.map((x) => x.trim()).join(', '));
+      await zavriPanel();
 
       t('jde psát do pole', await (async () => {
         await bublina.fill('zkouška psaní');
@@ -272,7 +299,9 @@ for (const jmeno of profily) {
     await page.waitForTimeout(1500);
     t('sekce Účet se vykreslí',
       await page.locator('.set-panel .set-title', { hasText: 'Účet' }).first().isVisible());
-    await page.locator('.set-close').click();
+    await page.locator('.set-modal .set-x').first().click();   // od 2.98.0 křížek v hlavičce, „Zavřít" dole je skryté
+    await page.waitForTimeout(400);
+    t('nastavení se zavře', !(await page.locator('.set-modal').isVisible()));
 
     t('žádné chyby v konzoli', chyby.length === 0, chyby.slice(0, 2).join(' | '));
   } catch (exc) {

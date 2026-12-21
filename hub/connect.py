@@ -270,8 +270,10 @@ def _slug(text, limit=30):
 
 def _user_servers():
     # Napojení zabalená do zástupce (hub/mcp_lina.py) se porovnávají v původní podobě.
-    from . import mcp_lina
-    return {k: mcp_lina.puvodni(v) for k, v in (core._claude_json().get("mcpServers") or {}).items()}
+    # GitHub „jen vybraná repa“ (hub/github_repa.py) taky — jako adresa + token.
+    from . import github_repa, mcp_lina
+    return {k: github_repa.puvodni(mcp_lina.puvodni(v))
+            for k, v in (core._claude_json().get("mcpServers") or {}).items()}
 
 
 _recheck_waiting = threading.Event()
@@ -547,7 +549,7 @@ def _auth_metadata_url(url):
     return ""
 
 
-def add_custom(label, url, client_id="", client_secret=""):
+def add_custom(label, url, client_id="", client_secret="", header=""):
     """Vlastní napojení: registrace a podle odpovědi serveru buď hotovo
     (server přihlášení nechce), nebo přihlášení OAuth jako u Freela."""
     claude = _claude()
@@ -569,6 +571,13 @@ def add_custom(label, url, client_id="", client_secret=""):
     if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", client_id):
         return {"ok": False, "detail": "Do OAuth Client ID se dostal e-mail (nejspíš z "
                 "automatického vyplnění). Pole nech prázdné — server si klienta zaregistruje sám."}
+    hlavicka = None
+    if (header or "").strip():
+        k, sep, v = header.partition(":")
+        k, v = k.strip(), v.strip()
+        if not sep or not v or not re.fullmatch(r"[A-Za-z0-9-]{1,60}", k):
+            return {"ok": False, "detail": "Hlavička má mít tvar Název: hodnota (třeba Authorization: Bearer …)."}
+        hlavicka = (k, v)
     path = urllib.parse.urlparse(url).path.rstrip("/")
     transport = "sse" if path.endswith("/sse") else "http"
     meta = _auth_metadata_url(url) if url.startswith("https://") else ""
@@ -579,10 +588,14 @@ def add_custom(label, url, client_id="", client_secret=""):
         oauth = {"authServerMetadataUrl": meta}
         if client_id:
             oauth.update(clientId=client_id, callbackPort=CUSTOM_CALLBACK_PORT)
-        argv = [claude, "mcp", "add-json", name,
-                json.dumps({"type": transport, "url": url, "oauth": oauth}), "-s", "user"]
+        spec = {"type": transport, "url": url, "oauth": oauth}
+        if hlavicka:
+            spec["headers"] = {hlavicka[0]: hlavicka[1]}
+        argv = [claude, "mcp", "add-json", name, json.dumps(spec), "-s", "user"]
     else:
         argv = [claude, "mcp", "add", "--transport", transport, "-s", "user", name, url]
+        if hlavicka:
+            argv += ["--header", "%s: %s" % hlavicka]
         if client_id:
             # Vlastní klient má u služby předem zapsanou adresu pro přesměrování;
             # bez pevného portu by Claude Code poslal pokaždé jiný a nesedělo by to.
@@ -618,6 +631,76 @@ def add_custom(label, url, client_id="", client_secret=""):
         return {"ok": False, "detail": hint}
     write_claude_md()
     return {**started, "name": name}
+
+
+def zjisti_napojeni(url):
+    """Průvodce „Přidat vlastní napojení“, krok 1 → 2: co je na adrese zač a jak se
+    do něj přihlašuje. {ok, host, nazev, auth: oauth|hlavicka|zadne}.
+    OAuth = server při 401 ukazuje na metadata přihlášení; 401 bez nich = klíč v hlavičce;
+    odpověď bez 401 = bez přihlášení."""
+    try:
+        url = _custom_url(url)
+    except ValueError as exc:
+        return {"ok": False, "detail": str(exc)}
+    parts = urllib.parse.urlparse(url)
+    host = parts.hostname or ""
+    nazev = re.sub(r"^(www|mcp|api)\.", "", host).split(".")[0].replace("-", " ").title() or host
+    if re.fullmatch(r"[0-9.:]+|localhost", host):
+        nazev = "Místní server"
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "claude-code-hub", "version": "1"}}}).encode()
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            r.read(2000)
+        return {"ok": True, "host": host, "nazev": nazev, "auth": "zadne"}
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            www = exc.headers.get("WWW-Authenticate") or ""
+            oauth = "resource_metadata" in www or bool(_auth_metadata_url(url) if url.startswith("https://") else "")
+            if not oauth:
+                try:
+                    with urllib.request.urlopen(urllib.parse.urlunparse(
+                            parts._replace(path="/.well-known/oauth-authorization-server", query="")), timeout=6) as r2:
+                        oauth = r2.status == 200
+                except Exception:
+                    oauth = False
+            return {"ok": True, "host": host, "nazev": nazev, "auth": "oauth" if oauth else "hlavicka"}
+        if exc.code in (400, 404, 405, 406):
+            # Server žije, jen na tomhle požadavku nesouhlasí — přihlášení neřešíme.
+            return {"ok": True, "host": host, "nazev": nazev, "auth": "zadne", "varovani": "Server neodpověděl jako MCP (HTTP %d)." % exc.code}
+        return {"ok": False, "detail": "Server odpověděl chybou %d." % exc.code}
+    except Exception:
+        return {"ok": False, "detail": "Na tuhle adresu se nedá dovolat. Zkontroluj ji."}
+
+
+def add_prikaz(label, prikaz):
+    """Místní napojení spouštěné příkazem (stdio), třeba `npx -y balicek`."""
+    import shlex
+    claude = _claude()
+    if not claude:
+        return {"ok": False, "detail": "Claude Code (claude) tu není nainstalovaný."}
+    name = _slug(label)
+    if not name:
+        return {"ok": False, "detail": "Pojmenuj napojení, ať se dá poznat."}
+    if name in _user_servers() or name in SERVICES or name.startswith(SHARED_PREFIX) \
+            or name in ("playwright", GOOGLE_MCP_NAME):
+        return {"ok": False, "detail": f"Napojení „{name}“ už je — zvol jiný název."}
+    try:
+        argv = shlex.split(prikaz or "")
+    except ValueError:
+        return {"ok": False, "detail": "Příkaz má nespárované uvozovky."}
+    if not argv or argv[0].startswith("-"):
+        return {"ok": False, "detail": "Zadej příkaz, kterým se napojení spustí (třeba npx -y balicek)."}
+    r = _run([claude, "mcp", "add", "-s", "user", name, "--"] + argv)
+    if r.returncode != 0:
+        return {"ok": False, "detail": (r.stderr or r.stdout or "nepovedlo se").strip()[:300]}
+    core.log(f"služby: přidáno místní napojení {name}")
+    write_claude_md()
+    _recheck()
+    return {"ok": True, "name": name, "login": {"done": True, "message": f"Napojení {name} přidané."}}
 
 
 def services(refresh=False):
@@ -710,7 +793,7 @@ def _key_rejected(spec, key):
     return ""
 
 
-def add_account(service, label="", account="", client_id="", client_secret=""):
+def add_account(service, label="", account="", client_id="", client_secret="", header=""):
     """Přidá účet a rovnou spustí přihlášení. Vrací {ok, name, login|detail}."""
     spec = SERVICES.get(service)
     if not spec:
@@ -718,7 +801,7 @@ def add_account(service, label="", account="", client_id="", client_secret=""):
     if spec["kind"] == "google":
         return google_login_start()
     if spec["kind"] == "custom":
-        return add_custom(label, account, client_id, client_secret)
+        return add_custom(label, account, client_id, client_secret, header)
     if spec["kind"] == "whatsapp":
         if not _claude():
             return {"ok": False, "detail": "Claude Code (claude) tu není nainstalovaný."}
@@ -1276,6 +1359,9 @@ def _github_register(token=""):
     if r.returncode != 0:
         return False, (r.stderr or r.stdout or "nepovedlo se").strip()[:300], ""
     core.log(f"služby: GitHub {login} napojený (MCP + gh)")
+    # Znovu přihlášený účet s omezením na vybraná repa → zase přes most.
+    from . import github_repa
+    github_repa.srovnej(name)
     write_claude_md()
     _recheck()
     return True, f"GitHub {login} napojený — MCP nástroje i gh a git.", name
@@ -1804,7 +1890,7 @@ def login_start(name):
             return {"ok": True, "login": {"id": login.id, "url": "", "done": True,
                                           "message": login.message}}
         detail = login.message or _last_line(_clean(login.raw)) or \
-            "Claude Code adresu k přihlášení nevypsal."
+            "Claude adresu k přihlášení nevypsal."
     login.cancel()
     return {"ok": False, "detail": detail}
 
@@ -1939,6 +2025,10 @@ def _sync_on_start():
         core.log(f"napojení WhatsApp při startu: {exc}", "warn")
     try:
         github_upgrade()
+        if not core.TEST_MODE:
+            # „Jen vybraná repa“ — most podle nastavení (i po přesunu appky jinam).
+            from . import github_repa
+            github_repa.srovnej()
     except Exception as exc:
         core.log(f"napojení GitHub při startu: {exc}", "warn")
     try:

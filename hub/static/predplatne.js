@@ -149,7 +149,7 @@
     st = st || {};
     const u = st.ucet || {};
     const items = [{id: '', label: 'Běžné přihlášení', pevne: true, active: !st.aktivni,
-                    sub: u.email ? u.email + (u.plan ? ' · ' + u.plan : '') : 'Claude Code na tomhle počítači'}];
+                    sub: u.email ? u.email + (u.plan ? ' · ' + u.plan : '') : 'Přihlášení ke Claudovi na tomhle počítači'}];
     for (const p of st.predplatna || []) items.push(Object.assign({}, p));
     return {kde: 'lokal', items, limity: st.limity || {}, pocita: !!st.limity_pocita, raw: st};
   }
@@ -396,7 +396,7 @@
       const dalsi = data.items.find((x) => x.id !== it.id);
       let text = 'Token se smaže; kdykoli ho můžeš přidat znovu.';
       if (it.active && data.kde === 'lokal') {
-        text = 'Nové chaty na tomhle počítači pak pojedou na běžném přihlášení Claude Code.';
+        text = 'Nové chaty na tomhle počítači pak pojedou na běžném přihlášení.';
       } else if (it.active && dalsi) {
         text = 'Claude pak pojede na „' + dalsi.label + '“.';
       } else if (it.active) {
@@ -459,7 +459,7 @@
       const titles = el('div');
       titles.appendChild(el('div', 'onb-title', opts.replace ? 'Připojit předplatné znovu'
         : opts.dalsi ? 'Přidat předplatné Claude' : 'Claude na tvém předplatném'));
-      titles.appendChild(el('div', 'onb-sub', lokal ? 'Claude Code na tomhle počítači'
+      titles.appendChild(el('div', 'onb-sub', lokal ? 'Aladin na tomhle počítači'
         : global.HubServer ? global.HubServer.hostOf(cfg.gw_server || '') : ''));
       head.appendChild(titles);
       box.appendChild(head);
@@ -536,7 +536,7 @@
       helpBody.appendChild(row2);
       help.appendChild(helpBody);
       const note = el('p', 'onb-note', lokal
-        ? 'Token se uloží jen na tomhle počítači a jen pro tebe. Tvoje běžné přihlášení Claude Code ' +
+        ? 'Token se uloží jen na tomhle počítači a jen pro tebe. Tvoje běžné přihlášení ' +
           'zůstává — mezi předplatnými přepínáš v Nastavení → Účet nebo v chatu u výběru modelu.'
         : 'Propojení platí rok a patří jen tvému účtu na serveru. ' +
           'Na počítači se neukládá. Předplatné se mezi lidmi nesdílí — každý připojuje svoje.');
@@ -722,7 +722,7 @@
       pozn.textContent = d.items.length < 2
         ? 'Máš víc účtů Claude (třeba Max v práci a Pro doma)? Přidej další předplatné a přepínej ' +
           'mezi nimi, když jednomu dojde limit. Běžné přihlášení zůstává.'
-        : 'Na vybraném předplatném jedou nové chaty s Claude Code na tomhle počítači. ' +
+        : 'Na vybraném předplatném jedou nové chaty na tomhle počítači. ' +
           'Rychle přepneš i v chatu u výběru modelu (na telefonu v nabídce ⋯).';
     }}));
     return box;

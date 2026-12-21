@@ -130,7 +130,7 @@
           <span class="onb-mark"></span>
           <div>
             <div class="onb-title">Statistiky</div>
-            <div class="onb-sub">Z toho, co si Claude Code ukládá na disk</div>
+            <div class="onb-sub">Z historie chatů uložené na tomhle počítači</div>
           </div>
         </div>
         <div class="onb-body"></div>
@@ -197,7 +197,7 @@
     const body = root.querySelector('.onb-body');
     body.textContent = '';
 
-    const planSec = section('Limit předplatného', 'Totéž, co ukazuje /usage v Claude Code.');
+    const planSec = section('Limit předplatného', 'Totéž, co ukáže příkaz /usage v chatu.');
     const planBox = el('div', 'pl-telo');
     planSec.appendChild(planBox);
     body.insertBefore(planSec, body.firstChild);
@@ -205,7 +205,7 @@
     const t = data.tokens || {};
     const pro = pokrocile();
     root.querySelector('.onb-sub').textContent = pro
-      ? 'Z toho, co si Claude Code ukládá na disk'
+      ? 'Z toho, co Aladin ukládá na disk'
       : 'Jak často s Claudem pracuješ';
 
     // ── velká čísla ──────────────────────────────────────────────────────
@@ -233,6 +233,8 @@
       tiles.appendChild(tile(String(dni), tvar(dni, 'den s prací', 'dny s prací', 'dní s prací')));
     }
     body.appendChild(tiles);
+    // Tipy pro tebe — tři nejdůležitější a rozbor používání (tipy.js).
+    if (global.HubTipy) body.appendChild(global.HubTipy.sekce({kompaktni: true, zeStatistik: true}));
 
     // ── denní doba ───────────────────────────────────────────────────────
     const hours = (data.hours || []).map((v, h) => ({
@@ -340,59 +342,19 @@
   function konec(body) {
     const tymBox = el('div', 'st-tym');
     body.appendChild(tymBox);
-    // Server admin: other people live in their own tab (Ostatní), as cards.
-    if (!spravce()) kresliTym(tymBox);
+    // Server admin: everyone on one page under the own stats (prehledSpravce).
+    kresliTym(tymBox);
 
     const foot = el('div', 'set-note',
       'Počítáno z ~/.claude — tokeny z přepisů sezení, zprávy z historie. ' +
       (data.rescanned ? `Nově přečteno ${data.rescanned} souborů.` : 'Z mezipaměti.'));
     body.appendChild(foot);
-    if (spravce()) zalozky(body);
   }
 
-  /* ── Moje × Ostatní (jen správce na serveru) ───────────────────────────
-     Moje = vlastní statistiky jako dřív; Ostatní = každý člověk na serveru
-     ve vlastní kartě se vším, co o něm brána ví. */
-  let zalozka = 'moje';
   const spravce = () => {
     const u = io && io.state && io.state.config && io.state.config.gateway_user;
     return !!(u && u.role === 'admin');
   };
-  function zalozky(body) {
-    const moje = el('div', 'st-zalozka');
-    while (body.firstChild) moje.appendChild(body.firstChild);
-    const interni = el('div', 'st-zalozka');
-    const externi = el('div', 'st-zalozka');
-    const nakresleno = {};
-    const lista = el('div', 'st-prepinac');
-    lista.setAttribute('role', 'tablist');
-    const tlacitka = {};
-    const ukaz = (k) => {
-      zalozka = k;
-      moje.hidden = k !== 'moje';
-      interni.hidden = k !== 'interni';
-      externi.hidden = k !== 'externi';
-      for (const [kk, b] of Object.entries(tlacitka)) {
-        b.classList.toggle('on', kk === k);
-        b.setAttribute('aria-selected', String(kk === k));
-      }
-      if ((k === 'interni' || k === 'externi') && !nakresleno[k]) {
-        nakresleno[k] = true;
-        kresliTym(k === 'interni' ? interni : externi, k);
-      }
-    };
-    for (const [k, t] of [['moje', 'Moje'], ['interni', 'Interní'], ['externi', 'Externí']]) {
-      const b = el('button', 'st-prepinac-btn', t);
-      b.type = 'button';
-      b.setAttribute('role', 'tab');
-      b.onclick = () => ukaz(k);
-      tlacitka[k] = b;
-      lista.appendChild(b);
-    }
-    body.append(lista, moje, interni, externi);
-    ukaz(zalozka);
-  }
-
   /* ── tým: spotřeba po lidech a týdenní limity ────────────────────────────
      Jen na serveru (brána). Správce vidí všechny (server i počítače na
      stejném předplatném) a každému nastaví týdenní limit — v USD, procentech
@@ -603,7 +565,7 @@
       if (!root) return;
     }
     const ucet = (r) => ucty[(r.email || '').toLowerCase()] || null;
-    if (admin) { kartyLidi(box, d, lide, ucet, ucData, pr, prekresli, skupina); return; }
+    if (admin) { prehledSpravce(box, d, lide, ucet, ucData, pr, prekresli); return; }
     const skupiny = admin
       ? [['Interní', lide.filter((r) => !(ucet(r) || {}).verejny)],
          ['Externí — z veřejné registrace', lide.filter((r) => (ucet(r) || {}).verejny)]]
@@ -766,65 +728,217 @@
     return out;
   }
 
-  function kartyLidi(box, d, lide, ucet, ucData, pr, prekresli, skupina) {
-    const ja = (((io.state.config || {}).gateway_user || {}).email || (ucData && ucData.ja) || '').toLowerCase();
-    const externi = skupina === 'externi';
-    const ostatni = lide.filter((r) => (r.email || '').toLowerCase() !== ja &&
-      !!(ucet(r) || {}).verejny === externi);
+  /* ── Správce: celý tým na jedné stránce ─────────────────────────────────
+     Pod vlastními statistikami jeden seznam všech lidí (bez záložek): interní
+     fialově, externí z veřejné registrace šedě. Klik na člověka rozbalí jeho
+     kartu se vším (kartaCloveka). Pod seznamem celkový přehled týmu — kolik,
+     kdy, na čem a jakými modely, jako dřív v Týmu. */
+  const rozbaleno = new Set();
+  function prehledSpravce(box, d, lide, ucet, ucData, pr, prekresli) {
     box.textContent = '';
-    const s = section(externi ? 'Externí uživatelé — z veřejné registrace' : 'Interní uživatelé',
-      'Každý má svou kartu. Cena v dolarech se ukazuje jen u lidí na klíči API; na předplatném se neplatí, ' +
-      'tam jsou tokeny a procenta limitu. ' + (d.stari != null && d.stari > 90 ? 'Stav před ' + Math.round(d.stari / 60) + ' min.' : ''));
-    if (!ostatni.length) {
-      s.appendChild(el('div', 'set-note', externi ? 'Zatím se nikdo nezaregistroval.' : 'Na serveru zatím nikdo další není.'));
-      box.appendChild(s);
-      return;
-    }
-    // Souhrn nahoře.
-    const tiles = el('div', 'st-tiles st-souhrn');
-    const aktivni = ostatni.filter((r) => (r.tyden || 0) > 0).length;
-    tiles.appendChild(tile(String(ostatni.length), tvar(ostatni.length, 'člověk', 'lidé', 'lidí'),
-      aktivni + ' ' + tvar(aktivni, 'pracoval', 'pracovali', 'pracovalo') + ' za 7 dní'));
-    const api = ostatni.filter(jeApi);
-    if (api.length) {
-      tiles.appendChild(tile(dolary(api.reduce((a, r) => a + (r.tyden || 0), 0)), 'přes API za 7 dní',
-        api.length + ' ' + tvar(api.length, 'člověk', 'lidé', 'lidí') + ' na klíči API · dnes ' +
-        dolary(api.reduce((a, r) => a + (r.dnes || 0), 0))));
-    }
-    tiles.appendChild(tile(cislo(ostatni.reduce((a, r) => a + (r.tokenu || 0), 0)), 'tokenů za 7 dní',
-      'dnes ' + cislo(ostatni.reduce((a, r) => a + (r.tokenu_dnes || 0), 0))));
-    const nad = ostatni.filter((r) => r.stav === 'nad' || r.stopka).length;
-    tiles.appendChild(tile(String(nad), 'nad limitem', ostatni.filter((r) => r.stav === 'blizko').length + ' blízko'));
-    if (ucData && ucData.lide) {
-      const ucty = ucData.lide.filter((x) => !!x.verejny === externi);
-      const novych = ucty.filter((x) => x.created > ucData.ted - 7 * 86400).length;
-      tiles.appendChild(tile(String(novych), 'nových účtů', 'za 7 dní · celkem ' + ucty.length));
-    }
-    s.appendChild(tiles);
+    const externi = (r) => !!(ucet(r) || {}).verejny;
+    const hodnota = (r) => r.tokenu || 0;
+    const serazeni = lide.slice().sort((a, b) => hodnota(b) - hodnota(a) ||
+      String(a.name || a.email).localeCompare(String(b.name || b.email), 'cs'));
+    const int = serazeni.filter((r) => !externi(r));
+    const ext = serazeni.filter(externi);
+    const soucet = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
+
+    const s = section('Tým — kdo jak moc za 7 dní',
+      'Klikni na člověka a rozbalí se jeho detail. Pruh jsou napsané tokeny; cena v dolarech jen u lidí na klíči API ' +
+      '(na předplatném se neplatí). ' + (d.stari != null && d.stari > 90 ? 'Stav před ' + Math.round(d.stari / 60) + ' min.' : ''));
+    const legenda = el('div', 'st-legenda');
+    legenda.append(el('span', 'st-leg interni', 'Interní · ' + int.length),
+                   el('span', 'st-leg externi', 'Externí z registrace · ' + ext.length));
+    s.appendChild(legenda);
+
     let hledat = null;
-    if (ostatni.length > 6) {
+    if (serazeni.length > 8) {
       hledat = el('input', 'set-input st-lide-hledat');
       hledat.type = 'search';
       hledat.placeholder = 'Hledat člověka…';
       s.appendChild(hledat);
     }
-    const karty = [];
-    for (const clenove of [ostatni]) {
-      const grid = el('div', 'st-lide');
-      for (const r of clenove) {
-        const k = kartaCloveka(r, ucet(r), pr, ucData, lide, prekresli);
-        karty.push([k, ((r.name || '') + ' ' + r.email).toLowerCase()]);
-        grid.appendChild(k);
-      }
-      s.appendChild(grid);
+    const max = Math.max(1, ...serazeni.map(hodnota));
+    const list = el('div', 'st-tym-rows st-tym-vsichni');
+    const radky = [];
+    for (const r of serazeni) {
+      const u = ucet(r);
+      const druh = externi(r) ? 'externi' : 'interni';
+      const wrap = el('div', 'st-osoba-wrap ' + druh);
+      const row = el('button', 'st-tym-row st-tym-klik ' + druh + (r.stopka ? ' stopka' : '') +
+                               (r.stav ? ' ' + r.stav : '') + (u && u.disabled ? ' blokovany' : ''));
+      row.type = 'button';
+      row.setAttribute('aria-expanded', 'false');
+      row.appendChild(el('span', 'st-rozbal', '›'));
+      const jm = el('span', 'st-row-name', r.name || (u && u.name) || r.email);
+      row.appendChild(jm);
+      const track = el('span', 'st-track');
+      const fill = el('span', 'st-fill');
+      fill.style.width = (hodnota(r) ? Math.max(1, hodnota(r) / max * 100) : 0) + '%';
+      track.appendChild(fill);
+      row.appendChild(track);
+      row.appendChild(el('span', 'st-row-val', cislo(hodnota(r)) + ' tok.' + (jeApi(r) ? ' · ' + dolary(r.tyden || 0) : '')));
+      let stavText = STAV_TEXT[r.stav] || '';
+      if (r.stopka) stavText = 'stopka';
+      else if (u && u.disabled) stavText = 'zablokovaný';
+      else if (!hodnota(r)) stavText = 'bez práce';
+      row.appendChild(el('span', 'st-tym-stav', stavText));
+      row.title = r.email + '\n' + rozpad(r) + '\nDnes ' + cislo(r.tokenu_dnes || 0) + ' tokenů';
+      wrap.appendChild(row);
+      let karta = null;
+      const prepni = (otevrit) => {
+        if (otevrit && !karta) {
+          karta = kartaCloveka(r, u, pr, ucData, lide, prekresli);
+          karta.classList.add('st-osoba-detail');
+          wrap.appendChild(karta);
+        }
+        if (karta) karta.hidden = !otevrit;
+        row.classList.toggle('otevreny', otevrit);
+        row.setAttribute('aria-expanded', String(otevrit));
+        if (otevrit) rozbaleno.add(r.id); else rozbaleno.delete(r.id);
+      };
+      row.onclick = () => prepni(!(karta && !karta.hidden));
+      if (rozbaleno.has(r.id)) prepni(true);
+      radky.push([wrap, ((r.name || '') + ' ' + r.email + ' ' + ((u && u.name) || '')).toLowerCase()]);
+      list.appendChild(wrap);
     }
+    if (!serazeni.length) list.appendChild(el('div', 'set-note', 'Na serveru zatím nikdo není.'));
+    s.appendChild(list);
     if (hledat) {
       hledat.oninput = () => {
         const q = hledat.value.trim().toLowerCase();
-        for (const [k, t] of karty) k.hidden = !!q && !t.includes(q);
+        for (const [w, t] of radky) w.hidden = !!q && !t.includes(q);
       };
     }
     box.appendChild(s);
+
+    // ── celkový přehled ──────────────────────────────────────────────────
+    const c = section('Celkový přehled týmu', 'Všichni dohromady za posledních 7 dní.');
+    const tiles = el('div', 'st-tiles st-souhrn');
+    const aktivni = serazeni.filter((r) => hodnota(r) > 0).length;
+    tiles.appendChild(tile(String(serazeni.length), tvar(serazeni.length, 'člověk', 'lidé', 'lidí'),
+      aktivni + ' ' + tvar(aktivni, 'pracoval', 'pracovali', 'pracovalo') + ' za 7 dní'));
+    tiles.appendChild(tile(cislo(soucet(serazeni, hodnota)), 'tokenů za 7 dní',
+      'dnes ' + cislo(soucet(serazeni, (r) => r.tokenu_dnes))));
+    const sezeni = soucet(serazeni, (r) => (r.aktivita || {}).sezeni);
+    const zprav = soucet(serazeni, (r) => (r.aktivita || {}).prompty);
+    tiles.appendChild(tile(cislo(zprav), tvar(zprav, 'zpráva', 'zprávy', 'zpráv'),
+      sezeni + ' ' + tvar(sezeni, 'sezení', 'sezení', 'sezení')));
+    const api = serazeni.filter(jeApi);
+    if (api.length) {
+      tiles.appendChild(tile(dolary(soucet(api, (r) => r.tyden)), 'přes API za 7 dní',
+        api.length + ' ' + tvar(api.length, 'člověk', 'lidé', 'lidí') + ' na klíči · dnes ' + dolary(soucet(api, (r) => r.dnes))));
+    }
+    const nad = serazeni.filter((r) => r.stav === 'nad' || r.stopka).length;
+    tiles.appendChild(tile(String(nad), 'nad limitem', serazeni.filter((r) => r.stav === 'blizko').length + ' blízko'));
+    if (ucData && ucData.lide) {
+      const novych = ucData.lide.filter((x) => x.created > ucData.ted - 7 * 86400).length;
+      tiles.appendChild(tile(String(novych), 'nových účtů', 'za 7 dní · celkem ' + ucData.lide.length +
+        ' (externích ' + ucData.lide.filter((x) => x.verejny).length + ')'));
+    }
+    c.appendChild(tiles);
+
+    // Interní × externí: podíl na tokenech.
+    const ti = soucet(int, hodnota), te = soucet(ext, hodnota);
+    if (ti + te > 0) {
+      const podil = el('div', 'st-podil');
+      const pi = el('span', 'st-podil-int');
+      pi.style.width = (ti / (ti + te) * 100) + '%';
+      const pe = el('span', 'st-podil-ext');
+      pe.style.width = (te / (ti + te) * 100) + '%';
+      podil.append(pi, pe);
+      c.appendChild(el('div', 'st-clovek-nadpis', 'Interní × externí'));
+      c.appendChild(podil);
+      c.appendChild(el('div', 'set-note', 'Interní ' + cislo(ti) + ' tokenů (' + Math.round(ti / (ti + te) * 100) + ' %) · externí ' +
+        cislo(te) + ' tokenů (' + Math.round(te / (ti + te) * 100) + ' %)'));
+    }
+
+    // Po dnech: tokeny všech.
+    const dny = [];
+    for (let i = 6; i >= 0; i--) {
+      const dd = new Date(Date.now() - i * 864e5);
+      dny.push({k: dd.toISOString().slice(0, 10), tick: DNY[(dd.getDay() + 6) % 7]});
+    }
+    const poDnech = dny.map(({k, tick}) => ({label: k, full: k, tick,
+      value: soucet(serazeni, (r) => ((r.dny || []).find((x) => x.den === k) || {}).out)}));
+    c.appendChild(el('div', 'st-clovek-nadpis', 'Tokeny po dnech'));
+    c.appendChild(bars(poDnech, {unit: ' tokenů'}));
+
+    // Kdy tým píše (hodiny) a dny v týdnu.
+    const hod = new Array(24).fill(0);
+    const dt = new Array(7).fill(0);
+    for (const r of serazeni) {
+      const a = r.aktivita || {};
+      (a.hodiny || []).forEach((v, h) => { hod[h] += v || 0; });
+      (a.dny_tydne || []).forEach((v, i) => { dt[i] += v || 0; });
+    }
+    if (hod.some(Boolean)) {
+      const vrchol = hod.reduce((m, v, h) => (v > hod[m] ? h : m), 0);
+      c.appendChild(el('div', 'st-clovek-nadpis', 'Kdy tým píše — nejvíc ' + vrchol + ':00–' + vrchol + ':59'));
+      c.appendChild(bars(hod.map((v, h) => ({value: v, label: h + ':00', full: h + ':00–' + h + ':59',
+        tick: h % 6 === 0 ? String(h) : ''})), {unit: ' zpráv'}));
+      c.appendChild(el('div', 'st-clovek-nadpis', 'Dny v týdnu'));
+      c.appendChild(bars(dt.map((v, i) => ({value: v, label: DNY[i], full: DNY[i], tick: DNY[i]})),
+        {unit: ' zpráv', dim: (i) => i.label === 'so' || i.label === 'ne'}));
+    }
+
+    // Na čem a čím: projekty a modely celého týmu.
+    const projekty = {}, modely = {};
+    for (const r of serazeni) {
+      const a = r.aktivita || {};
+      for (const x of a.projekty || []) projekty[x.nazev] = (projekty[x.nazev] || 0) + (x.sezeni || 0);
+      for (const x of a.modely || []) modely[model(x.nazev)] = (modely[model(x.nazev)] || 0) + (x.odpovedi || 0);
+    }
+    const radkyGraf = (nadpis, mapa, jednotky) => {
+      const pol = Object.entries(mapa).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 10);
+      if (!pol.length) return;
+      c.appendChild(el('div', 'st-clovek-nadpis', nadpis));
+      const rows = el('div', 'st-rows');
+      const m = Math.max(1, ...pol.map(([, v]) => v));
+      for (const [n, v] of pol) {
+        const row = el('div', 'st-row');
+        row.appendChild(el('span', 'st-row-name', n));
+        const track = el('span', 'st-track');
+        const fill = el('span', 'st-fill');
+        fill.style.width = Math.max(1, v / m * 100) + '%';
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(el('span', 'st-row-val', cislo(v) + ' ' + jednotky(v)));
+        rows.appendChild(row);
+      }
+      c.appendChild(rows);
+    };
+    radkyGraf('Na čem tým pracuje', projekty, (v) => tvar(v, 'sezení', 'sezení', 'sezení'));
+    radkyGraf('Modely', modely, (v) => tvar(v, 'odpověď', 'odpovědi', 'odpovědí'));
+    box.appendChild(c);
+
+    // Kdo je jak blízko skutečnému limitu předplatného.
+    const sPlan = serazeni.filter((r) => r.plan && r.plan.ok);
+    if (sPlan.length) {
+      const p = section('Tým — limit předplatného', 'Skutečná procenta limitu od Anthropic u těch, kdo mají v prostoru předplatné ' +
+        '(připojené z appky, nebo přihlášené přímo v prostoru). Zahrnují i počítač na stejném předplatném.');
+      const rows = el('div', 'st-tym-rows');
+      for (const r of sPlan) {
+        const row = el('div', 'st-tym-row ' + (externi(r) ? 'externi' : 'interni'));
+        row.appendChild(el('span', 'st-row-name', r.name || r.email));
+        for (const [nazev, okno] of [['5 h', r.plan.session], ['týden', r.plan.week]]) {
+          if (!okno) continue;
+          const track = el('span', 'st-track');
+          const fill = el('span', 'st-fill');
+          fill.style.width = Math.max(1, Math.min(100, okno.pct)) + '%';
+          if (okno.pct >= 95) fill.style.background = 'var(--red)';
+          track.appendChild(fill);
+          row.appendChild(track);
+          const v = el('span', 'st-row-val', nazev + ' ' + Math.round(okno.pct) + ' %');
+          v.title = zbyva(okno.resets) + (r.plan.stare ? ' (poslední známý stav)' : '');
+          row.appendChild(v);
+        }
+        rows.appendChild(row);
+      }
+      p.appendChild(rows);
+      box.appendChild(p);
+    }
   }
 
   function kartaCloveka(r, u, pr, ucData, lide, prekresli) {

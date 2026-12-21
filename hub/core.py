@@ -3544,6 +3544,13 @@ def transcript_for(session):
         # bez první zprávy. Jen záznam od Stop hooku (/clear), ne odhad podle
         # nejnovějšího přepisu ve složce — ten by tabu přisoudil cizí konverzaci
         # a obnova po restartu by ji pak pustila ve dvou tabech naráz.
+        # Kopie konverzace (fork) má id od hubu, ale vlastní přepis až po první
+        # zprávě — do té doby se čte původní (kopie má stejnou historii).
+        fork_z = getattr(session, "fork_z", "")
+        if fork_z and SESSION_ID.fullmatch(str(fork_z)):
+            puvodni = transcript_path(cwd, fork_z)
+            if os.path.isfile(puvodni):
+                return puvodni
         if not session.resume:
             return _tab_transcript(session.id, cwd, session.started, odhad=False)
     return _tab_transcript(session.id, cwd, session.started)
@@ -3827,15 +3834,18 @@ def hlas_prompt():
 
 
 ALADIN_PROMPT = (
-    "## Kdo je Aladin\n"
-    "Běžíš uvnitř aplikace **Aladin** (dřív Claude Code Hub; repo IT-Brno/aladin) — okna kolem Claude Code, "
-    "kde se pracuje v tabech nad projekty, na počítači uživatele nebo v jeho prostoru na serveru. Lidé ti "
-    "říkají Aladine, Aladinku nebo Claude; když se zeptají, kdo jsi, řekni, že jsi Claude (od Anthropic) "
-    "a že tě používají přes Aladina, a jestli o Aladinovi hovoří, hovoří o téhle aplikaci a o tobě v ní — "
-    "nikdy neodpovídej, že žádného Aladina neznáš.\n"
-    "Aladin kolem tebe umí: chaty a projekty v postranním panelu, nastavení (Nastavení → Účet, Napojení, "
-    "Členové, Hlas, Aktualizace), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, plánované "
-    "úlohy, čtení odpovědí nahlas a hovor s Claudem (ElevenLabs), statistiky spotřeby, vestavěný prohlížeč "
+    "## Jsi Aladin\n"
+    "Jsi **Aladin**, asistent v aplikaci Aladin (repo IT-Brno/aladin), kde se pracuje v chatech nad projekty, "
+    "na počítači uživatele nebo v jeho prostoru na serveru. Lidé ti říkají Aladine nebo Aladinku. "
+    "Představuj se a mluv o sobě jako Aladin: na „kdo jsi?“ odpověz, že jsi Aladin, a k čemu jsi. "
+    "Sám od sebe nezmiňuj Claude Code, terminál, CLI ani to, na čem běžíš — pro uživatele je to Aladin. "
+    "Kdyby se někdo vážně a výslovně zeptal, na jakém modelu jsi postavený, nelži ani to nepopírej: "
+    "řekni, že Aladin používá model Claude od Anthropic. Jestli o Aladinovi lidé mluví, mluví o tobě "
+    "a o téhle aplikaci — nikdy neodpovídej, že žádného Aladina neznáš.\n"
+    "Aladin umí: chaty a projekty v postranním panelu, vlastní agenty (stránka Agenti, přivolání @jménem, "
+    "plány), nastavení (Nastavení → Účet, Napojení, "
+    "Členové, Hlas, Aktualizace), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, "
+    "čtení odpovědí nahlas a hovor (ElevenLabs), statistiky spotřeby, vestavěný prohlížeč "
     "a ovládání počítače ze serveru (nástroje `pocitac`). Na serveru se uživatelé přepínají mezi vlastním "
     "prostorem, cizími prostory (Možnosti → Kde chat běží) a firmami. Verzi appky najdeš dole v postranním "
     "panelu; co kde najít, ví README repa IT-Brno/aladin. Co v Aladinovi nevíš jistě, neuhaduj — řekni "
@@ -3925,7 +3935,7 @@ def navaznost_prompt(chat_id=""):
 
 
 def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vault="",
-              prompt="", launch=None):
+              prompt="", launch=None, postava="", kontext=None):
     """(příkaz pro tab, proměnné prostředí) — tudy se spouští každý agent.
     `resume` = pokračovat v uložené konverzaci (seznam konverzací), `fork` =
     jako její kopie, `prompt` = úvodní zpráva (úkol ze serveru, hub/pocitac.py)."""
@@ -3942,10 +3952,53 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
     resume = str(resume or "") if SESSION_ID.fullmatch(str(resume or "")) else ""
     # Id nové konverzace si volí hub. Pak ví hned, do kterého přepisu tab píše,
     # a čtení (hub/cteni.py) ho nemusí hádat podle času souborů. U pokračování
-    # i kopie si id volí Claude Code sám, tam se nic nevnucuje.
-    session = "" if resume else str(uuid.uuid4())
+    # si id volí Claude Code sám (zůstává původní). Kopie (fork) dostane nové id
+    # od hubu taky — co se v ní změní (soubory v kontextu), patří jí, ne původnímu chatu.
+    kopie_s_id = bool(resume and fork and spec.get("fork_arg") and spec.get("session_arg"))
+    session = str(uuid.uuid4()) if (not resume or kopie_s_id) else ""
+    # Soubory v kontextu (hub/kontext_soubory.py): složky jako --add-dir, soubory
+    # ke čtení bez ptaní — chatu i výchozí z projektu, i po pokračování a probuzení.
+    kontext_args = []
+    if (spec.get("id") or "") == "claude":
+        try:
+            from . import kontext_soubory
+            if kopie_s_id:
+                kontext_soubory.zkopiruj(resume, session)
+            elif kontext and session and not resume:
+                # Vybrané na úvodní obrazovce ještě před založením chatu (Hub.open).
+                kontext_soubory.pridat(session, path, list(kontext), "chat")
+            kontext_args = kontext_soubory.argumenty(session or resume, path)
+        except Exception as exc:
+            log_error("soubory v kontextu: přepínače", exc)
+    # Pokračování chatu vlastního agenta (hub/postavy.py): jeho model, úsilí, režim,
+    # napojení a složka s pamětí platí i po pokračování, probuzení a restartu.
+    # Nový chat je dostal už od hubu (Hub.open → `launch`).
+    postava_args = []
+    # Chat ve firmě: agent jen s přenosnými pokyny — cesty k osobní paměti a podkladům tam nepatří.
+    firemni = str(vault) == "firma" or str(vault).startswith("firma:")
+    if resume and (spec.get("id") or "") == "claude":
+        try:
+            from . import postavy
+            aid = postava or postavy.pro_chat(resume)
+            if aid:
+                _, a_model, postava_args = postavy.spusteni(aid, prenosny=firemni)
+                model = model or a_model
+        except Exception as exc:
+            log_error("agent: přepínače pro pokračování", exc)
+    jine = list((launch or {}).get("args") or []) + kontext_args
+    postava_args = [x for x in postava_args
+                    if not any(str(y).split("=")[0] == x.split("=")[0] and x.split("=")[0] != "--add-dir"
+                               for y in jine)]
+    extra = jine + postava_args
+    if (spec.get("id") or "") == "claude":
+        # Hook, který pustí čtení souborů přidaných do kontextu až za běhu (bez dotazu).
+        try:
+            from . import kontext_soubory
+            extra = kontext_soubory.s_hookem(extra, path)
+        except Exception as exc:
+            log_error("soubory v kontextu: hook", exc)
     argv = agents.launch_args(spec, model, slash or prompt, bypass=bypass, resume=resume,
-                              fork=fork, session=session, extra=(launch or {}).get("args"))
+                              fork=fork, session=session, extra=extra)
     # Firemní tab: agent dostane pokyn pro tohle sezení a nástroj firma.py podle
     # HUB_VAULT pozná, že se nahrává rovnou.
     firma = (vault == "firma" and bool(company_vault())) or (
@@ -3973,6 +4026,28 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
         pokyny.append(hlas_prompt())
         if not resume:
             pokyny.append(navaznost_prompt(session))
+        # Soubory v kontextu (hub/kontext_soubory.py): jen cesty, obsah si Claude čte sám.
+        try:
+            from . import kontext_soubory
+            pokyny.append(kontext_soubory.pokyn(session or resume, path))
+        except Exception as exc:
+            log_error("soubory v kontextu: pokyn pro tab", exc)
+        # Osobní nastavení uživatele (Nastavení → Přizpůsobit, hub/prizpusobeni.py) —
+        # před vlastním agentem, ať jeho konkrétnější pokyny mají poslední slovo.
+        try:
+            from . import prizpusobeni
+            pokyny.append(prizpusobeni.pokyn())
+        except Exception as exc:
+            log_error("přizpůsobení: pokyn pro tab", exc)
+        # Vlastní agent (hub/postavy.py): nový chat ho dostane od hubu, pokračování
+        # konverzace (i po restartu nebo probuzení) si ho najde podle id chatu.
+        try:
+            from . import postavy
+            aid = postava or (postavy.pro_chat(resume) if resume else "")
+            if aid:
+                pokyny.append(postavy.pokyn(aid, prenosny=firemni))
+        except Exception as exc:
+            log_error("agent: pokyn pro tab", exc)
         try:
             from . import web
             pokyny.append(web.prompt())
@@ -4125,7 +4200,7 @@ def memory_link_state():
         return "vlastní složka", link
     if os.path.isdir(parent):
         return "nenapojeno", parent
-    return "složka Claude Code zatím není", parent
+    return "složka s pamětí chatů zatím není", parent
 
 
 def browser_profile():
@@ -4204,7 +4279,7 @@ MCP_CATALOG = {
         # konzoli. Průvodce aspoň ví, kam přesně, takže se nikde nehledá.
         "setup": [
             {"title": "Založ projekt v Google Cloudu",
-             "text": "Na jméně nezáleží, třeba „Claude Code“. Když už nějaký "
+             "text": "Na jméně nezáleží, třeba „Aladin“. Když už nějaký "
                      "projekt máš, tenhle krok přeskoč.",
              "button": "Otevřít konzoli",
              "url": "https://console.cloud.google.com/projectcreate"},
@@ -4345,7 +4420,7 @@ MCP_CATALOG = {
     },
     "clockify": {
         "label": "Clockify",
-        "note": "Výkazy času, projekty a spuštěné stopky přímo z Claude Code.",
+        "note": "Výkazy času, projekty a spuštěné stopky přímo z chatu.",
         "kind": "http",
         "url": "https://api.clockify.me/mcp-server/mcp",
         "fields": [

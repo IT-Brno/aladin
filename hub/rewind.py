@@ -134,7 +134,7 @@ def _projdi_prepis(path, uuid):
                         if isinstance(p, str):
                             upravy.append(p)
     if uuid not in snapshoty:
-        raise Chyba("K téhle zprávě Claude Code žádný snapshot souborů neuložil — "
+        raise Chyba("K téhle zprávě se žádný snapshot souborů neuložil — "
                     "vrátit se k ní nejde.")
     return snapshoty.pop(uuid), list(snapshoty.values()), upravy
 

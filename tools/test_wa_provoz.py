@@ -499,6 +499,21 @@ class Podklady(ProvozZaklad):
         wp.udalost("a", dict(ev, emoji="", od=TEL_C))
         self.assertEqual(wp._prepis(wp._skupiny_nacist("a")[GRP]).count("reaguje"), 1)
 
+    def test_reakce_palcem_je_souhlas_majitele(self):
+        wp._cekat("a", GRP, TEL_K, "Rozpočet je 120 tisíc.", TEL_C)
+        ev = {"druh": "reakce", "typ": "skupina", "skupina": GRP, "chat": GRP, "od": TEL_K, "jmeno": "Jura",
+              "emoji": "👍", "na_id": "B9", "na_botovo": True, "na": {"od": "Asistent", "text": "Můžu to sem poslat?"}}
+        out = wp.udalost("a", ev)
+        self.assertEqual(out["odpovedi"][0]["text"], f"@{{{TEL_C}}} Rozpočet je 120 tisíc.")
+        self.assertIsNone(wp._ceka("a", GRP, TEL_K))
+        prepis = wp._prepis(wp._skupiny_nacist("a")[GRP])
+        self.assertIn("Jura: [reaguje 👍 na zprávu Asistenta", prepis)
+        self.assertEqual(prepis.count("[reaguje 👍"), 1)          # reakce se nezapíše dvakrát
+        # 👎 = ne, odpověď cituje Aladinovu otázku
+        wp._cekat("a", GRP, TEL_K, "tajné", TEL_C)
+        out = wp.udalost("a", dict(ev, emoji="👎"))
+        self.assertEqual(out["odpovedi"], [{"komu": GRP, "text": "Dobře, nepošlu to.", "citovat": True, "citovat_id": "B9"}])
+
     def test_odpoved_na_svoleni(self):
         for t in ("ano", "Jo, pošli to", "klidně", "👍", "OK"):
             self.assertTrue(wp._odpoved_na_svoleni(t), t)
@@ -506,6 +521,189 @@ class Podklady(ProvozZaklad):
             self.assertFalse(wp._odpoved_na_svoleni(t), t)
         for t in ("co?", "ano, ale nejdřív mi napiš, jaký je přesně důvod, proč to potřebuješ vědět"):
             self.assertIsNone(wp._odpoved_na_svoleni(t), t)
+
+
+class ReakceACitace(ProvozZaklad):
+    """Reakce emoji a odpovědi s citací — jak je umí WhatsApp, oběma směry."""
+
+    def setUp(self):
+        super().setUp()
+        cesta = wp._skupiny_cesta("a")
+        if os.path.exists(cesta):
+            os.remove(cesta)
+        wp._CEKA.clear()
+        wp.udalost("a", {"druh": "pridan", "skupina": GRP, "pridavatel": TEL_C})
+
+    def reakce(self, od, emoji, **kw):
+        ev = {"druh": "reakce", "typ": "dm", "chat": od + "@s.whatsapp.net", "od": od, "jmeno": "Jan",
+              "emoji": emoji, "na_id": "B1", "na_botovo": True, "na": {"od": "Asistent", "text": "Porada je v 10."}}
+        ev.update(kw)
+        if ev["typ"] == "skupina":
+            ev.update(chat=GRP, skupina=GRP)
+        return wp.udalost("a", ev)
+
+    # ── formát akcí v odpovědi Clauda ──
+    def test_akce_parsovani(self):
+        refs = {1: "M1", 2: "M2"}
+        self.assertEqual(wp._akce("Ahoj.", refs, "IN"), ("Ahoj.", [], None))
+        self.assertEqual(wp._akce("[[reakce: 👍]]", refs, "IN"), ("", [{"id": "IN", "emoji": "👍"}], None))
+        self.assertEqual(wp._akce("Díky!\n[[reakce: ❤️]]", refs, "IN"), ("Díky!", [{"id": "IN", "emoji": "❤️"}], None))
+        self.assertEqual(wp._akce("[[reakce: 😂 | 2]]", refs, "IN")[1], [{"id": "M2", "emoji": "😂"}])
+        self.assertEqual(wp._akce("[[reakce: 😂 | #1]] ok", refs, "IN")[1], [{"id": "M1", "emoji": "😂"}])
+        self.assertEqual(wp._akce("[[citovat: 1]]\nTo platí.", refs, "IN"), ("To platí.", [], "M1"))
+        self.assertEqual(wp._akce("[[citovat: #2]] To platí.", refs, "IN")[2], "M2")
+        self.assertEqual(wp._akce("[[citovat]] To platí.", refs, "IN")[2], "IN")
+        # neznámé číslo: obyčejná odpověď, reakce na zprávu, na kterou odpovídá
+        self.assertEqual(wp._akce("[[citovat: 99]] To platí.", refs, "IN"), ("To platí.", [], None))
+        self.assertEqual(wp._akce("[[reakce: 👍 | 99]]", refs, "IN")[1], [{"id": "IN", "emoji": "👍"}])
+        # nejvýš tři reakce a na jednu zprávu jen jedna
+        r = wp._akce("[[reakce: 👍]][[reakce: ❤️]][[reakce: 😂|1]][[reakce: 🎉|2]][[reakce: 🙏|1]]", refs, "IN")[1]
+        self.assertEqual([x["id"] for x in r], ["IN", "M1", "M2"])
+
+    def test_vadna_akce_spadne_do_textu(self):
+        self.assertEqual(wp._akce("[[reakce: super]]", {}, "IN"), ("super", [], None))
+        self.assertEqual(wp._akce("Jasně. [[reakce: ok]]", {}, "IN"), ("Jasně.", [], None))
+        self.assertEqual(wp._akce("[[reakce: 👍]]", {}, ""), ("👍", [], None))      # není na co reagovat
+        self.assertEqual(wp._akce("[[reakce: <script>]]", {}, "IN")[1], [])
+        for e in ("👍", "❤️", "🙏🏻", "👨‍👩‍👧", "🇨🇿", "✅"):
+            self.assertTrue(wp._emoji_ok(e), e)
+        for e in ("", "ok", ":)", "👍 díky", "1", "x" * 20, "\u202e👍"):
+            self.assertFalse(wp._emoji_ok(e), e)
+
+    def test_ocislovani_historie(self):
+        hist, refs = wp._ocislovat([("Eva", "a", "M1"), ("Asistent", "b"), ("Petr", "c", ""), ("Eva", "d", "M4")])
+        self.assertEqual(hist, [("#1 Eva", "a"), ("Asistent", "b"), ("Petr", "c"), ("#2 Eva", "d")])
+        self.assertEqual(refs, {1: "M1", 2: "M4"})
+
+    # ── Aladin reaguje / cituje ──
+    def test_na_diky_jen_palec(self):
+        wp.udalost("a", dm(TEL_C, "kdy je porada?") | {"id": "Q1"})
+        self.odpoved = "[[reakce: 👍]]"
+        out = wp.udalost("a", dm(TEL_C, "díky") | {"id": "Q2"})
+        self.assertEqual(out["odpovedi"], [])
+        self.assertEqual(out["reakce"], [{"komu": TEL_C + "@s.whatsapp.net", "id": "Q2", "emoji": "👍"}])
+        wp.udalost("a", dm(TEL_C, "ještě něco"))
+        hist = self.dotazy[-1][1]
+        self.assertIn(("Asistent", "[reaguje 👍]"), hist)
+        self.assertIn("[[reakce:", self.dotazy[-1][0])               # pokyny o reakcích jsou v system promptu
+
+    def test_odpoved_s_reakci_i_textem(self):
+        self.odpoved = "Rádo se stalo, kdyžtak napiš. [[reakce: ❤️]]"
+        out = wp.udalost("a", dm(TEL_C, "jsi super") | {"id": "Q3"})
+        self.assertEqual(out["odpovedi"], [{"komu": TEL_C + "@s.whatsapp.net", "text": "Rádo se stalo, kdyžtak napiš.", "citovat": False}])
+        self.assertEqual(out["reakce"][0]["emoji"], "❤️")
+
+    def test_citace_starsi_zpravy_ve_skupine(self):
+        wp.udalost("a", sk(TEL_C, "jdeme v pátek na oběd?", oznacen=False) | {"id": "G1", "clenove": [TEL_K, TEL_C, TEL_CIZI]})
+        wp.udalost("a", sk(TEL_K, "a kdo platí?", oznacen=False, jmeno="Jura") | {"id": "G2", "clenove": [TEL_K, TEL_C, TEL_CIZI]})
+        self.odpoved = "[[citovat: 1]]\nV pátek to vychází, stůl je volný."
+        out = wp.udalost("a", sk(TEL_C, "Aladine, co myslíš?") | {"id": "G3", "clenove": [TEL_K, TEL_C, TEL_CIZI]})
+        _, hist, _ = self.dotazy[-1]
+        self.assertTrue(any(k.startswith("#1 ") and t == "jdeme v pátek na oběd?" for k, t in hist), hist)
+        self.assertTrue(any(k.startswith("#2 ") for k, _ in hist))
+        self.assertEqual(out["odpovedi"], [{"komu": GRP, "text": "V pátek to vychází, stůl je volný.", "citovat": True, "citovat_id": "G1"}])
+        # id zpráv se drží i v přepisu skupiny na disku (4. položka) a přepis je dál čitelný
+        zpravy = wp._skupiny_nacist("a")[GRP]["zpravy"]
+        self.assertIn("G1", [z[3] for z in zpravy if len(z) > 3])
+        self.assertIn("Eva: jdeme v pátek na oběd?", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+
+    def test_bez_akci_skupina_cituje_dotaz_soukrome_ne(self):
+        out = wp.udalost("a", sk(TEL_C, "Aladine?") | {"id": "G5"})
+        self.assertEqual(out["odpovedi"][0], {"komu": GRP, "text": "Odpověď.", "citovat": True})
+        out = wp.udalost("a", dm(TEL_C, "ahoj") | {"id": "D5"})
+        self.assertEqual(out["odpovedi"][0]["citovat"], False)
+        self.odpoved = "[[citovat]] Tohle myslíš?"
+        out = wp.udalost("a", dm(TEL_C, "a tohle") | {"id": "D6"})
+        self.assertEqual(out["odpovedi"][0], {"komu": TEL_C + "@s.whatsapp.net", "text": "Tohle myslíš?", "citovat": True, "citovat_id": "D6"})
+
+    # ── lidé citují Aladina ──
+    def test_swipe_odpoved_na_aladina(self):
+        ev = dm(TEL_C, "a v kolik?") | {"citovano": {"od": "", "text": "Porada je zítra.", "id": "B1", "botovo": True},
+                                        "citovano_id": "B1", "citovano_botovo": True}
+        wp.udalost("a", ev)
+        self.assertEqual(self.dotazy[-1][2], "[odpověď na tvou zprávu: „Porada je zítra.“] a v kolik?")
+        # ve skupině je citace Aladinovy zprávy oslovení (odpoved_botovi) a v přepisu je čitelná pro všechny
+        n = len(self.dotazy)
+        out = wp.udalost("a", sk(TEL_C, "fakt?", oznacen=False) | {
+            "odpoved_botovi": True, "citovano": {"od": "", "text": "Porada je zítra.", "id": "B1", "botovo": True}})
+        self.assertEqual(len(self.dotazy), n + 1)
+        self.assertEqual(self.texty(out), ["Odpověď."])
+        self.assertIn("[odpověď na zprávu Asistenta: „Porada je zítra.“] fakt?", self.dotazy[-1][2])
+
+    def test_citace_fotky_bez_textu_dohleda_prepis(self):
+        wp.udalost("a", sk(TEL_K, "[obrázek] účtenka", oznacen=False, jmeno="Jura") | {"id": "F1"})
+        wp.udalost("a", sk(TEL_C, "kolik to dělá?") | {"citovano": {"od": "", "text": "", "id": "F1"}})
+        self.assertIn("[odpověď na Jura: „[obrázek] účtenka“] kolik to dělá?", self.dotazy[-1][2])
+
+    # ── lidé reagují ──
+    def test_reakce_na_aladina_soukrome_je_kontext(self):
+        out = self.reakce(TEL_C, "👍")
+        self.assertEqual(out["odpovedi"], [])
+        self.assertEqual(self.dotazy, [])                         # žádná odpověď, žádný spam
+        wp.udalost("a", dm(TEL_C, "a zítra?"))
+        self.assertIn(("Ty", "[reaguje 👍 na tvou zprávu: „Porada je v 10.“]"), self.dotazy[-1][1])
+
+    def test_zrusena_reakce(self):
+        self.reakce(TEL_C, "❤️")
+        out = self.reakce(TEL_C, "", zruseno=True, puvodni="❤️")
+        self.assertEqual(out["odpovedi"], [])
+        wp.udalost("a", dm(TEL_C, "ok"))
+        hist = [t for _, t in self.dotazy[-1][1]]
+        self.assertIn("[ruší reakci ❤️ na tvou zprávu: „Porada je v 10.“]", hist)
+        # ve skupině taky jen poznámka
+        out = self.reakce(TEL_C, "", typ="skupina", zruseno=True, na_botovo=False, na={"od": "Petr", "text": "pizza?"})
+        self.assertEqual(out["odpovedi"], [])
+        self.assertIn("[ruší reakci na Petr: „pizza?“]", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+
+    def test_reakce_na_cizi_zpravu_mlci(self):
+        n = len(self.dotazy)
+        for e in ("👎", "❓", "😂"):
+            out = self.reakce(TEL_C, e, typ="skupina", na_botovo=False, na={"od": "Petr", "text": "pizza?"})
+            self.assertEqual(out["odpovedi"], [])
+            self.assertNotIn("reakce", out)
+        self.assertEqual(len(self.dotazy), n)
+        self.assertIn("[reaguje 👎 na Petr: „pizza?“]", wp._prepis(wp._skupiny_nacist("a")[GRP]))
+
+    def test_reakce_ciziho_cisla_nic(self):
+        out = self.reakce(TEL_CIZI, "👎")
+        self.assertEqual(out, {"odpovedi": [], "opustit": "", "smazat": []})
+        self.assertEqual(self.dotazy, [])
+        self.assertEqual(wp._historie("a", "h" + TEL_CIZI), [])
+
+    def test_palec_dolu_na_aladina_ho_vyzve(self):
+        self.odpoved = "[[ticho]]"
+        out = self.reakce(TEL_C, "👎")
+        self.assertEqual(out["odpovedi"], [])
+        system, _, text = self.dotazy[-1]
+        self.assertIn("nesouhlas nebo nejasnost", system)
+        self.assertEqual(text, "[reaguje 👎 na tvou zprávu: „Porada je v 10.“]")
+        wp.udalost("a", dm(TEL_C, "?"))
+        self.assertIn(("Ty", "[reaguje 👎 na tvou zprávu: „Porada je v 10.“]"), self.dotazy[-1][1])
+        # když má co opravit, odpoví citací své zprávy; reakce reakcí neodpovídá
+        self.odpoved = "Pardon, porada je v 11. [[reakce: 🙏]]"
+        out = self.reakce(TEL_C, "🤔", typ="skupina")
+        self.assertEqual(out["odpovedi"], [{"komu": GRP, "text": "Pardon, porada je v 11.", "citovat": True, "citovat_id": "B1"}])
+        self.assertNotIn("reakce", out)
+        prepis = wp._prepis(wp._skupiny_nacist("a")[GRP])
+        self.assertIn("Jan: [reaguje 🤔 na zprávu Asistenta: „Porada je v 10.“]", prepis)
+        self.assertIn("Asistent: Pardon, porada je v 11.", prepis)
+        # prázdná odpověď Clauda u reakce = ticho, ne „nedaří se odpovědět“
+        wp._zeptat_se = lambda *a, **kw: ""
+        self.assertEqual(self.reakce(TEL_C, "❓")["odpovedi"], [])
+
+    def test_reakce_probudi_pravidla(self):
+        self.assertTrue(wa.reakce_probudi({"emoji": "👎", "na_botovo": True}))
+        self.assertTrue(wa.reakce_probudi({"emoji": "⁉️", "na_botovo": True}))
+        self.assertFalse(wa.reakce_probudi({"emoji": "👍", "na_botovo": True}))
+        self.assertFalse(wa.reakce_probudi({"emoji": "👎", "na_botovo": False}))
+        self.assertFalse(wa.reakce_probudi({"emoji": "", "na_botovo": True, "zruseno": True}))
+
+    def test_palec_v_reakci_neprobouzi_kdyz_je_navazuje(self):
+        # 👍 na Aladinovu odpověď nezruší „navazuje“: další zprávu dál posoudí sám
+        self.odpoved = "Ve středu."
+        wp.udalost("a", sk(TEL_C, "Aladine, kdy je porada?"))
+        self.reakce(TEL_K, "👍", typ="skupina")
+        self.assertTrue(wp._navazuje("a", GRP))
 
 
 if __name__ == "__main__":

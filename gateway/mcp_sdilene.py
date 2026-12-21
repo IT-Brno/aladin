@@ -136,6 +136,8 @@ def _public(slug, entry, uid):
         out["service"] = entry.get("service", "")
         out["account"] = entry.get("account", "")
         out["label"] = entry.get("label", "")
+        if entry.get("service") == "github":
+            out["repa"] = dict(entry.get("repa") or {})   # jména rep a práva, žádný token
     if entry.get("owner") == uid:
         out["members"] = [{"email": u["email"], "name": u.get("name", "")}
                           for u in (_account(m) for m in entry.get("members", []))
@@ -364,7 +366,9 @@ def delete(user, slug):
 # ── účty ze služeb vlastníka (druh „ucet") ──────────────────────────────────
 SERVICES = {"freelo": "Freelo", "canva": "Canva", "ecomail": "Ecomail",
             "clockify": "Clockify", "google": "Google", "facebook": "Facebook a Instagram",
-            "reklamy": "Meta reklamy", "vlastni": "Vlastní napojení"}
+            "reklamy": "Meta reklamy", "vlastni": "Vlastní napojení",
+            # Jen se seznamem rep (`repa`) — filtr hub/github_repa.py běží tady na bráně.
+            "github": "GitHub"}
 # Služby spouštěné příkazem s tokenem v proměnné (hub/connect.py, druh „token").
 COMMAND_SERVICES = {"facebook": ("@oliverames/meta-mcp-server", "META_ACCESS_TOKEN"),
                     "ecomail": ("ecomail-mcp", "ECOMAIL_API_KEY")}
@@ -395,12 +399,20 @@ def _owner_server(entry):
     except ValueError:
         servers = {}
     spec = servers.get(entry.get("account"))
+    if entry.get("service") == "github":
+        # GitHub „jen vybraná repa“ má vlastník za mostem (stdio) — adresa
+        # a token jsou v jeho proměnných (hub/github_repa.py).
+        from hub import github_repa
+        spec = github_repa.puvodni(spec)
     if not isinstance(spec, dict) or not spec.get("url"):
         raise RuntimeError("Vlastník tenhle účet u sebe už nemá — sdílení je potřeba "
                            "nastavit znovu.")
     url = str(spec["url"])
     if urllib.parse.urlparse(url).scheme != "https":
         raise RuntimeError("Sdílet jde jen napojení na https adresu.")
+    if entry.get("service") == "github" and \
+            urllib.parse.urlparse(url).hostname != "api.githubcopilot.com":
+        raise RuntimeError("GitHub jde sdílet jen přes oficiální MCP server GitHubu.")
     headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()
                if HEADER_NAME.fullmatch(str(k)) and str(k).lower() not in OWN_HEADERS}
     return url, headers
@@ -461,7 +473,9 @@ def _check_account(owner_uid, service, account):
         if service in COMMAND_SERVICES:
             _owner_command({"owner": owner_uid, "account": account, "service": service})
         else:
-            _owner_server({"owner": owner_uid, "account": account})
+            # `service` matters: GitHub with a repo list is registered as the
+            # stdio bridge (hub/github_repa.py) — only _owner_server unwraps it.
+            _owner_server({"owner": owner_uid, "account": account, "service": service})
     except RuntimeError as exc:
         raise ValueError(str(exc)) from None
 
@@ -479,6 +493,11 @@ def share_account(user, form):
         raise ValueError("Tihle lidé tu účet nemají: " + ", ".join(unknown))
     ids = [i for i in ids if i != uid]
     groups = _skupiny(user, form.get("skupiny"))
+    repa = None
+    if service == "github" and "repa" in form:
+        # GitHub se sdílí jen do vybraných rep (hub/github_repa.py) — celý účet ne.
+        from hub import github_repa
+        repa = github_repa.ciste_repa(form.get("repa"))
     with _locked():
         items = _load()
         slug = next((s for s, e in items.items() if e.get("kind") == "ucet"
@@ -486,6 +505,11 @@ def share_account(user, form):
                      and e.get("account") == account), None)
         if groups is None:
             groups = list((items.get(slug) or {}).get("skupiny") or [])
+        if service == "github":
+            if repa is None:
+                repa = dict((items.get(slug) or {}).get("repa") or {})
+            if (ids or groups) and not repa:
+                raise ValueError("GitHub jde sdílet jen do vybraných repozitářů — vyber aspoň jeden.")
         removed = []
         if not ids and not groups:
             if slug:
@@ -496,6 +520,8 @@ def share_account(user, form):
             removed = [m for m in entry.get("members", []) if m != uid and m not in ids]
             entry["members"] = [uid] + ids
             entry["skupiny"] = groups
+            if service == "github":
+                entry["repa"] = repa
             _save(items)
         else:
             owner = _label(uid).split("@")[0].split(" ")[0]
@@ -506,6 +532,8 @@ def share_account(user, form):
                            "created": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "ucet",
                            "service": service, "account": account, "label": label,
                            "skupiny": groups}
+            if service == "github":
+                items[slug]["repa"] = repa
             _save(items)
     if slug:
         _log(user, "sdilet-ucet", slug, clenove=[_label(i) for i in ids],
@@ -952,8 +980,15 @@ def call(user, slug, relace, msg):
     if not entry:
         POOL.stop(str(slug or ""), [int(user["id"])])
         raise PermissionError("Tohle napojení s tebou už nikdo nesdílí.")
-    item = POOL.get(slug, int(user["id"]), relace, entry)
     try:
+        if entry.get("kind") == "ucet" and entry.get("service") == "github":
+            # Jen vybraná repa: každá zpráva přes filtr, seznam z registru
+            # (čte se u každé zprávy, takže změna platí hned). Prázdný = nic.
+            from hub import github_repa
+            return github_repa.pres_filtr(
+                github_repa.Pravidla(entry.get("repa") or {}), msg,
+                lambda ven: POOL.get(slug, int(user["id"]), relace, entry).send(ven))
+        item = POOL.get(slug, int(user["id"]), relace, entry)
         return item.send(msg)
     except (OSError, http.client.HTTPException, ValueError) as exc:
         raise RuntimeError(f"Služba není k dosažení: {exc}") from None

@@ -67,6 +67,21 @@ class PristupExterni(unittest.TestCase):
         pristup.act(self.a, self.sef, {"akce": "odebrat", "host": self.clen["id"], "vlastnik": self.tom["id"]})
         self.assertIsNone(self.a.access_role(self.tom["id"], self.clen["id"]))
 
+    def test_pomocnik_nemeni_agenty_ani_prizpusobeni(self):
+        import json
+        d = pristup.http_denied
+        # Owner's custom agents and scheduled tasks: read and mention yes, changes no.
+        for akce in ("uloz", "smaz", "plan-uloz", "plan-spust", "pamet-uloz", "podklad-pridat", "import"):
+            self.assertTrue(d("pomocnik", "POST", "/api/agenti", "", json.dumps({"akce": akce}).encode()), akce)
+            self.assertIsNone(d("plny", "POST", "/api/agenti", "", json.dumps({"akce": akce}).encode()), akce)
+        for akce in ("", "zminka", "export", "pamet", "navrh"):
+            self.assertIsNone(d("pomocnik", "POST", "/api/agenti", "", json.dumps({"akce": akce}).encode()), akce)
+        self.assertTrue(d("pomocnik", "POST", "/api/agenti", "", b"[1]"))
+        self.assertTrue(d("pomocnik", "POST", "/api/agenti", "", b"{nope"))
+        for name in ("prizpusobeni", "pravy-panel"):
+            self.assertTrue(d("pomocnik", "POST", "/api/" + name, "", b"{}"), name)
+            self.assertIsNone(d("pomocnik", "GET", "/api/" + name, "", b""), name)
+
 
 if __name__ == "__main__":
     unittest.main()

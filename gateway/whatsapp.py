@@ -263,15 +263,23 @@ def zrusit_propojeni(user, uid=None):
     zaznam("propojeni-zruseno", "", user.get("email", ""), komu=uid)
 
 
-def ucet_podle_cisla(tel, slug):
-    """Účet s ověřeným číslem, který je členem firmy `slug`; jinak None."""
+def _bez_2fa(user):
+    """Účet, který podle pravidla serveru musí mít 2FA a nemá (gateway/dvafa.py).
+    Za číslem v WhatsAppu nestojí přihlášení — bez 2FA se mu neodpovídá."""
+    check = getattr(_ucty(), "splnuje_2fa", None)
+    return bool(check) and not check(int(user["id"]))
+
+
+def ucet_podle_cisla(tel, slug, i_bez_2fa=False):
+    """Účet s ověřeným číslem, který je členem firmy `slug`; jinak None.
+    Účet bez povinného 2FA se nepočítá (leda `i_bez_2fa`)."""
     tel = telefon(tel)
     if not tel:
         return None
     for uid, entry in _load()["propojeni"].items():
         if entry.get("telefon") == tel and entry.get("overeno"):
             user = _ucet(uid)
-            if user and firmy.role(user, slug):
+            if user and firmy.role(user, slug) and (i_bez_2fa or not _bez_2fa(user)):
                 return user
     return None
 
@@ -544,6 +552,8 @@ def rozhodni(slug, udalost):
         if prikaz and prikaz[0] == "kod":
             return {"akce": "kod", "argument": prikaz[1]}
         if not clen and not host:
+            if ucet_podle_cisla(od, slug, i_bez_2fa=True):
+                return {"akce": "bez_2fa"}       # člen, jen si nezapnul povinné 2FA
             return {"akce": "zadost"} if cisla_spravcu(slug) else {"akce": "ticho"}
         uid = int(clen["id"]) if clen else 0
         kapitan = bool(clen) and firmy.role(clen, slug) == "kapitan"
@@ -592,6 +602,19 @@ def rozhodni(slug, udalost):
     return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": not primo,
             "mala": mala and not (primo or udalost.get("zminen") or navazuje),
             "navazuje": navazuje and not (primo or udalost.get("zminen"))}
+
+
+# Reakce na Aladinovu zprávu, po které se hodí, aby se sám ozval (nesouhlas, nejasnost).
+# Ostatní reakce (👍 ❤️ 😂 …) i reakce na zprávy lidí jsou jen kontext — žádný spam.
+REAKCE_PROBUDI = {"👎", "❓", "❔", "🤔", "😕", "❌", "⁉️", "⁉"}
+
+
+def reakce_probudi(udalost):
+    """True, když reakce (událost s druh="reakce") má Aladina vyzvat k odpovědi.
+    O tom, jestli smí (kdo reaguje, limit), pak rozhoduje `rozhodni` jako u zprávy."""
+    emoji = "".join(str(udalost.get("emoji") or "").split())
+    return (bool(udalost.get("na_botovo")) and not udalost.get("zruseno")
+            and (emoji in REAKCE_PROBUDI or emoji.replace("\ufe0f", "") in REAKCE_PROBUDI))
 
 
 def pridal_bota(slug, jid, tel_pridavatele):

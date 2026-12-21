@@ -36,7 +36,7 @@ from hub import __version__, qr
 
 from . import webauthn
 from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz, wa_poznamky
-from . import google_login, obnova
+from . import dvafa, google_login, obnova
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                slozky, totp, workspace)
 from .accounts import Accounts
@@ -118,6 +118,7 @@ def tries_left(left):
 
 
 _pk_reg = {}       # user_id → (výzva pro přidání passkeye, platí do)
+_2fa_nove = {}     # user_id → (tajemství pro zapnutí 2FA z hubu, platí do) — /gw/2fa/setup
 _pk_login = {}     # id výzvy → (výzva pro přihlášení passkeyem, platí do)
 
 
@@ -1144,14 +1145,20 @@ def code_page(ticket, error="", passkey=False):
 </form>{PASSKEY_JS if passkey else ""}""")
 
 
-def setup_page(ticket, secret, email, error=""):
-    """Při prvním přihlášení: zapnutí dvoufázového ověření."""
+def setup_page(ticket, secret, email, error="", odklad=0):
+    """Při prvním přihlášení: zapnutí dvoufázového ověření. Je povinné
+    (gateway/dvafa.py); `odklad` = kolik sekund ho ještě jde odložit."""
     err = f'<div class=err>{html.escape(error)}</div>' if error else ''
     svg = qr.svg(totp.uri(secret, email), quiet=2, scale=5)
+    pozdeji = (f'<button type=submit name=pozdeji value=1 formnovalidate class=druhy>'
+               f'Nastavím později · zbývá {dvafa.cesky_zbyva(odklad)}</button>'
+               '<p class=hint>Do té doby se přihlásíš jen heslem. Pak bez ověření '
+               'dál nepůjde.</p>') if odklad > 0 else ''
     return _page("Dvoufázové ověření — Aladin", f"""
 <form class="card wide" method=post action="/login/2fa">
 <h1>Zapni dvoufázové ověření</h1>
-<p class=sub>Přihlášení na server teď chce kromě hesla i kód z telefonu.</p>
+<p class=sub>Na tomhle serveru je povinné pro všechny: přihlášení chce
+kromě hesla i kód z telefonu. Zabere to minutu.</p>
 <ol class=steps>
 <li>Nainstaluj si do mobilu aplikaci na ověřovací kódy — třeba
 <b>Google Authenticator</b> nebo <b>Microsoft Authenticator</b>.</li>
@@ -1165,11 +1172,12 @@ def setup_page(ticket, secret, email, error=""):
 <input name=code inputmode=numeric autocomplete=one-time-code autofocus required
  maxlength=8 placeholder="123 456">
 <button type=submit>Zapnout a přihlásit</button>
+{pozdeji}
 {err}
 </form>""")
 
 
-def recovery_page(codes):
+def recovery_page(codes, dal="/"):
     """Záložní kódy hned po zapnutí ověřování — ukážou se jen tady."""
     items = "".join(f"<code>{html.escape(c)}</code>" for c in codes)
     return _page("Záložní kódy — Aladin", f"""
@@ -1178,7 +1186,7 @@ def recovery_page(codes):
 <p class=sub>Když ztratíš telefon, přihlásíš se jedním z nich — každý platí
 jednou. Ulož si je (správce hesel, vytisknout). Znovu se neukážou.</p>
 <div class=codes>{items}</div>
-<a class=button href="/">Uloženo, pokračovat</a>
+<a class=button href="{html.escape(dal)}">Uloženo, pokračovat</a>
 </div>""")
 
 
@@ -1350,6 +1358,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_handoff(method)
             if route == "/gw/pc/sdilene":
                 return self._gw_pc_sdilene()
+            # Osobní nastavení na serveru (gateway/nastaveni_sync.py): appka na
+            # počítači tokenem zařízení, prostor žetonem prostoru (jen loopback).
+            if route in ("/gw/nastaveni", "/gw/nastaveni/historie", "/gw/nastaveni/obnovit",
+                         "/gw/nastaveni/smazat"):
+                return self._gw_nastaveni(route, method, parsed.query)
             if route == "/gw/zrcadlo/nahravka":
                 return self._gw_nahravka()
             if route == "/gw/pc/sdilene/odejit":
@@ -1379,6 +1392,10 @@ class Handler(BaseHTTPRequestHandler):
             # zprávy žetonem prostoru, jen na loopback.
             if route == "/gw/mcp-sdilene/volani":
                 return self._mcp_shared_call(method)
+            # Komunita (gateway/komunita.py): hub v prostoru žetonem prostoru
+            # (jen loopback), appka na počítači tokenem zařízení.
+            if route in ("/gw/komunita/prostor", "/gw/komunita/pc"):
+                return self._gw_komunita(route, method)
             # WhatsApp bridge (gateway/wa-bridge): jen loopback, společný klíč.
             if route == "/gw/whatsapp/bridge":
                 return self._wa_bridge(method)
@@ -1438,8 +1455,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._firma_delete(method, user)
             # Zabezpečení účtu z Nastavení → Účet (hub v prostoru o heslech nic neví).
             if route == "/gw/account":
+                stav = self.accounts.dvafa_stav(user["id"])
                 return self._json({"user": user, "twofa": self.accounts.twofa(user["id"]),
-                                   "required": config.REQUIRE_2FA})
+                                   "required": stav["povinne"], "dvafa": stav})
+            if route == "/gw/2fa/setup":
+                return self._gw_2fa_setup(method, user)
             if route == "/gw/password":
                 return self._gw_password(method, user)
             if route == "/gw/2fa/recovery":
@@ -1941,11 +1961,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._login_error("Špatný e-mail nebo heslo. " + tries_left(left))
         return self._po_hesle(user, label)
 
-    def _po_hesle(self, user, label):
-        """Heslo sedí (přihlášení nebo nově nastavené z pozvánky): dál na
-        druhý krok, nebo jeho zapnutí, když ho účet ještě nemá."""
+    def _po_hesle(self, user, label, google=False):
+        """Heslo sedí (přihlášení nebo nově nastavené z pozvánky) nebo Google
+        ověřil e-mail: dál na druhý krok, nebo jeho zapnutí, když ho účet ještě
+        nemá a je povinné (gateway/dvafa.py)."""
         state = self.accounts.twofa(user["id"])
-        if not state["enabled"] and not config.REQUIRE_2FA:
+        if google and state["enabled"]:
+            # Google u účtu s ověřením platí za oba kroky (přání Jury 15. 12. 2026).
+            return self._login_done(self.accounts.issue_token(user, label, mfa=True), user)
+        if not state["enabled"] and not self.accounts.pravidlo.povinne(user):
             return self._login_done(self.accounts.issue_token(user, label), user)
         if state["enabled"]:
             ticket = _ticket_new(user["id"], label)
@@ -1957,9 +1981,11 @@ class Handler(BaseHTTPRequestHandler):
         secret = totp.new_secret()
         ticket = _ticket_new(user["id"], label, secret)
         if self._wants_json():
+            # Appka na počítači odklad nedostane: token z ní platí měsíce.
             return self._json({"need": "setup", "ticket": ticket, "secret": secret,
                                "uri": totp.uri(secret, user["email"])})
-        return self._send(200, setup_page(ticket, secret, user["email"]), HTML)
+        odklad = self.accounts.dvafa_stav(user["id"])["zbyva_s"]
+        return self._send(200, setup_page(ticket, secret, user["email"], odklad=odklad), HTML)
 
     def _client_ip(self):
         # nginx před bránou posílá skutečnou adresu v X-Real-IP; brána sama
@@ -2067,10 +2093,10 @@ class Handler(BaseHTTPRequestHandler):
             odkaz = " Založ si ho přes „Nemáš účet?“." if registrace.zapnuto() else " Požádej správce, ať ti ho založí."
             return chyba(f"K e-mailu {email} tu žádný účet není." + odkaz)
         print(f"přihlášení přes Google: účet #{user['id']}", flush=True)
-        # Bez kódu z aplikace: Google si člověka ověřil sám (heslo i jeho vlastní
-        # dvoufázové ověření), tak se to počítá za oba kroky (přání Jury 15. 12. 2026).
-        token = self.accounts.issue_token(user, "Google · " + self.headers.get("User-Agent", "")[:50], mfa=True)
-        return self._login_done(token, user)
+        # Účet s ověřením: Google si člověka ověřil sám, počítá se za oba kroky
+        # (přání Jury 15. 12. 2026). Účet bez ověření jde, jako po hesle, na
+        # jeho povinné zapnutí — přes Google se 2FA obejít nedá (dvafa.py).
+        return self._po_hesle(user, "Google · " + self.headers.get("User-Agent", "")[:50], google=True)
 
     def _pozvanka(self, method):
         """Odkaz z pozvánky: nový člověk si nastaví heslo a pokračuje rovnou
@@ -2130,7 +2156,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(out)
         cookie = {"Set-Cookie": self._set_cookie(token)}
         if recovery:
-            return self._send(200, recovery_page(recovery), HTML, cookie)
+            return self._send(200, recovery_page(recovery, self._cil_po_prihlaseni()), HTML, cookie)
         return self._redirect(self._cil_po_prihlaseni(), extra=cookie)
 
     def _login_second(self, method):
@@ -2151,6 +2177,15 @@ class Handler(BaseHTTPRequestHandler):
         if wait:
             _ticket_drop(ticket_id)
             return self._login_error(too_many(wait), 429)
+        if form.get("pozdeji") and ticket["secret"] and not self._wants_json():
+            # „Nastavím později“: jen během odkladu, který spočítá brána.
+            if self.accounts.dvafa_stav(user["id"])["zbyva_s"] <= 0:
+                return self._send(200, setup_page(
+                    ticket_id, ticket["secret"], user["email"],
+                    "Odklad už vypršel — ověření si zapni teď."), HTML)
+            _ticket_drop(ticket_id)
+            print(f"2FA odloženo: účet #{user['id']}", flush=True)
+            return self._login_done(self.accounts.issue_token(user, ticket["label"]), user)
         recovery = None
         if ticket["secret"]:
             ok = bool(totp.verify(ticket["secret"], code))
@@ -2172,7 +2207,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": message, "left": left}, 401)
             if not left:
                 return self._send(200, login_page(message), HTML)
-            page = (setup_page(ticket_id, ticket["secret"], user["email"], message)
+            page = (setup_page(ticket_id, ticket["secret"], user["email"], message,
+                               self.accounts.dvafa_stav(user["id"])["zbyva_s"])
                     if ticket["secret"] else
                     code_page(ticket_id, message, passkey=self.accounts.twofa(user["id"])["passkeys"] > 0))
             return self._send(200, page, HTML)
@@ -2330,6 +2366,16 @@ class Handler(BaseHTTPRequestHandler):
             flags = "; Secure" if self._https() else ""
             return self._redirect("/login", extra={"Set-Cookie": f"hub_zar={nonce}; Path=/; HttpOnly; "
                                                                  f"SameSite=Lax; Max-Age=600{flags}"})
+        if self.accounts.token_mfa(self._cookies().get(config.SESSION_COOKIE, "")) != dvafa.MFA_PLNE:
+            # Přihlášení jen heslem (odklad 2FA) appku nepřihlásí — token appky
+            # by platil jako plné přihlášení (gateway/dvafa.py).
+            return self._send(200, _page("Přihlášení appky — Aladin", """
+<div class=card>
+<h1>Nejdřív dvoufázové ověření</h1>
+<p class=sub>Appku na počítači jde přihlásit, až budeš mít zapnuté ověření
+kódem z telefonu. Zapneš ho v Aladinu nahoře v pruhu, nebo v Nastavení → Účet.</p>
+<a class=button href="/">Do Aladina</a>
+</div>"""), HTML)
         if method != "POST":
             return self._send(200, _page("Přihlášení appky — Aladin", f"""
 <form class=card method=post action="/zarizeni">
@@ -2424,8 +2470,12 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             self.accounts.set_password(user["email"], new)      # odhlásí všechna zařízení
         except ValueError as exc:
             return self._json({"error": str(exc)}, 400)
+        # Nové přihlášení se stejnou vahou jako to, ze kterého se heslo měnilo:
+        # změna hesla během odkladu 2FA z něj plné přihlášení neudělá.
+        level = self.accounts.token_mfa(self._cookies().get(config.SESSION_COOKIE, ""))
         token = self.accounts.issue_token(user, self.headers.get("User-Agent", "")[:60],
-                                          mfa=True)
+                                          mfa=level if level in (dvafa.MFA_PLNE, dvafa.MFA_HESLO)
+                                          else dvafa.MFA_HESLO)
         return self._send(200, json.dumps({"ok": True}), "application/json; charset=utf-8",
                           {"Set-Cookie": self._set_cookie(token)})
 
@@ -2447,6 +2497,52 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": "Kód z aplikace nesedí. " + locked}, 429)
             return self._json({"error": "Kód z aplikace nesedí. " + tries_left(left)}, 400)
         return self._json({"recovery": self.accounts.new_recovery(user["id"])})
+
+    def _gw_2fa_setup(self, method, user):
+        """Zapnutí 2FA z přihlášeného okna (banner s odpočtem v hubu, Nastavení
+        → Účet): `start` vrátí QR a klíč, `potvrdit` s prvním kódem ověření
+        zapne, tenhle prohlížeč povýší na plné přihlášení a vrátí záložní kódy."""
+        if method != "POST":
+            return self._json({"error": "Jen POST."}, 405)
+        if not self._account_post_ok():
+            return self._json({"error": "Ověření jde zapnout jen v aplikaci."}, 403)
+        if self.accounts.twofa(user["id"])["enabled"]:
+            return self._json({"error": "Dvoufázové ověření už máš zapnuté."}, 400)
+        form = self._read_form()
+        now = time.time()
+        if form.get("akce") == "start":
+            secret = totp.new_secret()
+            with _ticket_lock:
+                for k, (_s, exp) in list(_2fa_nove.items()):
+                    if exp < now:
+                        _2fa_nove.pop(k, None)
+                _2fa_nove[user["id"]] = (secret, now + 15 * 60)
+            uri = totp.uri(secret, user["email"])
+            return self._json({"secret": secret, "klic": totp.grouped(secret), "uri": uri,
+                               "qr": qr.svg(uri, quiet=2, scale=5)})
+        if form.get("akce") != "potvrdit":
+            return self._json({"error": "Neznámá akce."}, 400)
+        keys = self._fail_keys(user["email"])
+        wait = self.accounts.fail_wait(keys)
+        if wait:
+            return self._json({"error": too_many(wait)}, 429)
+        with _ticket_lock:
+            secret, exp = _2fa_nove.get(user["id"], (None, 0))
+        if not secret or exp < now:
+            return self._json({"error": "Nastavení vypršelo, začni znovu."}, 400)
+        code = str(form.get("code") or "")
+        if not totp.verify(secret, code):
+            locked, left = self._failed(keys)
+            return self._json({"error": "Kód nesedí. " + (locked or tries_left(left))},
+                              429 if locked else 400)
+        with _ticket_lock:
+            _2fa_nove.pop(user["id"], None)
+        recovery = self.accounts.enable_totp(user["id"], secret)
+        self.accounts.second_factor(user["id"], code, allow_recovery=False)
+        self.accounts.fail_clear(keys[0][0])
+        self.accounts.token_upgrade(self._cookies().get(config.SESSION_COOKIE, ""), user["id"])
+        print(f"2FA zapnuto z hubu: účet #{user['id']}", flush=True)
+        return self._json({"ok": True, "recovery": recovery})
 
     def _gw_shared(self, user):
         """Sdílené Obsidiany uživatele živě z registru. `needs_restart` = je
@@ -3149,6 +3245,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             from . import posta
             nastaveni = posta.verejne()
             return self._json({"lide": tym.people(self.accounts, self.hubs), "ja": user["id"],
+                               "dvafa": self.accounts.pravidlo.verejne(),
                                "posta": nastaveni is not None, "posta_nastaveni": nastaveni,
                                "ja_email": user.get("email", "")})
         if method != "POST":
@@ -3672,8 +3769,35 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                            # Co brána umí navíc — appka podle toho pozná, jestli
                            # se má ptát třeba na most na počítač.
                            "features": ["pocitac", "predplatne", "ukoly", "schvalovani", "povoleni", "zrcadlo", "spotreba", "mcp-pc",
-                                        "sdilene-pc", "prohlizec"],
+                                        "sdilene-pc", "prohlizec", "nastaveni"],
                            "host": self._public_host()})
+
+    def _gw_nastaveni(self, route, method, query):
+        """Osobní nastavení na serveru (gateway/nastaveni_sync.py).
+
+        Kdo: appka na počítači tokenem zařízení (`_bearer`, tedy se vším, co
+        brána u tokenů hlídá — i dvoufázové ověření), nebo hub v prostoru
+        žetonem prostoru, a to jen na loopbacku (stejně jako stopka). Cookie
+        z prohlížeče ne: stránka si nastavení bere přes svůj hub."""
+        from . import nastaveni_sync
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > nastaveni_sync.MAX_POZADAVEK:
+            self.close_connection = True
+            return self._json({"error": "Nastavení je moc velké."}, 413)
+        form = self._read_form() if method == "POST" else {}
+        if not isinstance(form, dict):
+            form = {}
+        user = self._bearer()
+        if not user and self.headers.get("X-Hub-Pocitac") and self.hubs \
+                and not (self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For")):
+            user = self.hubs.user_for_pocitac(self.headers.get("X-Hub-Pocitac", ""))
+        if not user:
+            return self._json({"error": "Neplatný token."}, 401)
+        out, kod = nastaveni_sync.obsluha(user, method, route, form, urllib.parse.parse_qs(query or ""))
+        return self._json(out, kod)
 
     def _gw_me(self):
         """Komu patří token — hub se tím ptá, jestli je pořád přihlášený."""
@@ -4271,6 +4395,31 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": str(exc)}, 400)
         return self._json(result)
 
+    def _gw_komunita(self, route, method):
+        """Co používají a sdílejí kolegové z firmy (gateway/komunita.py).
+
+        Prohlížeč sem nechodí: ptá se hub — v prostoru žetonem prostoru (jen
+        loopback, jako /gw/mcp-sdilene/volani), na počítači tokenem zařízení."""
+        from . import komunita
+        if method != "POST":
+            return self._json({"error": "Jen POST."}, 405)
+        if route.endswith("/prostor"):
+            if self.headers.get("X-Real-IP") or self.headers.get("X-Forwarded-For"):
+                return self._send(404, b"404")
+            user = self.hubs.user_for_pocitac(self.headers.get("X-Hub-Pocitac", "")) \
+                if self.hubs else None
+        else:
+            user = self._bearer()
+        if not user:
+            return self._json({"error": "Neplatný žeton."}, 401)
+        form = self._read_form()
+        try:
+            return self._json(komunita.api(user, form))
+        except PermissionError as exc:
+            return self._json({"error": str(exc)}, 403)
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 400)
+
     def _mcp_shared_call(self, method):
         """Zpráva z mostu v prostoru pro sdílené napojení. Jen loopback, jen
         se žetonem běžícího prostoru; členství se ověřuje u každé zprávy."""
@@ -4632,6 +4781,9 @@ def serve():
     # s Claude Code drží stovky MB.
     stop_orphans()
     accounts = Accounts(config.DB_PATH, require_mfa=config.REQUIRE_2FA)
+    # Povinné 2FA podle pravidla, které správce mění v hubu (gateway/dvafa.py);
+    # HUB_GW_REQUIRE_2FA je jen výchozí hodnota, dokud ho nikdo neuložil.
+    accounts.pravidlo = dvafa.Pravidlo(default=config.REQUIRE_2FA)
     shared.ACCOUNTS = accounts
     hubs = HubManager(config.ISOLATION, config.MAX_SESSIONS, config.IDLE_SLEEP)
     # assume_https zapneme, když je za bránou nginx s TLS (řekne to env).

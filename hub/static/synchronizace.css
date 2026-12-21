@@ -1,0 +1,29 @@
+/* Nastavení → Synchronizace a přepínač profilu v Nastavení → Vzhled (synchronizace.js). */
+
+/* Počítač | Telefon — tlačítka s textem, ne jen ikonou jako režim. */
+.set-seg.sync-seg { flex-wrap: nowrap; }
+.set-seg-btn.sync-seg-btn { width: auto; padding: 0 12px; gap: 6px; font-size: 13px; white-space: nowrap; }
+.set-seg-btn.sync-seg-btn .ico { width: 15px; height: 15px; flex: none; }
+
+.sync-stav { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-bright); margin: 4px 0 14px; }
+.sync-tecka { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+.sync-tecka.ok { background: var(--green); }
+.sync-tecka.ceka { background: var(--amber); }
+.sync-tecka.chyba { background: var(--red); }
+.sync-tecka.vyp { background: var(--border); }
+
+.sync-tlacitka { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.sync-otazka { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card);
+               padding: 12px 14px; margin-bottom: 14px; }
+.sync-otazka .sync-tlacitka { margin-bottom: 0; }
+.sync-historie:empty { display: none; }
+.sync-historie { margin-bottom: 12px; }
+.sync-podnadpis { margin: 22px 0 4px; font-size: 14px; font-weight: 600; color: var(--fg-bright); }
+.sync-varovani { color: var(--amber); }
+.btn.sync-smazat { margin-top: 18px; }
+
+@media (max-width: 820px) {
+  .set-seg.sync-seg { width: 100%; }
+  .set-seg-btn.sync-seg-btn { flex: 1; justify-content: center; }
+  .sync-tlacitka .btn { flex: 1 1 auto; }
+}

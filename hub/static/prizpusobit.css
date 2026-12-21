@@ -1,0 +1,94 @@
+/* Přizpůsobení (prizpusobit.js): barva zvýraznění, rychlé zprávy na úvodu
+   a sekce Nastavení → Osobní. Načítá se za hub.css. */
+
+/* ── Barva zvýraznění ─────────────────────────────────────────────────
+   Výchozí je neutrální (hub.css: html:root { --accent: var(--kontrast) }),
+   tady ji nahradí barva, kterou si člověk vybral. `data-akcent` a proměnné
+   nastavuje prizpusobit.js na <html>. Firemní prostor zůstává fialový — pravidla
+   ho vynechávají (:not(.firma)). Specifičnost (0,2,1) přebije `html .pane`. */
+html[data-akcent]:root, html[data-akcent][data-place="server"] {
+  --accent: var(--muj-akcent); --na-akcentu: var(--muj-akcent-na); --sun: var(--muj-akcent);
+}
+html[data-akcent] .set-modal:not(.firma), html[data-akcent] .pane:not(.firma),
+html[data-akcent] .st-box { --accent: var(--muj-akcent); }
+/* Tlačítko Odeslat a plus u Nového chatu jsou jinak kontrastní (bílé / černé). */
+html[data-akcent] .composer-send, html[data-akcent] .nav-item:not(.firma) .nav-plus {
+  background: var(--muj-akcent); color: var(--muj-akcent-na);
+}
+html[data-akcent] .nav-item:not(.firma):hover .nav-plus,
+html[data-akcent] .nav-item:not(.firma).on .nav-plus { color: var(--muj-akcent-na); }
+
+.prz-barvy { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; max-width: 300px; }
+.prz-barva {
+  position: relative; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; padding: 0;
+  background: var(--prz-b, var(--kontrast)); border: 2px solid var(--border); flex: none;
+}
+.prz-barva.vychozi { background: linear-gradient(135deg, var(--kontrast) 50%, var(--kontrast-na) 50%); }
+.prz-barva.on { outline: 2px solid var(--fg-bright); outline-offset: 2px; border-color: var(--bg); }
+.prz-barva:focus-visible { outline: 2px solid var(--fg-bright); outline-offset: 2px; }
+.prz-vlastni { background: conic-gradient(#ef4444, #eab308, #3fb950, #14b8a6, #4c97f0, #a371f7, #e0356b, #ef4444); }
+.prz-vlastni[style*="--prz-b"] { background: var(--prz-b); }
+.prz-vlastni input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+
+/* ── Rychlé zprávy na úvodu ─────────────────────────────────────────── */
+.welcome-rychle {
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+  max-width: 720px; margin: 12px auto 4px; padding: 0 12px;
+}
+.welcome-rychla {
+  font: inherit; font-size: 13px; cursor: pointer; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-card); color: var(--fg);
+  max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.welcome-rychla:hover, .welcome-rychla:focus-visible { border-color: var(--accent); color: var(--fg-bright); outline: none; }
+
+/* ── Nastavení → Osobní ─────────────────────────────────────────────── */
+.prz-telo { display: flex; flex-direction: column; gap: 16px; }
+.prz-skupina {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card);
+}
+.prz-skupina-nazev { color: var(--fg-bright); font-weight: 600; font-size: 14px; }
+.prz-f { display: flex; flex-direction: column; gap: 5px; font-size: 13px; min-width: 0; }
+.prz-f-popis, .onb-body .prz label.prz-f > .prz-f-popis { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--fg-bright); font-size: 12.5px; }
+.prz-f-pozn { color: var(--dim); font-size: 12px; line-height: 1.45; }
+.prz-i {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  border-radius: 50%; border: 1px solid var(--dim); color: var(--dim);
+  font-size: 10px; font-weight: 700; font-style: italic; font-family: Georgia, serif; cursor: help;
+}
+.prz .set-input.prz-text, .prz .set-input.prz-rychla-text, .prz .set-input.prz-rychla-nazev {
+  width: 100%; max-width: 100%; box-sizing: border-box; font-size: 13.5px; padding: 7px 10px; background-color: var(--bg);
+}
+.prz textarea.prz-text { resize: vertical; font-family: inherit; line-height: 1.45; min-height: 64px; }
+.prz-pocet, .onb-body .prz label.prz-f > .prz-pocet { display: block; align-self: flex-end; color: var(--dim); font-size: 11px; font-weight: 400; margin-top: -2px; }
+.prz-pocet.plno { color: var(--amber); }
+.prz-radek { display: flex; gap: 12px; flex-wrap: wrap; }
+.prz-radek > .prz-f { flex: 1 1 150px; }
+.prz-radek .set-select { min-width: 0; max-width: none; width: 100%; background-color: var(--bg); }
+.prz-zap { align-self: flex-start; }
+.prz-nahled summary { cursor: pointer; color: var(--fg); font-size: 13px; }
+.prz-nahled-text {
+  margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg);
+  color: var(--fg); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto;
+}
+.prz-rychle { display: flex; flex-direction: column; gap: 6px; }
+.prz-rychla { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
+.prz-pryc { padding: 4px 10px; font-size: 16px; line-height: 1; }
+.prz-pridat { align-self: flex-start; }
+/* Stav ukládání drží nahoře, ať je vidět i při psaní rychlých zpráv dole. */
+.prz-stav {
+  position: sticky; top: 0; z-index: 1; margin: -6px 0 -8px; padding: 6px 0;
+  background: var(--bg-sidebar); color: var(--dim); font-size: 12.5px;
+}
+.prz-stav.ok { color: var(--green); }
+.prz-stav.zmena { color: var(--amber); }
+.prz-stav.chyba { color: var(--red); }
+.prz-tlacitka { display: flex; gap: 8px; flex-wrap: wrap; }
+
+@media (max-width: 560px) {
+  .prz-rychla { grid-template-columns: minmax(0, 1fr) auto; }
+  .prz-rychla .prz-rychla-text { grid-column: 1 / -1; grid-row: 2; }
+  .prz .set-input.prz-text, .prz .set-input.prz-rychla-text, .prz .set-input.prz-rychla-nazev { font-size: 16px; }
+  .prz-barvy { justify-content: flex-start; }
+}

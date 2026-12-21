@@ -123,7 +123,10 @@ install_packages() {
         bubblewrap dbus-user-session nginx certbot python3-certbot-nginx \
         fail2ban ufw unattended-upgrades acl rclone fuse3
     # rclone + fuse3: Google Disk / OneDrive jako složka ~/Cloud v prostoru (gateway/cloud.py).
-    ok "python3, git, bubblewrap, dbus-user-session, nginx, certbot, fail2ban, ufw, acl, rclone"
+    # ffmpeg: WhatsApp voice notes and videos → audio for transcription (gateway/wa_priloha.py).
+    quiet apt-get install -y -q --no-install-recommends ffmpeg \
+        || warn "ffmpeg se nenainstaloval — hlasovky z WhatsAppu se nepřepíšou"
+    ok "python3, git, bubblewrap, dbus-user-session, nginx, certbot, fail2ban, ufw, acl, rclone, ffmpeg"
 }
 
 install_node_claude() {

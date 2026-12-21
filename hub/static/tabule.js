@@ -1,0 +1,1238 @@
+/* Tabule — společná kreslicí plocha člověka a Clauda u jednoho chatu (hub/tabule.py).
+ *
+ * Vlevo plátno: člověk kreslí perem, obdélníky, elipsy, šipky, text, lístečky
+ * a sekce; výběrem je přesouvá, gumou maže, Ctrl+Z vrací. „Poslat Aladinovi“
+ * udělá z tabule PNG, server k němu složí přesný popis (co je kde, co vede
+ * kam) a zpráva odejde do chatu jako od člověka. „Zeptat se na část“ pošle jen
+ * označený výřez (jako „Comment on an area“ u Claude Whiteboards).
+ *
+ * Claude kreslí blokem ```tabule {"prvky":[…]} ve své odpovědi. Tabule ho
+ * najde ve čtení přepisu a nakreslí postupně: Claudík (u agenta jeho postavička
+ * v jeho barvě) jede s perem po čáře, obrys se odkrývá, text se dopisuje a nad
+ * ním je popisek, co zrovna kreslí. Omezení pohybu = hotový obrázek hned.
+ *
+ * Vpravo „Co Aladin dělá“: nástroje z přepisu jako karty (čte, píše, spouští,
+ * hledá, prohlížeč), podagenti jako postavičky, které při práci poskakují
+ * a po dokončení se zaradují, a kliky ve vestavěném prohlížeči jako snímek
+ * karty se značkou místa, kam Claude klikl (br-akce → /api/tabule-snimek).
+ */
+(function (global) {
+  'use strict';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const TOKEN = new URLSearchParams(location.search).get('t') || '';
+  const BARVY = ['#1b1b1f', '#e0356b', '#2563eb', '#16a34a', '#ea580c', '#7c3aed'];
+  const LISTKY = ['#fde68a', '#bbf7d0', '#bfdbfe', '#fbcfe8'];
+  const AGENT_BARVY = {Explore: '#0891b2', Plan: '#7c3aed', 'general-purpose': '#ea580c', 'claude-code-guide': '#16a34a'};
+  const NASTROJE = [
+    ['vyber', 'Výběr a přesun (V)', 'v', '<path d="M5 3l12 7-5.5 1.5L14 18l-2.5 1-2.5-6L5 16z"/>'],
+    ['pero', 'Pero (P)', 'p', '<path d="M4 20c3-1 5-4 8-8l4-4 2 2-4 4c-4 3-7 5-10 6z"/><path d="M15 6l3 3"/>'],
+    ['box', 'Obdélník (R)', 'r', '<rect x="4" y="6" width="16" height="12" rx="2"/>'],
+    ['elipsa', 'Elipsa (O)', 'o', '<ellipse cx="12" cy="12" rx="8" ry="6"/>'],
+    ['sipka', 'Šipka (A)', 'a', '<path d="M4 18L19 6"/><path d="M12 6h7v7"/>'],
+    ['text', 'Text (T)', 't', '<path d="M5 6h14M12 6v13"/>'],
+    ['listek', 'Lísteček (N)', 'n', '<path d="M5 4h14v10l-5 6H5z"/><path d="M14 20v-6h5"/>'],
+    ['sekce', 'Sekce (S)', 's', '<rect x="3" y="5" width="18" height="15" rx="2" stroke-dasharray="3 2"/><path d="M3 9h8"/>'],
+    ['guma', 'Guma (E)', 'e', '<path d="M8 20h12"/><path d="M4 15l8-8 6 6-6 6H8z"/>'],
+    ['ruka', 'Posun plochy (H, nebo mezerník)', 'h', '<path d="M8 12V6a1.5 1.5 0 013 0v5M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 12.5a1.5 1.5 0 012.5-1.5z"/>'],
+    ['oblast', 'Zeptat se na část tabule', 'q', '<rect x="4" y="4" width="11" height="11" stroke-dasharray="3 2"/><path d="M14 14l6 6"/>'],
+  ];
+
+  let IO = {};
+  const DESKY = {};          // klíč tabule → stav
+  let D = null;              // otevřená tabule
+  let root = null, svg = null, svet = null, vrstvaVyber = null, kreslicEl = null, railEl = null;
+  let nastroj = 'pero', barva = BARVY[0];
+  const tlacitka = {};
+
+  /* ── pomocníci ─────────────────────────────────────────────────────────── */
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function sv(tag, attrs) {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs || {}) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+    return n;
+  }
+  function ikona(cesta) {
+    return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + cesta + '</svg>';
+  }
+  async function api(path, body) {
+    const url = '/api/' + path + (path.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN);
+    const r = await fetch(url, body === undefined ? {credentials: 'same-origin'} : {
+      method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    let data = {};
+    try { data = await r.json(); } catch (_) { /* prázdno */ }
+    if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+    return data;
+  }
+  function toast(t) { if (IO.toast) IO.toast(t); }
+  function bezPohybu() {
+    return document.documentElement.dataset.vpohyb === 'off' ||
+      (global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+  const nid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const cislo = (v, d) => { const f = Number(v); return Number.isFinite(f) ? f : (d || 0); };
+  function klicTabu(tab) {
+    const c = tab && (tab.chat || tab.resume);
+    if (c && /^[A-Za-z0-9_-]{1,80}$/.test(c)) return c;
+    return tab && tab.id ? 'tab-' + tab.id : '';
+  }
+  function hash(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(36);
+  }
+
+  /* ── blok ```tabule v odpovědi Clauda ─────────────────────────────────── */
+  const BLOK = /(`{3,}|~{3,})[ \t]*tabule[^\n]*\n([\s\S]*?)\n?\1/g;
+  function bloky(text) {
+    const out = [];
+    String(text || '').replace(BLOK, (_, __, json) => {
+      try {
+        let d = JSON.parse(json);
+        if (Array.isArray(d)) d = {prvky: d};
+        if (d && typeof d === 'object') out.push({data: d, hash: hash(json)});
+      } catch (_) { /* rozbitý JSON — v chatu zůstane jako text */ }
+      return '';
+    });
+    return out;
+  }
+  /* V chatu (cteni.js, markdown) se blok ukáže jen jako řádek, ne jako JSON. */
+  function bezZnacky(text) {
+    if (!/tabule/.test(String(text || ''))) return text;
+    return String(text).replace(BLOK, (cely, _, json) => {
+      let n = 0, popis = '';
+      try { const d = JSON.parse(json); n = (Array.isArray(d) ? d : d.prvky || []).length; popis = d.popis || ''; } catch (_) { return cely; }
+      return '\n> *Nakresleno na tabuli' + (popis ? ': ' + String(popis).slice(0, 120) : '') + ' (' + n + ' ' +
+        (n === 1 ? 'prvek' : n < 5 ? 'prvky' : 'prvků') + ').*\n';
+    });
+  }
+
+  function normalizuj(p, kdo) {
+    if (!p || typeof p !== 'object') return null;
+    const typ = ({rect: 'box', rectangle: 'box', ellipse: 'elipsa', circle: 'elipsa', arrow: 'sipka', line: 'cara',
+      path: 'cara', note: 'listek', sticky: 'listek', frame: 'sekce', section: 'sekce'})[p.typ || p.type] || p.typ || p.type;
+    if (!['box', 'elipsa', 'sipka', 'cara', 'text', 'listek', 'sekce'].includes(typ)) return null;
+    const q = {id: nid(), typ, barva: /^#[0-9a-f]{3,8}$/i.test(p.barva || p.color || '') ? (p.barva || p.color) : '',
+      text: String(p.text || p.label || '').slice(0, 500), odClauda: true, kdo: kdo || ''};
+    if (p.popis) q.popis = String(p.popis).slice(0, 120);
+    if (typ === 'sipka' || (typ === 'cara' && (p.od || p.from))) {
+      const od = p.od || p.from || [0, 0], dd = p.do || p.to || [0, 0];
+      q.typ = typ;
+      q.body = [[cislo(od[0]), cislo(od[1])], [cislo(dd[0]), cislo(dd[1])]];
+    } else if (typ === 'cara') {
+      q.body = (Array.isArray(p.body || p.points) ? (p.body || p.points) : []).slice(0, 2000)
+        .filter((b) => Array.isArray(b)).map((b) => [cislo(b[0]), cislo(b[1])]);
+      if (q.body.length < 2) return null;
+    } else {
+      q.x = cislo(p.x); q.y = cislo(p.y);
+      if (typ === 'text') { q.vel = Math.max(10, Math.min(72, cislo(p.vel || p.size, 20))); }
+      else { q.w = cislo(p.w || p.width, typ === 'listek' ? 170 : 160); q.h = cislo(p.h || p.height, typ === 'listek' ? 110 : 70); }
+    }
+    return q;
+  }
+
+  /* ── stav tabule ───────────────────────────────────────────────────────── */
+  function deska(tab) {
+    const klic = klicTabu(tab);
+    if (!klic) return null;
+    if (!DESKY[klic]) {
+      DESKY[klic] = {klic, tab, prvky: [], zpet: [], vpred: [], hotove: [], poucen: false, cteni: {next: 0, src: ''},
+        karty: [], agenti: {}, fronta: [], kresli: false, view: {x: 0, y: 0, z: 1}, nacteno: false, zmenaOd: 0,
+        poslano: '', pocatek: [0, 0]};
+    }
+    DESKY[klic].tab = tab;
+    return DESKY[klic];
+  }
+  let ulozT = null;
+  function ulozit() {
+    if (!D) return;
+    const d = D;
+    clearTimeout(ulozT);
+    ulozT = setTimeout(() => {
+      api('tabule', {klic: d.klic, data: {prvky: d.prvky, hotove: d.hotove.slice(-200), poucen: d.poucen, view: d.view, pocatek: d.pocatek}})
+        .catch(() => {});
+    }, 600);
+  }
+  function zmena(fn) {
+    D.zpet.push(JSON.stringify(D.prvky));
+    if (D.zpet.length > 100) D.zpet.shift();
+    D.vpred = [];
+    fn();
+    D.zmenaOd = Date.now();
+    kresli();
+    ulozit();
+    naplanujAuto();
+  }
+  function zpet() {
+    if (!D.zpet.length) return;
+    D.vpred.push(JSON.stringify(D.prvky));
+    D.prvky = JSON.parse(D.zpet.pop());
+    vybrane = null; kresli(); ulozit();
+  }
+  function vpred() {
+    if (!D.vpred.length) return;
+    D.zpet.push(JSON.stringify(D.prvky));
+    D.prvky = JSON.parse(D.vpred.pop());
+    kresli(); ulozit();
+  }
+
+  /* ── kreslení prvků (SVG) ──────────────────────────────────────────────── */
+  function zalom(text, sirka, vel) {
+    const max = Math.max(4, Math.floor(sirka / (vel * 0.56)));
+    const out = [];
+    for (const odst of String(text || '').split('\n')) {
+      let r = '';
+      for (const slovo of odst.split(/\s+/)) {
+        if (!slovo) continue;
+        if ((r + ' ' + slovo).trim().length > max && r) { out.push(r); r = slovo; } else r = (r + ' ' + slovo).trim();
+      }
+      out.push(r);
+    }
+    return out;
+  }
+  function textEl(radky, x, y, vel, barvaTextu, stred) {
+    const t = sv('text', {x, y, 'font-size': vel, fill: barvaTextu, 'text-anchor': stred ? 'middle' : 'start',
+      'font-family': 'system-ui, sans-serif', class: 'tb-txt'});
+    radky.forEach((r, i) => {
+      const s = sv('tspan', {x, dy: i ? vel * 1.25 : 0});
+      s.textContent = r;
+      t.appendChild(s);
+    });
+    return t;
+  }
+  function sipkaHrot(a, b, c) {
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 14;
+    return sv('path', {d: `M${b[0] - L * Math.cos(ang - 0.45)},${b[1] - L * Math.sin(ang - 0.45)} L${b[0]},${b[1]} ` +
+      `L${b[0] - L * Math.cos(ang + 0.45)},${b[1] - L * Math.sin(ang + 0.45)}`, fill: 'none', stroke: c,
+      'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'tb-hrot'});
+  }
+  function cesta(body) {
+    if (!body.length) return '';
+    let d = 'M' + body[0][0] + ',' + body[0][1];
+    for (let i = 1; i < body.length - 1; i++) {
+      const mx = (body[i][0] + body[i + 1][0]) / 2, my = (body[i][1] + body[i + 1][1]) / 2;
+      d += ` Q${body[i][0]},${body[i][1]} ${mx},${my}`;
+    }
+    const z = body[body.length - 1];
+    return d + ` L${z[0]},${z[1]}`;
+  }
+  function prvekSvg(p) {
+    const g = sv('g', {'data-id': p.id, class: 'tb-p tb-' + p.typ + (p.odClauda ? ' tb-claude' : '')});
+    const c = p.barva || (p.odClauda ? '#c2410c' : '#1b1b1f');
+    if (p.typ === 'cara' || p.typ === 'sipka') {
+      g.appendChild(sv('path', {d: cesta(p.body), fill: 'none', stroke: c, 'stroke-width': p.sirka || 2.5,
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'tb-obrys'}));
+      // Široký neviditelný tah, ať jde tenká čára chytit prstem.
+      g.appendChild(sv('path', {d: cesta(p.body), fill: 'none', stroke: 'transparent', 'stroke-width': 16, class: 'tb-chyt'}));
+      if (p.typ === 'sipka' && p.body.length >= 2) {
+        g.appendChild(sipkaHrot(p.body[p.body.length - 2], p.body[p.body.length - 1], c));
+        if (p.text) {
+          const a = p.body[0], b = p.body[p.body.length - 1];
+          const t = textEl([p.text], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 8, 14, c, true);
+          t.setAttribute('paint-order', 'stroke'); t.setAttribute('stroke', '#fff'); t.setAttribute('stroke-width', 4);
+          g.appendChild(t);
+        }
+      }
+    } else if (p.typ === 'box' || p.typ === 'elipsa' || p.typ === 'sekce') {
+      const x = Math.min(p.x, p.x + p.w), y = Math.min(p.y, p.y + p.h), w = Math.abs(p.w), h = Math.abs(p.h);
+      const tvar = p.typ === 'elipsa'
+        ? sv('ellipse', {cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2})
+        : sv('rect', {x, y, width: w, height: h, rx: p.typ === 'sekce' ? 14 : 8});
+      tvar.setAttribute('fill', p.typ === 'sekce' ? 'rgba(120,120,140,.06)' : '#fff');
+      tvar.setAttribute('stroke', c);
+      tvar.setAttribute('stroke-width', p.typ === 'sekce' ? 1.5 : 2.5);
+      if (p.typ === 'sekce') tvar.setAttribute('stroke-dasharray', '8 6');
+      tvar.setAttribute('class', 'tb-obrys');
+      g.appendChild(tvar);
+      if (p.text) {
+        if (p.typ === 'sekce') g.appendChild(textEl([p.text], x + 12, y - 10, 15, c, false));
+        else {
+          const radky = zalom(p.text, w - 16, 17);
+          g.appendChild(textEl(radky, x + w / 2, y + h / 2 - (radky.length - 1) * 10.6 + 6, 17, '#1b1b1f', true));
+        }
+      }
+    } else if (p.typ === 'listek') {
+      const fill = p.barva && LISTKY.includes(p.barva) ? p.barva : (p.odClauda ? '#fed7aa' : LISTKY[0]);
+      g.appendChild(sv('rect', {x: p.x + 3, y: p.y + 4, width: p.w, height: p.h, rx: 4, fill: 'rgba(0,0,0,.12)'}));
+      g.appendChild(sv('rect', {x: p.x, y: p.y, width: p.w, height: p.h, rx: 4, fill, class: 'tb-obrys'}));
+      g.appendChild(textEl(zalom(p.text, p.w - 20, 15), p.x + 10, p.y + 24, 15, '#1b1b1f', false));
+    } else if (p.typ === 'text') {
+      g.appendChild(textEl(String(p.text || '').split('\n'), p.x, p.y + p.vel, p.vel, c, false));
+    }
+    return g;
+  }
+  function kresli() {
+    if (!svet) return;
+    svet.textContent = '';
+    // Sekce dospod, ať nepřekrývají, co je v nich.
+    const razeni = D.prvky.slice().sort((a, b) => (b.typ === 'sekce') - (a.typ === 'sekce'));
+    for (const p of razeni) if (!p.skryty) svet.appendChild(prvekSvg(p));
+    kresliVyber();
+    pohled();
+    const prazdno = root.querySelector('.tb-prazdno');
+    if (prazdno) prazdno.hidden = D.prvky.length > 0;
+  }
+
+  /* ── pohled: posun a zoom ──────────────────────────────────────────────── */
+  function pohled() {
+    const v = D.view;
+    svet.parentNode.setAttribute('transform', `translate(${v.x},${v.y}) scale(${v.z})`);
+    if (kreslicEl && kreslicEl.dataset.wx) umistiKreslice(+kreslicEl.dataset.wx, +kreslicEl.dataset.wy);
+  }
+  function naSvet(ev) {
+    const r = svg.getBoundingClientRect();
+    return [(ev.clientX - r.left - D.view.x) / D.view.z, (ev.clientY - r.top - D.view.y) / D.view.z];
+  }
+  function naObrazovku(x, y) {
+    return [x * D.view.z + D.view.x, y * D.view.z + D.view.y];
+  }
+  function zoom(f, cx, cy) {
+    const v = D.view, z = Math.max(0.2, Math.min(4, v.z * f));
+    v.x = cx - (cx - v.x) * z / v.z; v.y = cy - (cy - v.y) * z / v.z; v.z = z;
+    pohled();
+  }
+
+  /* ── ram prvku (pro výběr, gumu a export) ──────────────────────────────── */
+  function ram(p) {
+    if (p.body) {
+      const xs = p.body.map((b) => b[0]), ys = p.body.map((b) => b[1]);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    }
+    if (p.typ === 'text') {
+      const r = String(p.text || '').split('\n');
+      return [p.x, p.y, p.x + Math.max(...r.map((s) => s.length)) * p.vel * 0.56, p.y + r.length * p.vel * 1.25 + 4];
+    }
+    return [Math.min(p.x, p.x + p.w), Math.min(p.y, p.y + p.h) - (p.typ === 'sekce' && p.text ? 26 : 0),
+      Math.max(p.x, p.x + p.w), Math.max(p.y, p.y + p.h)];
+  }
+  function obsahRam(prvky) {
+    if (!prvky.length) return [0, 0, 800, 500];
+    const r = prvky.map(ram);
+    return [Math.min(...r.map((q) => q[0])), Math.min(...r.map((q) => q[1])),
+      Math.max(...r.map((q) => q[2])), Math.max(...r.map((q) => q[3]))];
+  }
+  function posun(p, dx, dy) {
+    if (p.body) p.body = p.body.map((b) => [b[0] + dx, b[1] + dy]);
+    else { p.x += dx; p.y += dy; }
+  }
+
+  /* ── výběr ─────────────────────────────────────────────────────────────── */
+  let vybrane = null;
+  function kresliVyber() {
+    vrstvaVyber.textContent = '';
+    const p = vybrane && D.prvky.find((q) => q.id === vybrane);
+    if (!p) { vybrane = null; return; }
+    const r = ram(p);
+    vrstvaVyber.appendChild(sv('rect', {x: r[0] - 6, y: r[1] - 6, width: r[2] - r[0] + 12, height: r[3] - r[1] + 12,
+      fill: 'none', stroke: '#2563eb', 'stroke-width': 1.5 / D.view.z, 'stroke-dasharray': '5 4', rx: 4}));
+  }
+
+  /* ── ovládání plátna ───────────────────────────────────────────────────── */
+  let tah = null;                 // rozdělaný tah {typ, ...}
+  const prsty = new Map();        // dva prsty = posun a zoom
+  let mezernik = false;
+
+  function prvekPod(ev) {
+    const n = document.elementFromPoint(ev.clientX, ev.clientY);
+    const g = n && n.closest && n.closest('[data-id]');
+    return g ? D.prvky.find((p) => p.id === g.dataset.id) : null;
+  }
+  function onDown(ev) {
+    if (!D) return;
+    if (D.kresli && !bezPohybu()) { dokresliHned(); }
+    try { svg.setPointerCapture(ev.pointerId); } catch (_) { /* pero mimo plochu — nevadí */ }
+    prsty.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (prsty.size === 2) {
+      // Druhý prst: rozdělaný tah se zahodí, plocha se posouvá a zoomuje.
+      if (tah && tah.p) { D.prvky = D.prvky.filter((q) => q !== tah.p); kresli(); }
+      const [a, b] = [...prsty.values()];
+      tah = {typ: 'stipek', d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+      return;
+    }
+    const [x, y] = naSvet(ev);
+    const n = ev.button === 1 || mezernik || nastroj === 'ruka' ? 'ruka' : nastroj;
+    if (n === 'ruka') { tah = {typ: 'ruka', s: [ev.clientX, ev.clientY], v: {...D.view}}; return; }
+    if (n === 'vyber') {
+      const p = prvekPod(ev);
+      vybrane = p ? p.id : null;
+      kresliVyber();
+      if (p) {
+        D.zpet.push(JSON.stringify(D.prvky)); D.vpred = [];
+        tah = {typ: 'presun', p, s: [x, y], posl: [x, y]};
+      } else tah = {typ: 'ruka', s: [ev.clientX, ev.clientY], v: {...D.view}};
+      return;
+    }
+    if (n === 'guma') { tah = {typ: 'guma', smazano: false}; gumuj(ev); return; }
+    if (n === 'text' || n === 'listek') {
+      const p = prvekPod(ev);
+      if (p && (p.typ === 'listek' || p.typ === 'text' || p.typ === 'box' || p.typ === 'elipsa')) { upravText(p); return; }
+      const novy = n === 'text' ? {id: nid(), typ: 'text', x, y: y - 12, vel: 20, text: '', barva}
+        : {id: nid(), typ: 'listek', x: x - 85, y: y - 20, w: 170, h: 110, text: '', barva: LISTKY[BARVY.indexOf(barva) % LISTKY.length] || LISTKY[0]};
+      zmena(() => D.prvky.push(novy));
+      upravText(novy, true);
+      return;
+    }
+    const p = {id: nid(), typ: n === 'oblast' ? 'box' : n, barva};
+    if (n === 'pero') { p.typ = 'cara'; p.body = [[x, y]]; }
+    else if (n === 'sipka') p.body = [[x, y], [x, y]];
+    else { p.x = x; p.y = y; p.w = 0; p.h = 0; }
+    if (n === 'oblast') { tah = {typ: 'oblast', s: [x, y], el: null}; return; }
+    D.zpet.push(JSON.stringify(D.prvky)); D.vpred = [];
+    D.prvky.push(p);
+    tah = {typ: 'novy', p, s: [x, y]};
+  }
+  function onMove(ev) {
+    if (!D || !tah) return;
+    if (prsty.has(ev.pointerId)) prsty.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (tah.typ === 'stipek') {
+      if (prsty.size < 2) return;
+      const [a, b] = [...prsty.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]), s = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const r = svg.getBoundingClientRect();
+      D.view.x += s[0] - tah.s[0]; D.view.y += s[1] - tah.s[1];
+      zoom(d / (tah.d || d), s[0] - r.left, s[1] - r.top);
+      tah.d = d; tah.s = s;
+      return;
+    }
+    if (tah.typ === 'ruka') {
+      D.view.x = tah.v.x + ev.clientX - tah.s[0]; D.view.y = tah.v.y + ev.clientY - tah.s[1];
+      pohled();
+      return;
+    }
+    const [x, y] = naSvet(ev);
+    if (tah.typ === 'guma') { gumuj(ev); return; }
+    if (tah.typ === 'presun') {
+      posun(tah.p, x - tah.posl[0], y - tah.posl[1]);
+      tah.posl = [x, y];
+      kresli();
+      return;
+    }
+    if (tah.typ === 'oblast') {
+      if (!tah.el) { tah.el = sv('rect', {fill: 'rgba(37,99,235,.08)', stroke: '#2563eb', 'stroke-dasharray': '6 4'}); vrstvaVyber.appendChild(tah.el); }
+      const [x1, y1] = tah.s;
+      tah.r = [Math.min(x1, x), Math.min(y1, y), Math.max(x1, x), Math.max(y1, y)];
+      tah.el.setAttribute('x', tah.r[0]); tah.el.setAttribute('y', tah.r[1]);
+      tah.el.setAttribute('width', tah.r[2] - tah.r[0]); tah.el.setAttribute('height', tah.r[3] - tah.r[1]);
+      return;
+    }
+    const p = tah.p;
+    if (p.typ === 'cara') {
+      const z = p.body[p.body.length - 1];
+      if (Math.hypot(z[0] - x, z[1] - y) > 1.5 / D.view.z) p.body.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+    } else if (p.typ === 'sipka') p.body[1] = [x, y];
+    else {
+      p.w = x - tah.s[0]; p.h = y - tah.s[1];
+      if (ev.shiftKey) { const m = Math.max(Math.abs(p.w), Math.abs(p.h)); p.w = Math.sign(p.w || 1) * m; p.h = Math.sign(p.h || 1) * m; }
+      p.x = tah.s[0];
+      p.y = tah.s[1];
+    }
+    kresli();
+  }
+  function onUp(ev) {
+    prsty.delete(ev.pointerId);
+    if (!D || !tah) return;
+    const t = tah;
+    if (t.typ === 'stipek') { if (prsty.size < 2) tah = null; ulozit(); return; }
+    tah = null;
+    if (t.typ === 'ruka') { ulozit(); return; }
+    if (t.typ === 'guma') { if (t.smazano) { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); } return; }
+    if (t.typ === 'presun') { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); return; }
+    if (t.typ === 'oblast') { if (t.el) t.el.remove(); if (t.r && t.r[2] - t.r[0] > 12) zeptatSeNa(t.r); return; }
+    const p = t.p;
+    const r = ram(p);
+    const malo = p.body ? (p.typ === 'sipka' ? Math.hypot(r[2] - r[0], r[3] - r[1]) < 8 : false) : Math.abs(p.w) < 6 && Math.abs(p.h) < 6;
+    if (malo) {
+      // Klepnutí s nástrojem tvaru = tvar ve výchozí velikosti.
+      if (p.typ === 'sipka') { D.prvky.pop(); D.zpet.pop(); kresli(); return; }
+      if (!p.body) { p.w = p.typ === 'sekce' ? 360 : 160; p.h = p.typ === 'sekce' ? 240 : 70; p.x -= p.w / 2; p.y -= p.h / 2; }
+    }
+    if (!p.body) {
+      const x = Math.min(p.x, p.x + p.w), y = Math.min(p.y, p.y + p.h);
+      Object.assign(p, {x, y, w: Math.abs(p.w), h: Math.abs(p.h)});
+    }
+    D.zmenaOd = Date.now();
+    kresli();
+    ulozit();
+    if (p.typ === 'box' || p.typ === 'elipsa' || p.typ === 'sekce') upravText(p, true);
+    else naplanujAuto();
+  }
+  function gumuj(ev) {
+    const p = prvekPod(ev);
+    if (!p) return;
+    if (!tah.smazano) { D.zpet.push(JSON.stringify(D.prvky)); D.vpred = []; }
+    tah.smazano = true;
+    D.prvky = D.prvky.filter((q) => q !== p);
+    kresli();
+  }
+
+  /* Text do tvaru / lístečku / textu: pole přímo na místě. */
+  function upravText(p, novy) {
+    root.querySelectorAll('.tb-edit').forEach((n) => n.remove());
+    const r = ram(p);
+    const [sx, sy] = naObrazovku(r[0], r[1]);
+    const ta = el('textarea', 'tb-edit');
+    ta.value = p.text || '';
+    ta.placeholder = p.typ === 'sekce' ? 'Název sekce' : 'Napiš…';
+    const plocha = svg.getBoundingClientRect(), base = root.querySelector('.tb-plocha').getBoundingClientRect();
+    Object.assign(ta.style, {left: (sx + plocha.left - base.left) + 'px', top: (sy + plocha.top - base.top) + 'px',
+      width: Math.max(140, (r[2] - r[0]) * D.view.z) + 'px', height: Math.max(40, Math.min(160, (r[3] - r[1]) * D.view.z)) + 'px'});
+    root.querySelector('.tb-plocha').appendChild(ta);
+    const puvodni = p.text || '';
+    let hotovo = false;
+    const konec = (ulozit_) => {
+      if (hotovo) return;
+      hotovo = true;
+      const text = ta.value.trim();
+      ta.remove();
+      if (!ulozit_) { if (novy && !puvodni && (p.typ === 'text' || p.typ === 'listek')) { D.prvky = D.prvky.filter((q) => q !== p); kresli(); } return; }
+      if (!text && (p.typ === 'text')) { D.prvky = D.prvky.filter((q) => q !== p); kresli(); ulozit(); return; }
+      if (text === puvodni) { kresli(); return; }
+      if (novy) { p.text = text; kresli(); ulozit(); D.zmenaOd = Date.now(); naplanujAuto(); } else zmena(() => { p.text = text; });
+    };
+    ta.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); konec(true); }
+      if (ev.key === 'Escape') konec(false);
+    });
+    ta.addEventListener('blur', () => konec(true));
+    setTimeout(() => ta.focus(), 0);
+  }
+
+  /* ── export do PNG a odeslání ──────────────────────────────────────────── */
+  function png(oblast) {
+    const vse = D.prvky.filter((p) => !p.skryty);
+    const r = oblast || obsahRam(vse);
+    const pad = oblast ? 0 : 40;
+    const x = r[0] - pad, y = r[1] - pad;
+    const w = Math.max(oblast ? 40 : 480, r[2] - r[0] + 2 * pad), h = Math.max(oblast ? 40 : 320, r[3] - r[1] + 2 * pad);
+    const skala = Math.min(2, 1600 / w, 1600 / h);
+    const s = sv('svg', {xmlns: NS, width: Math.round(w * skala), height: Math.round(h * skala), viewBox: `${x} ${y} ${w} ${h}`});
+    s.appendChild(sv('rect', {x, y, width: w, height: h, fill: '#ffffff'}));
+    for (const p of vse.slice().sort((a, b) => (b.typ === 'sekce') - (a.typ === 'sekce'))) s.appendChild(prvekSvg(p));
+    const data = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(s));
+    return new Promise((ok, chyba) => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = Math.round(w * skala); c.height = Math.round(h * skala);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        ok({png: c.toDataURL('image/png'), x, y, w, h});
+      };
+      img.onerror = () => chyba(new Error('Tabuli se nepodařilo vyfotit.'));
+      img.src = data;
+    });
+  }
+  function proPopis(prvky, x, y, oblast) {
+    return prvky.filter((p) => {
+      if (!oblast) return true;
+      const r = ram(p);
+      return r[0] < oblast[2] && r[2] > oblast[0] && r[1] < oblast[3] && r[3] > oblast[1];
+    }).map((p) => {
+      const q = JSON.parse(JSON.stringify(p));
+      posun(q, -x, -y);
+      delete q.id;
+      return q;
+    });
+  }
+  async function poslat(poznamka, oblast) {
+    if (!D) return;
+    const tab = D.tab;
+    if (!tab || !tab.composer || !tab.id) { toast('Chat teď neběží — tabuli nemá komu poslat.'); return; }
+    const lidske = D.prvky.filter((p) => !p.odClauda);
+    if (!lidske.length && !poznamka) { toast('Na tabuli zatím nic nenakreslil(a) jsi.'); return; }
+    const tl = root.querySelector('.tb-poslat');
+    tl.disabled = true;
+    try {
+      const f = await png(oblast);
+      const out = await api('tabule-poslat', {png: f.png, prvky: proPopis(D.prvky, f.x, f.y, oblast), w: f.w, h: f.h,
+        poznamka: (oblast ? 'Otázka k označené části tabule: ' : '') + (poznamka || ''), navod: !D.poucen});
+      const ok = IO.posli ? IO.posli(tab, out.text) : false;
+      if (ok === false) throw new Error('Pole zprávy teď není vidět — přepni na chat a zkus to znovu.');
+      D.poucen = true;
+      // Popis i obrázek mají souřadnice od levého horního rohu výřezu — Claude
+      // v nich odpoví, tak se jeho kresba posune zpátky na tabuli.
+      D.pocatek = [f.x, f.y];
+      D.poslano = JSON.stringify(lidske);
+      ulozit();
+      root.querySelector('.tb-pozn').value = '';
+      stavRadek('Odesláno Aladinovi — čeká se na odpověď.');
+    } catch (e) {
+      toast(e.message || String(e));
+    } finally {
+      tl.disabled = false;
+    }
+  }
+  function zeptatSeNa(oblast) {
+    const otazka = global.prompt ? global.prompt('Na co se chceš u označené části zeptat?', '') : '';
+    if (otazka === null) return;
+    poslat(otazka || 'Co si o téhle části myslíš?', oblast);
+  }
+  /* „Poslat sám po pauze“: když člověk přestane kreslit, Claude to dostane. */
+  let autoT = null;
+  function naplanujAuto() {
+    clearTimeout(autoT);
+    if (!D || !root.querySelector('.tb-auto input').checked) return;
+    autoT = setTimeout(() => {
+      if (!D || tah || root.querySelector('.tb-edit')) return naplanujAuto();
+      const lidske = JSON.stringify(D.prvky.filter((p) => !p.odClauda));
+      if (lidske !== D.poslano && lidske !== '[]') poslat(root.querySelector('.tb-pozn').value.trim());
+    }, 4000);
+  }
+  async function stahnout() {
+    try {
+      const f = await png();
+      const a = el('a');
+      a.href = f.png;
+      a.download = 'tabule.png';
+      document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ── Claude kreslí: postupné vykreslení s Claudíkem u pera ─────────────── */
+  function postava(kdo) {
+    const chat = D.tab && (D.tab.chat || D.tab.resume);
+    let a = null;
+    if (kdo && global.HubPostavy && global.HubPostavy.seznam) {
+      const k = String(kdo).toLocaleLowerCase('cs');
+      a = (global.HubPostavy.seznam() || []).find((x) => String(x.nazev || '').toLocaleLowerCase('cs') === k) || null;
+    }
+    if (!a && !kdo && global.HubPostavy && global.HubPostavy.proChat) a = global.HubPostavy.proChat(chat);
+    return {jmeno: (a && a.nazev) || kdo || 'Aladin', barva: (a && a.barva) || AGENT_BARVY[kdo] || '#d97757'};
+  }
+  function claudikSvg(typ) {
+    return global.HubCteni && global.HubCteni.claudik ? global.HubCteni.claudik(typ || '') : '';
+  }
+  function umistiKreslice(wx, wy) {
+    if (!kreslicEl) return;
+    kreslicEl.dataset.wx = wx; kreslicEl.dataset.wy = wy;
+    const [x, y] = naObrazovku(wx, wy);
+    kreslicEl.style.transform = `translate(${x}px, ${y}px)`;
+  }
+  function ukazKreslice(post, popis) {
+    kreslicEl.hidden = false;
+    kreslicEl.style.setProperty('--kdo', post.barva);
+    kreslicEl.querySelector('.tb-kr-jmeno').textContent = post.jmeno;
+    kreslicEl.querySelector('.tb-kr-co').textContent = popis;
+    kreslicEl.classList.remove('hotovo');
+    kreslicEl.classList.add('kresli');
+  }
+  function schovejKreslice() {
+    if (!kreslicEl) return;
+    kreslicEl.classList.remove('kresli');
+    kreslicEl.classList.add('hotovo');
+    clearTimeout(kreslicEl._t);
+    kreslicEl._t = setTimeout(() => { if (!D || !D.kresli) kreslicEl.hidden = true; }, 1600);
+  }
+  const NAZEV = {box: 'rámeček', elipsa: 'elipsu', sipka: 'šipku', cara: 'čáru', text: 'text', listek: 'lísteček', sekce: 'sekci'};
+  function popisPrvku(p, celek) {
+    if (p.popis) return p.popis;
+    const t = p.text ? ' „' + p.text.slice(0, 28) + (p.text.length > 28 ? '…' : '') + '“' : '';
+    return (celek ? celek + ' — ' : '') + 'kreslím ' + NAZEV[p.typ] + t;
+  }
+  function animuj(trvani, krok) {
+    return new Promise((ok) => {
+      const zac = performance.now();
+      const tik = (now) => {
+        if (!D || D.preskoc) { krok(1); ok(); return; }
+        const t = Math.min(1, (now - zac) / trvani);
+        krok(t);
+        if (t < 1) requestAnimationFrame(tik); else ok();
+      };
+      requestAnimationFrame(tik);
+    });
+  }
+  function bodyObrysu(p) {
+    if (p.body) return p.body;
+    const r = ram(p);
+    if (p.typ === 'elipsa') {
+      const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, rx = (r[2] - r[0]) / 2, ry = (r[3] - r[1]) / 2;
+      return Array.from({length: 33}, (_, i) => [cx + rx * Math.cos(-Math.PI / 2 + i * Math.PI / 16), cy + ry * Math.sin(-Math.PI / 2 + i * Math.PI / 16)]);
+    }
+    const y0 = p.typ === 'sekce' ? p.y : r[1];
+    return [[r[0], y0], [r[2], y0], [r[2], r[3]], [r[0], r[3]], [r[0], y0]];
+  }
+  async function nakresliJeden(p, post, celek) {
+    D.prvky.push(p);
+    kresli();
+    const g = svet.querySelector(`[data-id="${p.id}"]`);
+    if (!g) return;
+    ukazKreslice(post, popisPrvku(p, celek));
+    const obrys = g.querySelector('.tb-obrys');
+    const texty = [...g.querySelectorAll('.tb-txt')];
+    const hrot = g.querySelector('.tb-hrot');
+    texty.forEach((t) => { t.dataset.plny = t.textContent; t.style.opacity = 0; });
+    if (hrot) hrot.style.opacity = 0;
+    const body = bodyObrysu(p);
+    // Pero dojede na začátek.
+    const odkud = kreslicEl.dataset.wx ? [+kreslicEl.dataset.wx, +kreslicEl.dataset.wy] : body[0];
+    await animuj(350, (t) => umistiKreslice(odkud[0] + (body[0][0] - odkud[0]) * t, odkud[1] + (body[0][1] - odkud[1]) * t));
+    if (p.typ === 'listek') {
+      g.style.transformOrigin = `${p.x + p.w / 2}px ${p.y + p.h / 2}px`;
+      await animuj(260, (t) => { g.style.transform = `scale(${0.6 + 0.4 * t})`; g.style.opacity = t; });
+      g.style.transform = '';
+    } else if (obrys && obrys.getTotalLength) {
+      const L = obrys.getTotalLength() || 1;
+      obrys.style.strokeDasharray = L + ' ' + L;
+      const vypln = obrys.getAttribute('fill');
+      if (vypln && vypln !== 'none') obrys.setAttribute('fill-opacity', 0);
+      await animuj(Math.max(350, Math.min(1500, L * 2.2)), (t) => {
+        obrys.style.strokeDashoffset = L * (1 - t);
+        const b = obrys.getPointAtLength(L * t);
+        umistiKreslice(b.x, b.y);
+      });
+      obrys.style.strokeDasharray = ''; obrys.style.strokeDashoffset = '';
+      if (vypln && vypln !== 'none') obrys.removeAttribute('fill-opacity');
+    }
+    if (hrot) hrot.style.opacity = 1;
+    for (const t of texty) {
+      const plny = t.dataset.plny;
+      const spany = [...t.querySelectorAll('tspan')];
+      const radky = spany.map((s) => s.textContent);
+      spany.forEach((s) => { s.textContent = ''; });
+      t.style.opacity = 1;
+      const bb = t.getBBox ? t.getBBox() : {x: 0, y: 0};
+      await animuj(Math.max(250, Math.min(1400, plny.length * 35)), (k) => {
+        let zbyva = Math.round(plny.length * k);
+        spany.forEach((s, i) => { const n = Math.min(radky[i].length, Math.max(0, zbyva)); s.textContent = radky[i].slice(0, n); zbyva -= radky[i].length; });
+        const b2 = t.getBBox ? t.getBBox() : bb;
+        umistiKreslice(b2.x + b2.width, b2.y + b2.height);
+      });
+    }
+  }
+  async function prehrajFrontu() {
+    if (!D || D.kresli) return;
+    D.kresli = true;
+    const d = D;
+    while (D === d && d.fronta.length) {
+      const z = d.fronta.shift();
+      const post = postava(z.kdo);
+      if (z.smazat) d.prvky = d.prvky.filter((p) => !p.odClauda);
+      const celek = z.popis || '';
+      stavRadek(post.jmeno + ' kreslí na tabuli' + (celek ? ': ' + celek : '…'));
+      if (bezPohybu() || d.preskoc) {
+        d.prvky.push(...z.prvky);
+        kresli();
+      } else {
+        // Ať je vidět, kde se kreslí: pohled se posune na místo kresby.
+        ukazNa(obsahRam(z.prvky));
+        for (const p of z.prvky) {
+          if (D !== d) break;
+          await nakresliJeden(p, post, celek);
+          await new Promise((ok) => setTimeout(ok, d.preskoc ? 0 : 120));
+        }
+      }
+      if (!d.hotove.includes(z.hash)) d.hotove.push(z.hash);
+      ulozit();
+    }
+    d.kresli = false;
+    d.preskoc = false;
+    schovejKreslice();
+    stavRadek('');
+  }
+  function dokresliHned() { if (D) D.preskoc = true; }
+  function ukazNa(r) {
+    const s = svg.getBoundingClientRect();
+    const [a, b] = naObrazovku(r[0], r[1]), [c, e] = naObrazovku(r[2], r[3]);
+    if (a >= 0 && b >= 0 && c <= s.width && e <= s.height) return;
+    const z = Math.min(D.view.z, 1.2, Math.max(0.3, Math.min(s.width / (r[2] - r[0] + 120), s.height / (r[3] - r[1] + 120))));
+    D.view.z = z;
+    D.view.x = s.width / 2 - (r[0] + r[2]) / 2 * z;
+    D.view.y = s.height / 2 - (r[1] + r[3]) / 2 * z;
+    pohled();
+  }
+  function prijmiKresbu(blok, kdo, animovat) {
+    if (D.hotove.includes(blok.hash) || D.fronta.some((f) => f.hash === blok.hash)) return;
+    const d = blok.data;
+    const prvky = (Array.isArray(d.prvky) ? d.prvky : Array.isArray(d.elements) ? d.elements : []).slice(0, 400)
+      .map((p) => normalizuj(p, d.kdo || kdo)).filter(Boolean);
+    const [ox, oy] = Array.isArray(D.pocatek) ? D.pocatek : [0, 0];
+    if (!d.absolutne) prvky.forEach((p) => posun(p, ox, oy));
+    const z = {hash: blok.hash, prvky, kdo: d.kdo || kdo || '', popis: String(d.popis || '').slice(0, 120), smazat: !!d.smazat};
+    if (!animovat) {
+      if (z.smazat) D.prvky = D.prvky.filter((p) => !p.odClauda);
+      D.prvky.push(...prvky);
+      D.hotove.push(blok.hash);
+      return;
+    }
+    D.fronta.push(z);
+  }
+
+  /* ── co Aladin dělá: čtení přepisu ─────────────────────────────────────── */
+  function druh(b) {
+    const n = b.name || '';
+    if (n === 'Read') return ['cte', 'čte', '<path d="M4 5h6a3 3 0 013 3v11a2 2 0 00-2-2H4z"/><path d="M20 5h-6a3 3 0 00-3 3v11a2 2 0 012-2h7z"/>'];
+    if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(n)) return ['pise', 'píše', '<path d="M4 20h4L19 9l-4-4L4 16z"/>'];
+    if (n === 'Bash' || /BashOutput|KillShell/.test(n)) return ['prikaz', 'spouští', '<path d="M4 6l6 6-6 6M12 18h8"/>'];
+    if (/^(Grep|Glob)$/.test(n)) return ['hleda', 'hledá', '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>'];
+    if (/^Web/.test(n)) return ['web', 'čte web', '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/>'];
+    if (/^mcp__playwright__|^mcp__pocitac__prohlizec|^mcp__.*browser/.test(n)) return ['prohlizec', 'v prohlížeči', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/>'];
+    if (/^mcp__pocitac__(ui_|snimek|otevrit|schranka)/.test(n)) return ['pocitac', 'na počítači', '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'];
+    if (n === 'TodoWrite') return ['plan', 'plánuje', '<path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>'];
+    return ['jine', 'pracuje', '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>'];
+  }
+  let cteniT = null, cteniBezi = false;
+  async function nactiCteni(prvni) {
+    if (!D || cteniBezi) return;
+    const d = D, tab = d.tab;
+    cteniBezi = true;
+    try {
+      const chat = tab.chat || tab.resume;
+      const q = tab.id && !tab.exited ? 'id=' + encodeURIComponent(tab.id) : chat ? 'chat=' + encodeURIComponent(chat) : '';
+      if (!q) return;
+      const out = await api('cteni?' + q + '&from=' + d.cteni.next + (d.cteni.src ? '&src=' + encodeURIComponent(d.cteni.src) : ''));
+      if (D !== d) return;
+      const prvniCteni = !d.cteni.next;
+      d.cteni.next = out.next || d.cteni.next;
+      d.cteni.src = out.src || d.cteni.src;
+      for (const b of out.blocks || []) zpracujBlok(b, !prvniCteni);
+      if (prvniCteni) { kresli(); kresliRail(); }
+      else kresliRail();
+      if (d.fronta.length) prehrajFrontu();
+    } catch (_) { /* příště znovu */ } finally {
+      cteniBezi = false;
+    }
+  }
+  /* Obrázek z výsledku nástroje (snímek obrazovky, screenshot prohlížeče) — přepis
+     ho má, čtení ho vynechává; dotáhne se zvlášť (hub/tabule.py, obrazek_vysledku). */
+  function dotahniObrazek(k) {
+    if (!D || k.obrazekCeka || k.snimek) return;
+    k.obrazekCeka = true;
+    const tab = D.tab, chat = tab.chat || tab.resume;
+    const q = tab.id && !tab.exited ? 'id=' + encodeURIComponent(tab.id) : 'chat=' + encodeURIComponent(chat || '');
+    api('tabule-obrazek?' + q + '&nastroj=' + encodeURIComponent(k.id))
+      .then((o) => { k.snimek = o; kresliRail(); }).catch(() => {});
+  }
+  const NA_OBRAZOVCE = /na obrazovce (\d+),\s*(\d+)/;
+  function zpracujBlok(b, zivy) {
+    const d = D;
+    const ts = Date.now();
+    if (b.kind === 'say') {
+      for (const blok of bloky(b.text)) prijmiKresbu(blok, '', zivy);
+      if (zivy) d.posledni = {co: 'premysli', text: 'píše odpověď', at: ts};
+    } else if (b.kind === 'tool') {
+      const [cls, sloveso, ik] = druh(b);
+      d.karty.push({id: b.id, cls, sloveso, ik, title: b.title || b.name, meta: b.meta || '', stav: 'bezi', at: ts, zivy});
+      if (zivy) d.posledni = {co: cls, text: b.title || sloveso, at: ts};
+      // Klik z mostu prohlížeče přijde dřív než zápis nástroje do přepisu — dostane jeho popis.
+      if (zivy && cls === 'prohlizec' && /klikl/.test(b.title || '')) {
+        const br = [...d.karty].reverse().find((x) => x.br && x.br.typ === 'klik' && /^(dvoj)?klik$/.test(x.title) && ts - x.at < 20000);
+        if (br) { br.title = b.title; d.karty[d.karty.length - 1].sloucena = true; }   // jedna karta na klik
+      }
+    } else if (b.kind === 'agent') {
+      d.karty.push({id: b.id, cls: 'agent', typ: b.type, title: b.title || b.type, meta: b.type, stav: 'bezi', at: ts, zivy, agent: true});
+      if (zivy) d.posledni = {co: 'agent', text: 'pustil agenta ' + (b.title || ''), at: ts};
+    } else if (b.kind === 'res' || b.kind === 'task') {
+      const k = d.karty.find((x) => x.id === b.id);
+      if (k) {
+        const naPozadi = b.agent && b.agent.async && b.kind === 'res';
+        if (!naPozadi) { k.stav = b.ok === false ? 'chyba' : 'hotovo'; k.konec = ts; }
+        const detail = String(b.detail || '');
+        if (b.kind === 'res' && !k.agent && /\(obrázek\)/.test(detail)) {
+          const m = NA_OBRAZOVCE.exec(detail);
+          if (m) k.bod = {x: +m[1], y: +m[2]};          // ui_klik: kam se na obrazovce klikalo
+          dotahniObrazek(k);
+        }
+      }
+      if (b.kind === 'res' && !d.karty.some((x) => x.stav === 'bezi' && !x.agent)) {
+        if (zivy && d.posledni) d.posledni = {co: 'premysli', text: 'přemýšlí', at: ts};
+      }
+    } else if (b.kind === 'me') {
+      if (zivy) d.posledni = {co: 'premysli', text: 'čte tvou zprávu', at: ts};
+    }
+    if (d.karty.length > 80) d.karty.splice(0, d.karty.length - 80);
+  }
+  function stavRadek(text) {
+    const n = root && root.querySelector('.tb-stav');
+    if (n) { n.textContent = text; n.hidden = !text; }
+  }
+
+  /* ── kliky ve vestavěném prohlížeči (br-akce) ──────────────────────────── */
+  function naAkce(msg) {
+    if (!D || !D.tab || !D.tab.id) return;
+    if (!String(msg.tab || '').endsWith(':' + D.tab.id)) return;
+    for (const a of msg.akce || []) {
+      if (a.typ !== 'klik' && a.typ !== 'jdi' && a.typ !== 'psani') continue;
+      const posl = D.karty[D.karty.length - 1];
+      let k = posl && posl.br && posl.br.karta === a.karta && Date.now() - posl.at < 1500 && a.typ === 'psani' && posl.br.typ === 'psani' ? posl : null;
+      if (!k) {
+        k = {id: 'br' + Date.now() + Math.random(), cls: 'prohlizec', sloveso: 'v prohlížeči', ik: druh({name: 'mcp__playwright__x'})[2],
+          title: a.typ === 'klik' ? (a.pocet > 1 ? 'dvojklik' : 'klik') : a.typ === 'jdi' ? 'otevírá ' + String(a.url || '').replace(/^https?:\/\/(www\.)?/, '').slice(0, 60) : 'píše',
+          stav: 'hotovo', at: Date.now(), zivy: true, br: {typ: a.typ, karta: a.karta, x: a.x, y: a.y, text: ''}};
+        // Klik přebere popis od posledního nástroje prohlížeče („klikl na „Přihlásit““).
+        const nastroj = [...D.karty].reverse().find((x) => !x.br && x.cls === 'prohlizec' && Date.now() - x.at < 20000);
+        if (a.typ === 'klik' && nastroj && /klikl/.test(nastroj.title) && !nastroj.sloucena) { k.title = nastroj.title; nastroj.sloucena = true; }
+        D.karty.push(k);
+      }
+      if (a.typ === 'psani') { k.br.text = (k.br.text + (a.text || '')).slice(-80); k.title = 'píše „' + k.br.text + '“'; }
+      D.posledni = {co: 'prohlizec', text: k.title, at: Date.now()};
+      if (a.pred) {
+        // Most stránku vyfotil těsně PŘED kliknutím (prohlizec_proxy.uloz_snimek).
+        const kd = k;
+        api('tabule-snimek?soubor=' + encodeURIComponent(a.pred)).then((s) => { kd.pred = s; kresliRail(); }).catch(() => {});
+      }
+      if (a.karta) {
+        const kd = k;
+        clearTimeout(kd._t);
+        // Snímek PO akci; během načítání nové stránky Chromium snímek odmítne — zkusí se znovu.
+        const vyfot = (pokus) => api('tabule-snimek?karta=' + encodeURIComponent(a.karta))
+          .then((s) => { kd.snimek = s; kresliRail(); })
+          .catch(() => { if (pokus < 3) kd._t = setTimeout(() => vyfot(pokus + 1), 1500); });
+        kd._t = setTimeout(() => vyfot(1), a.typ === 'jdi' ? 1600 : 700);
+      }
+    }
+    kresliRail();
+  }
+
+  /* ── podagenti: vlastní dráhy s jejich kroky (/api/cteni-agenti) ──────── */
+  let agentiBezi = false, agentiAt = 0;
+  async function nactiAgenty() {
+    if (!D || agentiBezi || !D.karty.some((k) => k.agent)) return;
+    const vsichniHotovi = D.karty.filter((k) => k.agent).every((k) => k.stav !== 'bezi');
+    if (vsichniHotovi && D.agentiHotovo && Date.now() - agentiAt < 30000) return;
+    const d = D, tab = d.tab, chat = tab.chat || tab.resume;
+    const q = tab.id && !tab.exited ? 'id=' + encodeURIComponent(tab.id) : chat ? 'chat=' + encodeURIComponent(chat) : '';
+    if (!q) return;
+    agentiBezi = true;
+    try {
+      const out = await api('cteni-agenti?' + q);
+      if (D !== d) return;
+      agentiAt = Date.now();
+      d.agentiHotovo = vsichniHotovi;
+      for (const a of out.agents || []) {
+        const k = d.karty.find((x) => x.agent && x.id === a.id);
+        if (!k) continue;
+        k.kroky = k.kroky || [];
+        for (const krok of a.last || []) {
+          if (!k.kroky.some((x) => x.ts === krok.ts && x.title === krok.title)) k.kroky.push(krok);
+        }
+        if (k.kroky.length > 30) k.kroky.splice(0, k.kroky.length - 30);
+        k.nastroju = a.tools || 0;
+        k.textAgenta = a.text || '';
+        if (a.konec && k.stav === 'bezi') { k.stav = 'hotovo'; k.konec = Date.now(); }
+      }
+      kresliRail();
+    } catch (_) { /* příště */ } finally {
+      agentiBezi = false;
+    }
+  }
+
+  /* ── panel „Co Aladin dělá“ ────────────────────────────────────────────── */
+  function obrazekSeZnackou(s, bod, popis) {
+    const sn = el('figure', 'tb-snimek');
+    const img = el('img');
+    img.alt = popis;
+    img.addEventListener('load', () => {
+      // Obrázek změnil výšku seznamu — kdo byl dole, zůstane dole.
+      const sez = railEl && railEl.querySelector('.tb-karty');
+      if (sez && D && D.railDole !== false) sez.scrollTop = sez.scrollHeight;
+    });
+    img.src = s.img;
+    sn.appendChild(img);
+    if (bod) {
+      const m = el('span', 'tb-klik');
+      const umisti = () => {
+        const w = s.w || img.naturalWidth, h = s.h || img.naturalHeight;
+        if (!w || !h) return;
+        m.style.left = (100 * bod.x / w) + '%';
+        m.style.top = (100 * bod.y / h) + '%';
+      };
+      if (s.w) umisti(); else img.addEventListener('load', umisti);
+      sn.appendChild(m);
+    }
+    sn.appendChild(el('figcaption', '', popis));
+    sn.onclick = () => sn.classList.toggle('velky');
+    return sn;
+  }
+  function kartaEl(k) {
+    const sig = [k.stav, k.title, !!k.pred, !!(k.snimek && k.snimek.img)].join('|');
+    if (k._el && k._sig === sig) return k._el;
+    const c = el('div', 'tb-karta ' + k.cls + ' ' + k.stav + (k._el ? ' bez-letu' : ''));
+    const ik = el('span', 'tb-k-ik');
+    ik.innerHTML = ikona(k.ik || '');
+    const tx = el('div', 'tb-k-tx');
+    tx.appendChild(el('div', 'tb-k-sl', k.sloveso + (k.stav === 'bezi' ? '…' : '')));
+    tx.appendChild(el('div', 'tb-k-co', k.title));
+    c.append(ik, tx);
+    const bodBr = k.br && k.br.typ === 'klik' ? {x: k.br.x, y: k.br.y} : null;
+    if (k.pred && k.pred.img || k.snimek && k.snimek.img) {
+      const obr = el('div', 'tb-obrazky' + (k.pred && k.snimek ? ' dva' : ''));
+      if (k.pred && k.pred.img) obr.appendChild(obrazekSeZnackou(k.pred, bodBr, 'před kliknutím'));
+      if (k.snimek && k.snimek.img) {
+        obr.appendChild(obrazekSeZnackou(k.snimek, k.pred ? null : (bodBr || k.bod),
+          k.br ? (k.br.typ === 'klik' ? 'po kliknutí' : 'stránka') : k.cls === 'pocitac' ? 'obrazovka' : 'snímek'));
+      }
+      c.appendChild(obr);
+    }
+    k._el = c; k._sig = sig;
+    return c;
+  }
+  function drahaEl(k) {
+    const sig = [k.stav, k.title, (k.kroky || []).length, k.nastroju || 0].join('|');
+    if (k._el && k._sig === sig) return k._el;
+    const ted = Date.now();
+    const d = el('div', 'tb-draha ' + k.stav + (k.zivy && k.stav !== 'bezi' && ted - (k.konec || 0) < 4000 ? ' prave' : ''));
+    d.style.setProperty('--kdo', AGENT_BARVY[k.typ] || '#64748b');
+    const hl = el('div', 'tb-dr-hlava');
+    const f = el('div', 'tb-fig-svg');
+    f.innerHTML = claudikSvg(k.typ);
+    const jm = el('div', 'tb-dr-jm');
+    jm.appendChild(el('b', '', k.title || k.typ));
+    jm.appendChild(el('span', '', (k.typ || 'agent') + ' · ' + (k.stav === 'bezi' ? 'pracuje' : k.stav === 'chyba' ? 'chyba' : 'hotovo') +
+      (k.nastroju ? ' · ' + k.nastroju + ' krok' + (k.nastroju === 1 ? '' : k.nastroju < 5 ? 'y' : 'ů') : '')));
+    hl.append(f, jm);
+    d.appendChild(hl);
+    const kroky = el('div', 'tb-dr-kroky');
+    for (const krok of (k.kroky || []).slice(-8)) {
+      const [cls, sloveso, ik] = druh(krok);
+      const r = el('div', 'tb-krok ' + cls);
+      const i = el('span', 'tb-k-ik');
+      i.innerHTML = ikona(ik);
+      const t = el('span', 'tb-krok-t', krok.title || sloveso);
+      t.title = krok.title || '';
+      r.append(i, t);
+      kroky.appendChild(r);
+    }
+    if (!(k.kroky || []).length) kroky.appendChild(el('div', 'tb-nic', k.stav === 'bezi' ? 'začíná…' : 'bez kroků'));
+    d.appendChild(kroky);
+    k._el = d; k._sig = sig;
+    requestAnimationFrame(() => { kroky.scrollTop = kroky.scrollHeight; });
+    return d;
+  }
+  function kresliRail() {
+    if (!railEl || !D) return;
+    const d = D;
+    const scena = railEl.querySelector('.tb-scena');
+    const ted = Date.now();
+    const p = d.posledni && ted - d.posledni.at < 25000 ? d.posledni : null;
+    const post = postava('');
+    scena.style.setProperty('--kdo', post.barva);
+    scena.className = 'tb-scena ' + (p ? 'co-' + p.co : 'co-klid');
+    scena.querySelector('.tb-sc-jmeno').textContent = post.jmeno;
+    scena.querySelector('.tb-sc-co').textContent = p ? p.text : 'teď nic nedělá';
+    // Podagenti: každý vlastní dráha (sloupec) s postavičkou a kroky.
+    const tlupa = railEl.querySelector('.tb-tlupa');
+    const agenti = d.karty.filter((k) => k.agent).slice(-8).reverse();     // nejnovější vlevo
+    tlupa.hidden = !agenti.length;
+    const nove = agenti.map(drahaEl);
+    if (nove.length !== tlupa.children.length || nove.some((n, i) => tlupa.children[i] !== n)) tlupa.replaceChildren(...nove);
+    // Karty nástrojů.
+    const seznam = railEl.querySelector('.tb-karty');
+    if (!seznam.dataset.hlida) {
+      seznam.dataset.hlida = '1';
+      seznam.addEventListener('scroll', () => { if (D) D.railDole = seznam.scrollHeight - seznam.scrollTop - seznam.clientHeight < 60; });
+    }
+    const dole = d.railDole !== false;
+    const posl = d.karty.filter((k) => !k.agent && !k.sloucena).slice(-40);
+    const karty = posl.length ? posl.map(kartaEl) : [el('div', 'tb-nic', 'Až Aladin něco udělá (přečte soubor, spustí příkaz, klikne v prohlížeči), objeví se to tady.')];
+    if (karty.length !== seznam.children.length || karty.some((n, i) => seznam.children[i] !== n)) seznam.replaceChildren(...karty);
+    if (dole) seznam.scrollTop = seznam.scrollHeight;
+  }
+
+  /* ── okno tabule ───────────────────────────────────────────────────────── */
+  function postav() {
+    root = el('div', 'tb');
+    root.hidden = true;
+    root.innerHTML =
+      '<div class="tb-hlava"><div class="tb-nazev"><b>Tabule</b><span class="tb-chat"></span></div>' +
+      '<div class="tb-hl-akce"><button class="tb-btn tb-rail-prep" title="Co Aladin dělá">Průběh</button>' +
+      '<button class="tb-btn tb-export" title="Stáhnout tabuli jako PNG">PNG</button>' +
+      '<button class="tb-x" title="Zavřít (Esc)" aria-label="Zavřít">×</button></div></div>' +
+      '<div class="tb-telo"><div class="tb-plocha">' +
+      '<div class="tb-nastroje" role="toolbar"></div>' +
+      '<div class="tb-prazdno">Kresli, piš, lep lístečky. Aladin to uvidí, až klepneš na <b>Poslat Aladinovi</b>' +
+      ' — a umí ti na tabuli odpovědět kresbou.</div>' +
+      '<div class="tb-stav" hidden></div>' +
+      '<div class="tb-kreslic" hidden><div class="tb-kr-fig"></div><svg class="tb-kr-pero" viewBox="0 0 24 24" width="16" height="16">' +
+      '<path d="M3 21l3-1 12-12-2-2L4 18z" fill="currentColor"/></svg>' +
+      '<div class="tb-kr-bublina"><b class="tb-kr-jmeno"></b> <span class="tb-kr-co"></span></div></div>' +
+      '<div class="tb-dole"><input class="tb-pozn" placeholder="Poznámka k tabuli (nepovinné)…" maxlength="2000">' +
+      '<label class="tb-auto" title="Když přestaneš na pár vteřin kreslit, tabule odejde sama"><input type="checkbox"> sám po pauze</label>' +
+      '<button class="tb-poslat">Poslat Aladinovi</button></div>' +
+      '</div><aside class="tb-rail"><div class="tb-rail-h">Co Aladin dělá</div>' +
+      '<div class="tb-scena co-klid"><div class="tb-sc-fig"></div><div class="tb-sc-tx"><b class="tb-sc-jmeno">Aladin</b>' +
+      '<span class="tb-sc-co"></span></div><div class="tb-sc-rekv"><i></i><i></i><i></i></div></div>' +
+      '<div class="tb-tlupa" hidden></div><div class="tb-karty"></div></aside></div>';
+    document.body.appendChild(root);
+
+    const lista = root.querySelector('.tb-nastroje');
+    for (const [id, title, , path] of NASTROJE) {
+      const b = el('button', 'tb-n');
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.innerHTML = ikona(path);
+      b.onclick = () => vyberNastroj(id);
+      tlacitka[id] = b;
+      lista.appendChild(b);
+    }
+    lista.appendChild(el('span', 'tb-odd'));
+    for (const c of BARVY) {
+      const b = el('button', 'tb-barva');
+      b.style.setProperty('--c', c);
+      b.title = 'Barva';
+      b.onclick = () => { barva = c; lista.querySelectorAll('.tb-barva').forEach((x) => x.classList.toggle('on', x === b));
+        const p = vybrane && D.prvky.find((q) => q.id === vybrane);
+        if (p) zmena(() => { p.barva = p.typ === 'listek' ? LISTKY[BARVY.indexOf(c) % LISTKY.length] : c; }); };
+      if (c === barva) b.classList.add('on');
+      lista.appendChild(b);
+    }
+    lista.appendChild(el('span', 'tb-odd'));
+    const akce = [['Zpět (Ctrl+Z)', '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>', () => zpet()],
+      ['Znovu (Ctrl+Shift+Z)', '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>', () => vpred()],
+      ['Smazat vše', '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', () => {
+        if (D.prvky.length && (!global.confirm || global.confirm('Smazat celou tabuli?'))) zmena(() => { D.prvky = []; });
+      }]];
+    for (const [title, path, fn] of akce) {
+      const b = el('button', 'tb-n');
+      b.title = title; b.setAttribute('aria-label', title);
+      b.innerHTML = ikona(path);
+      b.onclick = fn;
+      lista.appendChild(b);
+    }
+
+    svg = sv('svg', {class: 'tb-svg'});
+    const kam = sv('g');
+    svet = sv('g');
+    vrstvaVyber = sv('g');
+    kam.append(svet, vrstvaVyber);
+    svg.appendChild(kam);
+    root.querySelector('.tb-plocha').prepend(svg);
+    kreslicEl = root.querySelector('.tb-kreslic');
+    railEl = root.querySelector('.tb-rail');
+
+    svg.addEventListener('pointerdown', onDown);
+    svg.addEventListener('pointermove', onMove);
+    svg.addEventListener('pointerup', onUp);
+    svg.addEventListener('pointercancel', onUp);
+    svg.addEventListener('dblclick', (ev) => {
+      const p = prvekPod(ev);
+      if (p && p.typ !== 'cara') upravText(p);
+    });
+    svg.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const r = svg.getBoundingClientRect();
+      if (ev.ctrlKey || ev.metaKey) zoom(Math.exp(-ev.deltaY * 0.01), ev.clientX - r.left, ev.clientY - r.top);
+      else { D.view.x -= ev.deltaX; D.view.y -= ev.deltaY; pohled(); }
+      ulozit();
+    }, {passive: false});
+    root.querySelector('.tb-x').onclick = zavri;
+    root.querySelector('.tb-poslat').onclick = () => poslat(root.querySelector('.tb-pozn').value.trim());
+    root.querySelector('.tb-pozn').addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') { ev.preventDefault(); poslat(ev.target.value.trim()); }
+    });
+    root.querySelector('.tb-auto input').onchange = (ev) => {
+      try { localStorage.setItem('hub-tabule-auto', ev.target.checked ? '1' : '0'); } catch (_) { /* nic */ }
+      naplanujAuto();
+    };
+    try { root.querySelector('.tb-auto input').checked = localStorage.getItem('hub-tabule-auto') === '1'; } catch (_) { /* nic */ }
+    root.querySelector('.tb-export').onclick = stahnout;
+    root.querySelector('.tb-rail-prep').onclick = () => root.classList.toggle('bez-railu');
+    root.querySelector('.tb-sc-fig').innerHTML = claudikSvg('');
+    kreslicEl.querySelector('.tb-kr-fig').innerHTML = claudikSvg('');
+    if (global.matchMedia && global.matchMedia('(max-width: 760px)').matches) root.classList.add('bez-railu');
+
+    document.addEventListener('keydown', (ev) => {
+      if (!D || root.hidden) return;
+      const t = ev.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (ev.key === 'Escape') { if (tah) tah = null; else zavri(); ev.preventDefault(); return; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) vpred(); else zpet(); return; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); vpred(); return; }
+      if ((ev.key === 'Delete' || ev.key === 'Backspace') && vybrane) {
+        ev.preventDefault();
+        zmena(() => { D.prvky = D.prvky.filter((p) => p.id !== vybrane); vybrane = null; });
+        return;
+      }
+      if (ev.key === ' ') { mezernik = true; ev.preventDefault(); return; }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      const n = NASTROJE.find((x) => x[2] === ev.key.toLowerCase());
+      if (n) { vyberNastroj(n[0]); ev.preventDefault(); }
+    }, true);
+    document.addEventListener('keyup', (ev) => { if (ev.key === ' ') mezernik = false; });
+    global.addEventListener('resize', () => { if (D && !root.hidden) pohled(); });
+  }
+  function vyberNastroj(id) {
+    nastroj = id;
+    for (const k in tlacitka) tlacitka[k].classList.toggle('on', k === id);
+    svg.dataset.nastroj = id;
+    if (id !== 'vyber') { vybrane = null; if (D) kresliVyber(); }
+  }
+
+  async function otevri(tab) {
+    if (!tab) return;
+    if (!root) postav();
+    const d = deska(tab);
+    if (!d) { toast('Tenhle tab nemá chat, ke kterému by tabule patřila.'); return; }
+    D = d;
+    root.hidden = false;
+    document.body.classList.add('ma-tabuli');
+    root.querySelector('.tb-chat').textContent = tab.title ? ' · ' + tab.title : '';
+    vyberNastroj(nastroj);
+    if (!d.nacteno) {
+      d.nacteno = true;
+      try {
+        const out = await api('tabule?klic=' + encodeURIComponent(d.klic));
+        const s = out.data || {};
+        if (Array.isArray(s.prvky) && !d.prvky.length) d.prvky = s.prvky;
+        if (Array.isArray(s.hotove)) d.hotove = s.hotove;
+        if (s.poucen) d.poucen = true;
+        if (Array.isArray(s.pocatek)) d.pocatek = s.pocatek;
+        if (s.view && Number.isFinite(s.view.z)) d.view = s.view;
+      } catch (_) { /* nová tabule */ }
+      if (D !== d) return;
+    }
+    kresli();
+    kresliRail();
+    nactiCteni(true);
+    clearInterval(cteniT);
+    sleduj(true);
+    let tik = 0;
+    cteniT = setInterval(() => {
+      if (!D || root.hidden || document.hidden) return;
+      tik++;
+      nactiCteni(false);
+      if (tik % 2 === 0) nactiAgenty();
+      if (tik % 4 === 0) sleduj(true);
+      kresliRail();
+    }, 1500);
+  }
+  /* Most prohlížeče fotí stránku i PŘED kliknutím, jen když se tabule dívá (hub/tabule.py, sleduj). */
+  function sleduj(on) {
+    if (D && D.tab && D.tab.id) api('tabule-sleduj', {id: D.tab.id, on}).catch(() => {});
+  }
+  function zavri() {
+    if (!root) return;
+    if (D) { dokresliHned(); ulozit(); sleduj(false); }
+    root.hidden = true;
+    document.body.classList.remove('ma-tabuli');
+    clearInterval(cteniT);
+    D = null;
+  }
+
+  /* Tlačítko v horní liště (na počítači) — u chatu, na který se kouká. */
+  function tlacitkoNahore() {
+    const kam = document.getElementById('btn-settings');
+    if (!kam || document.getElementById('btn-tabule')) return;
+    const b = el('button', 'iconbtn topbar-tabule');
+    b.id = 'btn-tabule';
+    b.title = 'Tabule — kresli Aladinovi a sleduj, co dělá';
+    b.setAttribute('aria-label', 'Tabule');
+    b.innerHTML = ikona('<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 21l2-4M17 21l-2-4M7 13l3-3 3 2 4-4"/>')
+      .replace('width="18" height="18"', 'class="ico"');
+    b.onclick = () => { const t = IO.aktivni && IO.aktivni(); if (t) otevri(t); else toast('Otevři nejdřív chat.'); };
+    kam.parentNode.insertBefore(b, kam);
+  }
+
+  global.HubTabule = {
+    install(io) { IO = io || {}; tlacitkoNahore(); },
+    otevri, zavri, naAkce, bezZnacky,
+    otevreno: () => !!(D && root && !root.hidden),
+    _bloky: bloky, _normalizuj: normalizuj, _d: () => D,     // zkoušky
+  };
+})(window);

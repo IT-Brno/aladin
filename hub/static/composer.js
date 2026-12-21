@@ -403,7 +403,7 @@
       detail = 'Povolí všechny úpravy souborů do konce této relace' + where + '.';
     } else if (what) {
       detail = 'Povolí „' + what + '"' + where +
-        (session ? ' do konce této relace.' : ' napořád — zapíše se do nastavení Claude Code.');
+        (session ? ' do konce této relace.' : ' napořád — Aladin si to zapíše do nastavení.');
     } else {
       detail = (session ? 'Povolí to do konce této relace.' : 'Povolí to napořád.') +
         ' Přesné znění volby je níž.';
@@ -829,7 +829,7 @@
           <span class="spacer"></span>
           <button class="ask-nav ghost" data-act="prev" hidden title="Předchozí otázka">← Zpět</button>
           <button class="ask-nav" data-act="next" hidden title="Další otázka (Tab)">Další →</button>
-          <button class="ask-ghost" data-act="term" title="Schová kartu a ukáže dotaz tak, jak ho kreslí Claude Code">${icon('i-terminal')} Terminál</button>
+          <button class="ask-ghost" data-act="term" title="Schová kartu a ukáže dotaz tak, jak vypadá v terminálu">${icon('i-terminal')} Terminál</button>
           <button class="ask-ghost" data-act="esc" title="Zavře dotaz bez odpovědi (Esc)">Zrušit</button>
         </div>
       </div>
@@ -840,6 +840,8 @@
     // iOS Safari ignores autocomplete=off and guesses the field type from its
     // surroundings (offered contact AutoFill). A neutral name + id stops it.
     input.id = 'hub-zprava-' + Math.random().toString(36).slice(2, 8);
+    // @Jméno přivolá vlastního agenta (postavy.js) — nápověda dřív než Enter, který odesílá.
+    if (global.HubPostavy) global.HubPostavy.pripojNapovedu(input);
     // Diktování a hovor s Claudem (hlas.js) — jen s napojeným ElevenLabs.
     if (global.HubHlas) {
       global.HubHlas.mic(root.querySelector('.composer-mic'), input, {notice: io.notice});
@@ -851,6 +853,13 @@
     }
     const attBox = root.querySelector('.composer-atts');
     const picker = root.querySelector('input[type=file]');
+    /* Soubory v kontextu (kontext.js): pruh s čipy nad přílohami. Jen u Clauda —
+       blok cest a --add-dir zná jen Claude Code. */
+    const sKontextem = !!(global.HubKontext && AG.full);
+    if (sKontextem) {
+      global.HubKontext.pripoj(tab, {box: root.querySelector('.composer-box'), pred: attBox, input,
+        prekresli: () => { if (shown) { dirty = true; fitOver(); } syncHeight(); }});
+    }
     const modelBtn = root.querySelector('[data-act=model]');
     const modelChip = modelBtn.querySelector('.val');
     const modeBtn = root.querySelector('[data-act=mode]');
@@ -1370,7 +1379,9 @@
       // Kód z přihlášení do historie nepatří — platí jednou a je to heslo.
       if (!codePrompt) {
         // Dvakrát po sobě to samé je v seznamu jen k horšímu.
-        if (history[history.length - 1] !== body) history.push(body);
+        // Blok cest ze souborů v kontextu (kontext.js) do historie zadání nepatří.
+        const hist = global.HubKontext ? global.HubKontext.bezBloku(body) : body;
+        if (history[history.length - 1] !== hist) history.push(hist);
         if (history.length > HIST_MAX) history.splice(0, history.length - HIST_MAX);
         saveHistory();
       }
@@ -1405,9 +1416,37 @@
         if (stop.pripojit) document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne'));
         return;
       }
+      /* Soubory v kontextu (kontext.js): co běžící Claude ještě nezná, jde s touhle
+         zprávou jako krátký blok cest (obsah si přečte sám). Ne k příkazům a odpovědím. */
+      const kx = sKontextem && !codePrompt && !tab.ceka && !askingNow && !dialogDole() && !/^\s*[\/!]/.test(body)
+        ? global.HubKontext.blok(tab) : {text: '', cesty: []};
+      /* Zmínka @Jméno (postavy.js): zpráva dostane pokyny agenta jen pro sebe.
+         Pokyny skládá server, tak se počká na něj; v bublině zůstane jen text. */
+      const zm = global.HubPostavy && !codePrompt && !tab.ceka && !askingNow && !dialogDole()
+        && global.HubPostavy.najdiZminku(input.value.trim());
+      if (zm && (zm.zbytek || files)) {
+        const holy = files ? (zm.zbytek ? zm.zbytek + ' ' + files : 'Příloha: ' + files) : zm.zbytek;
+        const prilohy = atts.slice();
+        input.value = '';
+        atts.length = 0;
+        renderAtts();
+        autogrow();
+        konceptAktivni = true;
+        ulozKoncept(true);
+        // Firemní chat: pokyny agenta bez cest k osobní paměti a podkladům (hub/postavy.py, prenosny).
+        global.HubPostavy.zminka(zm.agent, holy + kx.text, {prenosny: /^firma/.test(tab.vault || '')}).then((plny) => {
+          submit(plny, {text: zm.zbytek, atts: prilohy});
+          if (kx.cesty.length) global.HubKontext.ohlaseno(tab, kx.cesty);
+        }, (e) => {
+          if (!input.value.trim()) { input.value = '@' + zm.agent.nazev + ' ' + zm.zbytek; autogrow(); }
+          if (io.notice) io.notice('Agenta se nepodařilo přivolat: ' + (e && e.message ? e.message : e));
+        });
+        return;
+      }
       autoPredOdeslanim(input.value);
       document.dispatchEvent(new CustomEvent('hub-odeslano', {detail: {tab: tab.id, text: input.value.trim()}}));
-      submit(body, {text: input.value.trim(), atts: atts.slice()});
+      submit(body + kx.text, {text: input.value.trim(), atts: atts.slice()});
+      if (kx.cesty.length) global.HubKontext.ohlaseno(tab, kx.cesty);
       input.value = '';
       atts.length = 0;
       renderAtts();
@@ -1607,7 +1646,7 @@
         ctxBtn.style.color = pct >= 80 ? 'var(--red)' : pct >= 60 ? 'var(--amber)' : 'var(--green)';
         tip += ' Okno ' + (r.sure ? '' : 'odhaduju na ') + r.window.toLocaleString('cs-CZ') + ' tokenů (' + pct + ' %).' +
           (r.sure ? '' : ' Velikost okna z přepisu nepoznám, je to odhad.') +
-          (pct >= 80 ? ' Je načase /compact — Claude Code brzy zhušťuje sám.'
+          (pct >= 80 ? ' Je načase /compact — Aladin brzy zhušťuje sám.'
             : pct >= 60 ? ' Dává smysl zvážit /compact, než začneš něco nového.'
               : ' Zatím je dost místa, /compact netřeba.') +
           ' Kliknutím nabídka.';
@@ -2929,8 +2968,10 @@
         b.setAttribute('role', 'option');
         const slash = it.path.lastIndexOf('/', it.path.length - 2);
         const name = it.path.slice(slash + 1);
-        b.appendChild(el('span', 'n', (it.dir ? '▸ ' : '') + name));
-        if (slash > 0) b.appendChild(el('span', 'd', it.path.slice(0, slash + 1)));
+        // Celá cesta (@/…, @~/…): soubor nebo složka jde do kontextu chatu (kontext.js).
+        if (it.cela) b.appendChild(el('span', 'n', '＋ celou složku do kontextu'));
+        else b.appendChild(el('span', 'n', (it.dir ? '▸ ' : '') + name + (it.kontext && !it.dir ? '  ＋ kontext' : '')));
+        if (slash > 0 || it.cela) b.appendChild(el('span', 'd', it.cela ? it.path : it.path.slice(0, slash + 1)));
         // pointerdown + preventDefault: pole neztratí fokus (mobil: klávesnice zůstane)
         b.addEventListener('pointerdown', (ev) => { ev.preventDefault(); suggAccept(i); });
         sugg.appendChild(b);
@@ -2949,7 +2990,13 @@
       suggTimer = setTimeout(() => {
         let done = false;
         const cut = setTimeout(() => { done = true; if (mine === suggPoradi) suggClose(); }, 2500);
-        Promise.resolve().then(() => io.souboryHledej(tab.id, ctx.query)).then((r) => {
+        /* `@/…` a `@~/…` = celá cesta kamkoli na disk → soubory v kontextu (kontext.js).
+           Zmínky agentů (@Jméno, postavy.js) lomítkem ani vlnovkou nezačínají. */
+        const celaCesta = sKontextem && /^[\/~]/.test(ctx.query);
+        const hledej = celaCesta
+          ? () => global.HubKontext.naseptej(ctx.query).then((p) => ({items: p.map((x) => Object.assign({kontext: true}, x))}))
+          : () => io.souboryHledej(tab.id, ctx.query);
+        Promise.resolve().then(hledej).then((r) => {
           clearTimeout(cut);
           if (done || mine !== suggPoradi) return;
           // Mezitím se mohl text změnit (odeslání, historie) — platí jen stejný kontext.
@@ -2969,6 +3016,20 @@
       const it = suggItems[i];
       const now = suggContext();
       if (!it || !suggCtx || !now || now.start !== suggCtx.start) { suggClose(); return; }
+      // Celá cesta: soubor (nebo celá složka) se nepíše do zprávy, ale přidá do kontextu chatu.
+      if (it.kontext && (!it.dir || it.cela || /\s/.test(it.path))) {
+        const v = input.value;
+        const pred = v.slice(0, now.start);
+        const za = v.slice(now.end);
+        input.value = pred.replace(/\s+$/, '') + (pred.trim() && za.trim() ? ' ' : '') + za.replace(/^\s+/, '');
+        const pos = Math.min(input.value.length, pred.replace(/\s+$/, '').length + (pred.trim() && za.trim() ? 1 : 0));
+        input.setSelectionRange(pos, pos);
+        autogrow();
+        input.focus();
+        suggClose();
+        global.HubKontext.pridejCesty(tab, [it.cesta]);
+        return;
+      }
       // Cesta s mezerou se pro Claude Code zapisuje v uvozovkách: @"moje složka/a b.txt".
       const space = /\s/.test(it.path);
       const open = !it.dir || !space;          // složka bez mezer se dá rozepsat dál
@@ -3079,7 +3140,18 @@
       sheetOpen('', items, kotva);
     }
     // „+“ je jen na přílohy; model, effort a ostatní volby jsou pod čipem s modelem.
-    plusBtn.onclick = (ev) => { ev.preventDefault(); picker.click(); };
+    // U Clauda navíc soubory v kontextu (kontext.js): jen cesty, nic se nenahrává.
+    plusBtn.onclick = (ev) => {
+      ev.preventDefault();
+      if (!sKontextem) { picker.click(); return; }
+      sheetOpen('', [
+        {icon: 'i-image', label: 'Nahrát přílohu', desc: 'Fotka nebo soubor z tohohle zařízení (pošle se kopie)',
+         run: () => picker.click()},
+        {icon: 'i-folder', label: 'Přidat ke kontextu…',
+         desc: 'Soubory a složky z disku — Claude dostane jen cestu a přečte si je sám',
+         run: () => global.HubKontext.otevri(tab)},
+      ], plusBtn);
+    };
     // Model a effort nejsou v „+“: na telefonu je čip s nimi vidět, jen když se píše
     // (pole je v popředí, text je v poli nebo je otevřený panel). Klepnutí na čip
     // ukáže ostatní modely a effort.
@@ -3120,7 +3192,8 @@
       if (codePrompt) return;
       input.placeholder = uzke.matches
         ? 'Napiš zprávu…'
-        : 'Napiš, s čím ti má ' + AG.label + ' pomoct… (Enter odešle, Shift+Enter nový řádek)';
+        // Claude je pro uživatele Aladin (core.ALADIN_PROMPT); jiné CLI (Codex…) zůstávají svým jménem.
+        : 'Napiš, s čím ti má ' + (AG.id === 'claude' ? 'Aladin' : AG.label) + ' pomoct… (Enter odešle, Shift+Enter nový řádek)';
     };
     vyzva();
     if (uzke.addEventListener) uzke.addEventListener('change', vyzva);

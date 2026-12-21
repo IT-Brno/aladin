@@ -40,7 +40,7 @@ import sqlite3
 import threading
 import time
 
-from . import totp
+from . import dvafa, totp
 
 # N=2^15, r=8 → scrypt si řekne o 128*N*r = přesně 32 MiB, což je zároveň
 # výchozí strop OpenSSL. Bez `maxmem` to spadne na „memory limit exceeded“,
@@ -232,6 +232,9 @@ class Accounts:
         # Brána s povinným dvoufázovým ověřením: platí jen tokeny vydané po
         # druhém kroku (tokens.mfa). Správa z CLI tokeny nepoužívá.
         self.require_mfa = require_mfa
+        # Pravidlo povinného 2FA (gateway/dvafa.py). Brána sem dá pravidlo ze
+        # souboru (správce ho mění v hubu); bez brány platí pevně require_mfa.
+        self.pravidlo = dvafa.Pevne(require_mfa)
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         # check_same_thread=False: brána obsluhuje každé spojení ve vlastním
         # vlákně. Jedno sdílené připojení ale NENÍ bezpečné volat z víc vláken
@@ -617,17 +620,60 @@ class Accounts:
         Oddělené od `login()` schválně: heslo není jediný způsob, jak se dá
         prokázat totožnost. Předání přihlášení z hubu na počítači i pozdější
         přihlášení přes cizího poskytovatele potřebují tenhle krok bez hesla.
-        `mfa` = uživatel prošel i druhým krokem (kód z aplikace).
+        `mfa` = uživatel prošel i druhým krokem (kód z aplikace). Bez něj
+        token nese „jen heslo“ (dvafa.MFA_HESLO) — platí, jen když 2FA povinné
+        není, nebo během odkladu (dvafa.Pravidlo.token_ok).
         """
         token = secrets.token_urlsafe(TOKEN_BYTES)
         now = time.time()
+        level = dvafa.MFA_PLNE if mfa is True else (int(mfa) if mfa else dvafa.MFA_HESLO)
         with self._lock:
             self.db.execute(
                 "INSERT INTO tokens (fingerprint, user_id, label, created, seen, mfa)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
-                (_fingerprint(token), user["id"], label or "", now, now,
-                 1 if mfa else 0))
+                (_fingerprint(token), user["id"], label or "", now, now, level))
         return token
+
+    def token_mfa(self, token):
+        """Čím se token prokázal (dvafa.MFA_*), None = takový token není."""
+        if not token:
+            return None
+        with self._lock:
+            row = self.db.execute("SELECT mfa FROM tokens WHERE fingerprint = ?",
+                                  (_fingerprint(token),)).fetchone()
+        return int(row["mfa"]) if row else None
+
+    def token_upgrade(self, token, user_id):
+        """Člověk si právě v přihlášeném okně zapnul ověření (prvním kódem):
+        tenhle token od teď platí jako plné přihlášení. Ostatní tokeny „jen
+        heslem“ tím přestávají platit (dvafa.Pravidlo.token_ok)."""
+        with self._lock:
+            return self.db.execute(
+                "UPDATE tokens SET mfa = ? WHERE fingerprint = ? AND user_id = ?",
+                (dvafa.MFA_PLNE, _fingerprint(token), user_id)).rowcount > 0
+
+    def bez_2fa(self):
+        """Aktivní účty bez ověření — pro správce a CLI."""
+        with self._lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT id, email, name, role, created FROM users"
+                " WHERE disabled = 0 AND totp_secret = '' ORDER BY email")]
+
+    def dvafa_stav(self, user_id):
+        """Co pro účet platí podle pravidla (dvafa.Pravidlo.stav): povinné,
+        zapnuté, do kdy odklad. Pro přihlášení, banner v hubu i správce."""
+        with self._lock:
+            row = self.db.execute("SELECT created, totp_secret FROM users WHERE id = ?",
+                                  (user_id,)).fetchone()
+        row = dict(row) if row else {"created": 0, "totp_secret": ""}
+        return self.pravidlo.stav(row, bool(row["totp_secret"]))
+
+    def splnuje_2fa(self, user_id):
+        """Smí účet na dlouhodobé cesty (MCP, WhatsApp)? Viz dvafa.splnuje."""
+        with self._lock:
+            row = self.db.execute("SELECT totp_secret FROM users WHERE id = ?",
+                                  (user_id,)).fetchone()
+        return bool(row) and self.pravidlo.splnuje(dict(row))
 
     def login(self, email, password, label=""):
         """Ověří heslo a vydá token pro zařízení. None = nepustit dál.
@@ -753,8 +799,9 @@ class Accounts:
             if not row or row["disabled"]:
                 return None
             # Token vydaný jen na heslo (třeba z doby před 2FA) s povinným
-            # ověřením neplatí — člověk se přihlásí znovu i s kódem.
-            if self.require_mfa and not row["token_mfa"]:
+            # ověřením neplatí — člověk se přihlásí znovu i s kódem. Účet bez
+            # ověření má po odkladu neplatné všechny tokeny (dvafa.py).
+            if not self.pravidlo.token_ok(dict(row), row["token_mfa"]):
                 return None
             self.db.execute("UPDATE tokens SET seen = ? WHERE fingerprint = ?",
                             (time.time(), fp))
@@ -1077,7 +1124,7 @@ class Accounts:
         now = time.time()
         with self._lock:
             row = self.db.execute(
-                "SELECT t.*, u.disabled FROM oauth_tokens t JOIN users u ON u.id = t.user_id"
+                "SELECT t.*, u.disabled, u.totp_secret FROM oauth_tokens t JOIN users u ON u.id = t.user_id"
                 " WHERE t.fingerprint = ? AND t.kind = 'refresh'", (fp,)).fetchone()
             if not row:
                 return None
@@ -1085,6 +1132,9 @@ class Accounts:
                 self.db.execute("DELETE FROM oauth_tokens WHERE family = ?", (row["family"],))
                 return None
             if row["expires"] < now or row["disabled"]:
+                return None
+            # Napojení bez 2FA z doby, kdy povinné nebylo: s povinným se neobnoví.
+            if not self.pravidlo.splnuje(dict(row)):
                 return None
             self.db.execute("UPDATE oauth_tokens SET used = 1 WHERE fingerprint = ?", (fp,))
             # Předchozí přístupové tokeny z téhle rodiny končí s výměnou.
@@ -1108,6 +1158,8 @@ class Accounts:
             if not row or row["disabled"] or row["t_expires"] < time.time():
                 return None
             if row["t_resource"] and resource and row["t_resource"] != resource:
+                return None
+            if not self.pravidlo.splnuje(dict(row)):
                 return None
             self.db.execute("UPDATE oauth_tokens SET seen = ? WHERE fingerprint = ?",
                             (time.time(), fp))

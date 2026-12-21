@@ -1,0 +1,36 @@
+/* Komunita — co používají kolegové (komunita.js). Odebrat u napojení (settings.js). */
+
+/* Tři obchody vedle sebe (Claude Code, Aladin Market, Komunita). */
+.trh-volba:has(> .trh-karta:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .trh-volba:has(> .trh-karta:nth-child(3)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 340px) {
+  .trh-volba:has(> .trh-karta:nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.kom-tabs { margin-top: 2px; }
+.kom-telo .plg-hledat { margin: 2px 0 8px; }
+.kom-wrap { margin: 6px 0; }
+.kom-wrap > .plg-radek { margin: 0; }
+.kom-slot:empty { display: none; }
+.kom-slot { margin: 6px 0 0 46px; }
+@media (max-width: 640px) { .kom-slot { margin-left: 0; } }
+.kom-hlava { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.kom-druh {
+  font-size: 11px; color: var(--dim); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0 7px; line-height: 17px;
+}
+.kom-radek .plg-meta { margin-left: 0; display: block; margin-top: 2px; }
+.kom-poznamka { font-style: italic; }
+.kom-proc { color: var(--dim); }
+.kom-mam { font-size: 12.5px; white-space: nowrap; }
+.kom-ukazovat { display: flex; gap: 8px; align-items: center; margin: 4px 0 10px; font-size: 13px; }
+.kom-nedostupne { border-left: 3px solid var(--accent); padding-left: 10px; margin-bottom: 10px; }
+.kom-sdilet { display: flex; flex-direction: column; gap: 8px; }
+.kom-sdilet .set-input { width: 100%; }
+.kom-info a { color: var(--accent); }
+
+/* Napojení → Odebrat: čitelné tlačítko místo křížku, menší než hlavní akce. */
+.mcp-odebrat { padding: 4px 10px; font-size: 12.5px; white-space: nowrap; }
+.kom-ukazovat.set-row { justify-content: flex-start; }

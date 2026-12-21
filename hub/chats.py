@@ -25,7 +25,8 @@ _CACHE = {}                      # cesta -> (velikost, mtime, info)
 _LOCK = threading.Lock()
 # Mezipaměť přežije restart hubu: bez ní první načtení seznamu po startu četlo
 # začátek a konec každého přepisu (stovky souborů, přes vteřinu čekání).
-_DISK_VERSION = 4                # 3: náhled poslední zprávy (`posledni`); 4: bez shrnutí po zkrácení kontextu
+_DISK_VERSION = 5                # 3: náhled poslední zprávy (`posledni`); 4: bez shrnutí po zkrácení kontextu;
+                                 # 5: název a náhled bez bloku zmínky agenta a bez <pasted_content>
 _disk_loaded = False
 _disk_saved = [0.0]              # kdy naposled — rozepsaný chat se mění pořád
 # Značky, které Claude Code vkládá do uživatelských zpráv a člověk je nepsal.
@@ -33,6 +34,10 @@ _disk_saved = [0.0]              # kdy naposled — rozepsaný chat se mění po
 # čtení by se jinak tvářila jako něco, co člověk napsal.
 _NOISE = re.compile(r"<(system-reminder|local-command-stdout|local-command-stderr|"
                     r"command-message|task-notification)>.*?</\1>", re.S)
+# Blok s pokyny agenta přivolaného zmínkou @Jméno (hub/postavy.py, ZMINKA_HLAVA):
+# člověk napsal jen text nad ním. Zbytek do názvu ani náhledu nepatří.
+_VLOZENO = re.compile(r"</?pasted_content\b[^>]*>")
+_ZMINKA = re.compile(r"\s*\[Přivolaný agent „[^“\n]{1,80}“ — jen pro tuhle zprávu\].*", re.S)
 
 
 def _root():
@@ -55,24 +60,31 @@ def _entries(raw, partial_start):
             yield entry
 
 
+def _obsah(entry):
+    """Text zprávy z přepisu tak, jak přišel (i se značkami), nebo ''."""
+    content = (entry.get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = " ".join(part.get("text", "") for part in content
+                           if isinstance(part, dict) and part.get("type") == "text")
+    return content if isinstance(content, str) else ""
+
+
 def prompt_text(entry):
     """Co člověk do konverzace napsal, nebo '' (meta zprávy, výsledky nástrojů,
     podkonverzace, upozornění Claude Code, shrnutí po zkrácení kontextu)."""
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain") \
             or entry.get("isCompactSummary"):
         return ""
-    content = (entry.get("message") or {}).get("content")
-    if isinstance(content, list):
-        content = " ".join(part.get("text", "") for part in content
-                           if isinstance(part, dict) and part.get("type") == "text")
-    if not isinstance(content, str):
+    content = _obsah(entry)
+    if not content:
         return ""
     command = re.search(r"<command-name>(.*?)</command-name>", content, re.S)
     if command:
         args = re.search(r"<command-args>(.*?)</command-args>", content, re.S)
         text = command.group(1) + " " + (args.group(1) if args else "")
     else:
-        text = _NOISE.sub(" ", content)
+        # Delší zprávu (i se zmínkou agenta) Claude Code obalí <pasted_content> — značky pryč.
+        text = _ZMINKA.sub("", _VLOZENO.sub("", _NOISE.sub(" ", content)))
     text = " ".join(text.split())
     if not text or text.startswith(("Caveat:", "[Request interrupted")):
         return ""
@@ -127,6 +139,7 @@ def _info(path, size):
     except OSError:
         return None
     title = custom = prompt = cwd = ""
+    zminka = False
     own = os.path.basename(path)[:-6]
     parents = []
     entries = list(_entries(head, False))
@@ -153,7 +166,10 @@ def _info(path, size):
             parents.append(old)
         if not prompt:
             prompt = prompt_text(entry)
-    name = " ".join((custom or title or prompt).split())
+            # Chat začal zmínkou @Agent: Claude Code si název vymyslel i z pokynů
+            # agenta („Agent Kapitán Test“) — název je pak text, který člověk napsal.
+            zminka = bool(prompt and _ZMINKA.search(_obsah(entry)))
+    name = " ".join((custom or ("" if zminka else title) or prompt).split())
     if not name:
         return None                  # prázdná konverzace (tab otevřený a hned zavřený)
     posledni, kdo = _posledni(entries)

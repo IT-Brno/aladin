@@ -737,6 +737,10 @@ def launch_args(spec, model="", prompt="", bypass=True, resume="", fork=False,
         args += [part.replace("{id}", resume) for part in spec["resume_arg"].split(" ") if part]
         if fork and spec.get("fork_arg"):
             args.append(spec["fork_arg"])
+            # Kopie s id od hubu (core.cmd_agent): `--resume X --fork-session --session-id Y`.
+            if session and spec.get("session_arg"):
+                args += [part.replace("{id}", session)
+                         for part in spec["session_arg"].split(" ") if part]
     elif session and spec.get("session_arg"):
         args += [part.replace("{id}", session)
                  for part in spec["session_arg"].split(" ") if part]

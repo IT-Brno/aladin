@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- Testovací stránka pro tools/test_prohlizec_psani.mjs: políčka, do kterých
+     test píše přes vestavěný prohlížeč Aladina. Test ji čte přes globální jména
+     podle id (i, t, c, f, pw, far, far2) a window.sub (počet odeslání formuláře).
+     #far a #far2 jsou daleko od levého horního rohu — hlídají přepočet
+     souřadnic plátna. -->
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Psaní ve vestavěném prohlížeči</title>
+<style>
+  body { font: 16px sans-serif; margin: 20px; }
+  input, textarea, [contenteditable] { display: block; width: 320px; margin: 0 0 16px; padding: 6px; font: inherit; }
+  [contenteditable] { min-height: 28px; border: 1px solid #888; }
+  #far { position: fixed; right: 24px; bottom: 24px; width: 200px; margin: 0; }
+  #far2 { position: fixed; right: 24px; top: 24px; width: 200px; margin: 0; }
+</style>
+</head>
+<body>
+  <input id="i" type="text" autocomplete="off">
+  <textarea id="t" rows="3"></textarea>
+  <div id="c" contenteditable="true"></div>
+  <form onsubmit="window.sub = (window.sub || 0) + 1; return false;">
+    <input id="f" type="text" autocomplete="off">
+  </form>
+  <input id="pw" type="password" autocomplete="off">
+  <input id="far" type="text" autocomplete="off">
+  <input id="far2" type="text" autocomplete="off">
+</body>
+</html>

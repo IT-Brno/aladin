@@ -19,6 +19,10 @@ která mezitím propadla, se po startu doběhne jednou — když nepropadla víc
 DOHNAT_S. Starší se přeskočí a čeká se na další termín. Když předchozí běh
 téže úlohy ještě pracuje, nový se nespustí (dvě stejné práce by se praly).
 
+Úloha patří agentovi (pole `postava`, hub/postavy.py): spouští se s jeho pokyny,
+modelem, úsilím, režimem a složkou (vlastní hodnota úlohy má přednost). V UI se
+úlohy jmenují „plány“ a jsou u agenta; staré úlohy bez agenta převede postavy.py.
+
 Uloženo v ~/.claude/hub-naplanovane.json. Žádná výjimka z hlídače ven nejde.
 """
 import datetime
@@ -180,7 +184,14 @@ def uloz(data):
         raise Chyba("Napiš, co má Claude udělat.")
     pocitac = str(data.get("pocitac") or "").strip()[:80]
     slozka = str(data.get("slozka") or "").strip()
-    if not pocitac:       # složka na jiném počítači tady ověřit nejde
+    postava = str(data.get("postava") or "").strip()
+    if postava:
+        from . import postavy
+        if not postavy.najdi(postava):
+            raise Chyba("Takový agent není.")
+    if postava and not slozka:
+        pass              # složka agenta (prázdná = domovská), dosadí se při spuštění
+    elif not pocitac:       # složka na jiném počítači tady ověřit nejde
         slozka = os.path.expanduser(slozka) or core.HOME
         if not os.path.isdir(slozka):
             raise Chyba(f"Složka {slozka} neexistuje.")
@@ -205,6 +216,7 @@ def uloz(data):
         u.update({"nazev": nazev or zadani.split("\n")[0][:60], "zadani": zadani,
                   "slozka": slozka, "model": model, "kdy": kdy,
                   "rezim": rezim, "effort": effort, "bez_cloveka": bez_cloveka, "pocitac": pocitac,
+                  "postava": postava or (stara or {}).get("postava", ""),
                   "zapnuto": bool(data.get("zapnuto", True))})
         if stara and stara.get("kdy") != kdy:
             # Nový rozpis platí od teď — starý propadlý termín se nedohání.
@@ -214,6 +226,18 @@ def uloz(data):
             ulohy.append(u)
         _uloz(ulohy)
         return _verejna(u)
+
+
+def nastav_postavu(uid, postava):
+    """Přiřadí úlohu agentovi (převod starých úloh, postavy.prevest_ulohy)."""
+    with _LOCK:
+        ulohy = _nacti()
+        for u in ulohy:
+            if u["id"] == uid:
+                u["postava"] = postava
+                _uloz(ulohy)
+                return _verejna(u)
+    raise Chyba("Taková úloha není.")
 
 
 def smaz(uid):
@@ -298,6 +322,11 @@ def spust(uid, hub=None, rucne=True):
         if u.get("pocitac"):
             # Jiný počítač: zadání se nechá bráně a otevře se tam, až bude online.
             text = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
+            if u.get("postava"):
+                from . import postavy
+                pk = postavy.pokyn(u["postava"], prenosny=True)
+                if pk:
+                    text = pk + "\n\n---\n\n" + text
             _brana("ukol-novy", {"title": u.get("nazev") or "Naplánovaná úloha", "text": text,
                                  "folder": u.get("slozka") or "", "files": [],
                                  # the gateway reads the target computer from the task itself
@@ -307,23 +336,32 @@ def spust(uid, hub=None, rucne=True):
             _uloz(ulohy)
             core.log(f"naplánovaná úloha „{u.get('nazev')}“ poslána počítači {u['pocitac']}")
             return {"ok": True, "pocitac": u["pocitac"]}
-        slozka = u.get("slozka") or core.HOME
+        a_slozka, a_model, a_navic, a_rezim, a_effort = "", "", [], "", ""
+        if u.get("postava"):
+            from . import postavy
+            a = postavy.najdi(u["postava"]) or {}
+            a_slozka, a_model, _ = postavy.spusteni(u["postava"])
+            a_rezim, a_effort = a.get("rezim") or "", a.get("effort") or ""
+            a_navic = [x for x in _ if not x.startswith(("--permission-mode=", "--effort="))]
+        slozka = u.get("slozka") or a_slozka or core.HOME
         if not os.path.isdir(slozka):
             slozka = core.HOME
         titulek = "🕒 " + (u.get("nazev") or "Naplánovaná úloha")
-        navic = []
-        rezim = u.get("rezim") or ""
+        navic = list(a_navic)
+        rezim = u.get("rezim") or a_rezim
         if u.get("bez_cloveka") and not rezim:
             # Nobody can answer a permission prompt, but full bypass is not the default:
             # "auto" runs on its own and still blocks dangerous actions.
             rezim = "auto"
         if rezim in REZIMY and rezim:
             navic.append("--permission-mode=" + rezim)
-        if u.get("effort") in EFFORTY and u.get("effort"):
-            navic.append("--effort=" + u["effort"])
+        effort = u.get("effort") or a_effort
+        if effort in EFFORTY and effort:
+            navic.append("--effort=" + effort)
         zadani = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
         session = hub.open("project", slozka, titulek, 120, 32, agent="claude",
-                           model=u.get("model") or "", prompt=zadani, navic=navic or None)
+                           model=u.get("model") or a_model, prompt=zadani, navic=navic or None,
+                           postava=u.get("postava") or "")
         session.vlastni_nazev = True          # název úlohy, ne vymyšlený z obsahu
         hub.broadcast({"t": "tab-opened", **session.info()})
         u["posledni"] = int(time.time())

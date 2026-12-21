@@ -170,6 +170,7 @@ def people(accounts, hubs=None):
     locked = {part[len("email:"):] for r in accounts.fail_list() if r["locked"]
               for part in r["key"].split("|") if part.startswith("email:")}
     out = []
+    pravidlo = getattr(accounts, "pravidlo", None)
     for r in accounts.list():
         running = False
         if hubs:
@@ -181,6 +182,9 @@ def people(accounts, hubs=None):
             "archivovany": archiv.je(r["email"]),
             "verejny": bool(r.get("verejny")),
             "overeni": bool(r["twofa"]),
+            # Povinné 2FA (gateway/dvafa.py): do kdy ho smí mít vypnuté, 0 = bez odkladu.
+            "overeni_do": (int(pravidlo.odklad_do(dict(r))) if pravidlo and not r["twofa"]
+                           and not r["disabled"] else 0),
             "firma": accounts.company_level(dict(r)) if not r["disabled"] else "none",
             "spravce": r["id"] in managers,
             "zakladatel": firmy.muze_zakladat(dict(r)),
@@ -195,6 +199,25 @@ def people(accounts, hubs=None):
             "web": workspace.web_public(dict(r)),
         })
     return out
+
+
+def dvafa_pravidlo(accounts, admin, form):
+    """Povinné 2FA pro všechny + odklad (gateway/dvafa.py). Kdo ho zapíná,
+    musí ho mít sám — jinak by se pravidlem odhlásil (a s odkladem 0 by se
+    zpátky dostal jen přes nastavení ověření)."""
+    pravidlo = accounts.pravidlo
+    if not hasattr(pravidlo, "uloz"):
+        raise ValueError("Pravidlo jde měnit jen na serveru.")
+    povinne = bool(form.get("povinne"))
+    odklad = form.get("odklad_dni") or 0
+    if povinne and not accounts.twofa(admin["id"])["enabled"]:
+        raise ValueError("Nejdřív si zapni dvoufázové ověření sám (Zabezpečení výš), "
+                         "pak ho zapni pro všechny.")
+    stare = pravidlo.verejne()
+    nove = pravidlo.uloz(povinne, odklad, admin.get("email", ""))
+    _log(admin, "", "dvafa-pravidlo", povinne=nove["povinne"], odklad_dni=nove["odklad_dni"],
+         predtim=[stare["povinne"], stare["odklad_dni"]])
+    return {"ok": True, "dvafa": pravidlo.verejne()}
 
 
 def _novy_ucet(accounts, form, role="user", company=None):
@@ -301,6 +324,8 @@ def act(accounts, admin, form, hubs=None, base=""):
         return heslo_odkaz(accounts, admin, form, base)
     if action in ("posta-ulozit", "posta-test", "posta-smazat"):
         return posta_akce(admin, action, form)
+    if action == "dvafa-pravidlo":
+        return dvafa_pravidlo(accounts, admin, form)
     if action == "pozvat":
         role = "admin" if form.get("role") == "admin" else "user"
         email, password = _novy_ucet(accounts, form, role)
@@ -369,6 +394,10 @@ def act(accounts, admin, form, hubs=None, base=""):
         _log(admin, email, "zrusit")
         return {"ok": True, "zprava": zprava}
     if action == "overeni":
+        if row["id"] == admin["id"]:
+            # Vlastní reset by správce odhlásil uprostřed práce; ztracený
+            # telefon řeší jiný správce, nebo `claude-hub-admin 2fa reset` na serveru.
+            raise ValueError("Svoje ověření si nevynuluješ — požádej jiného správce.")
         accounts.reset_totp(email)
         _log(admin, email, "reset-overeni")
         return {"ok": True}

@@ -58,6 +58,7 @@ class Akce:
         self._url = None
         self._url_at = 0.0
         self._pohyb_at = 0.0
+        self._env_selhal = False
         threading.Thread(target=self._posilej, name="cdp-akce", daemon=True).start()
 
     def pridej(self, akce):
@@ -78,6 +79,13 @@ class Akce:
         if self._url is not None and ted - self._url_at < 30:
             return self._url
         self._url_at = ted
+        # Hub, který tab spustil, si adresu dá do prostředí (server.py, HUB_AKCE_URL) —
+        # zkušební hub (--test) tak dostane akce svých tabů, ne ten z hub-bezi.json.
+        # Když neodpoví (restart na jiném portu), jde se podle hub-bezi.json.
+        env = os.environ.get("HUB_AKCE_URL", "")
+        if env and not self._env_selhal and _na_loopbacku(env):
+            self._url = env
+            return env
         try:
             with open(os.path.join(prohlizec.claude_dir(), "hub-bezi.json"), encoding="utf-8") as fh:
                 url = json.load(fh).get("url") or ""
@@ -108,8 +116,95 @@ class Akce:
                                              headers={"Content-Type": "application/json"})
                 urllib.request.urlopen(req, timeout=2).read()
             except Exception:
+                if self._url and self._url == os.environ.get("HUB_AKCE_URL"):
+                    self._env_selhal = True   # hub tabu už neběží — dál podle hub-bezi.json
                 self._url = None              # hub se mohl restartovat (nový port) — příště znovu
             time.sleep(0.02)                  # pár ms na slepení další dávky
+
+
+def _na_loopbacku(url):
+    import urllib.parse
+    u = urllib.parse.urlsplit(url)
+    return u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost") and "t=" in u.query
+
+
+# ── snímek karty pro tabuli (hub/tabule.py) ─────────────────────────────────
+# Okno tabule, které sleduje tab, to zapíše do sleduje.json (značka tabu → čas).
+# Jen tehdy proxy před kliknutím vyfotí kartu — jinak klik nečeká ani o ms.
+SLEDUJE_S = 15
+SNIMKU = 60
+_sledovani = {"at": 0.0, "data": {}}
+
+
+def slozka_snimku():
+    return os.path.join(prohlizec.claude_dir(), "hub-tabule", "snimky")
+
+
+def sleduje(znacka):
+    if not znacka:
+        return False
+    ted = time.monotonic()
+    if ted - _sledovani["at"] > 1.0:
+        _sledovani["at"] = ted
+        try:
+            with open(os.path.join(prohlizec.claude_dir(), "hub-tabule", "sleduje.json"), encoding="utf-8") as fh:
+                data = json.load(fh)
+            _sledovani["data"] = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            _sledovani["data"] = {}
+    kdy = _sledovani["data"].get(znacka)
+    return isinstance(kdy, (int, float)) and time.time() - kdy < SLEDUJE_S
+
+
+def snimek_karty(tid, timeout=4.0, kvalita=55):
+    """(jpeg bajty, šířka, výška v CSS px) viditelné části karty, nebo None."""
+    if not re.fullmatch(r"[A-Za-z0-9]{8,64}", str(tid or "")):
+        return None
+    try:
+        ws = prohlizec._WS(f"ws://{prohlizec.HOST}:{prohlizec.port()}/devtools/page/{tid}")
+    except Exception:
+        return None
+    try:
+        ws.sock.settimeout(timeout)
+        ws.send(json.dumps({"id": 1, "method": "Page.getLayoutMetrics"}))
+        ws.send(json.dumps({"id": 2, "method": "Page.captureScreenshot",
+                            "params": {"format": "jpeg", "quality": kvalita}}))
+        vysl = {}
+        while len(vysl) < 2:
+            raw = ws.recv()
+            if raw is None:
+                return None
+            d = json.loads(raw or "{}")
+            if d.get("id") in (1, 2):
+                vysl[d["id"]] = d.get("result") or {}
+        data = vysl[2].get("data")
+        if not data:
+            return None
+        vp = vysl[1].get("cssVisualViewport") or vysl[1].get("layoutViewport") or {}
+        return base64.b64decode(data), int(vp.get("clientWidth") or 0), int(vp.get("clientHeight") or 0)
+    except Exception:
+        return None
+    finally:
+        ws.close()
+
+
+def uloz_snimek(tid, timeout=0.8):
+    """Snímek karty do složky tabule → jméno souboru (s rozměrem), nebo ''."""
+    s = snimek_karty(tid, timeout)
+    if not s:
+        return ""
+    raw, w, h = s
+    jmeno = f"{int(time.time() * 1000)}-{secrets.token_hex(3)}-{w}x{h}.jpg"
+    try:
+        os.makedirs(slozka_snimku(), exist_ok=True)
+        with open(os.path.join(slozka_snimku(), jmeno), "wb") as fh:
+            fh.write(raw)
+        stare = sorted(os.listdir(slozka_snimku()))
+        for n in stare[:-SNIMKU]:
+            os.remove(os.path.join(slozka_snimku(), n))
+    except OSError:
+        return ""
+    return jmeno
 
 
 _NAVIGACE = {"Page.navigate", "Page.reload", "Page.navigateToHistoryEntry"}
@@ -404,12 +499,17 @@ class Spojeni:
             tid = self._sesn.get(m["sessionId"])
             if tid:
                 self.ev.pouzij(tid)
-        self.ch.send(raw)
+        a = None
         if self.akce is not None and m.get("sessionId"):
             try:
                 a = akce_z_prikazu(m)
             except (TypeError, ValueError):
                 a = None
+        if a and a.get("typ") == "klik" and m["sessionId"] in self._sesn and sleduje(self.akce.znacka):
+            # Tabule se dívá: stav stránky těsně PŘED kliknutím (po něm už je jiná).
+            a["pred"] = uloz_snimek(self._sesn[m["sessionId"]])
+        self.ch.send(raw)
+        if self.akce is not None and m.get("sessionId"):
             if a:
                 sid = m["sessionId"]
                 tid = self._sesn.get(sid)

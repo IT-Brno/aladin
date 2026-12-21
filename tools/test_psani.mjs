@@ -29,7 +29,7 @@ for (const jadro of (jadra.length ? jadra : ['chromium', 'firefox', 'webkit'])) 
   const p = await (await b.newContext({ viewport: { width: 1300, height: 800 } })).newPage();
   const chyby = []; p.on('pageerror', (e) => chyby.push(e.message));
   await p.goto(url); await p.waitForTimeout(4500);
-  const zkus = async (popis, sel, pred) => {
+  const zkus = async (popis, sel, pred, po) => {
     try {
       if (pred) await pred();
       await p.click(sel); await p.fill(sel, ''); await p.keyboard.type(TEXT, { delay: 15 });
@@ -38,14 +38,19 @@ for (const jadro of (jadra.length ? jadra : ['chromium', 'firefox', 'webkit'])) 
       if (!ok) spatne++;
       console.log(`${jadro}: ${ok ? 'OK ' : 'CHYBA'} ${popis}${ok ? '' : ` — napsáno „${v}“`}`);
     } catch (e) { spatne++; console.log(`${jadro}: CHYBA ${popis} — ${String(e.message).split('\n')[0]}`); }
+    if (po) await po().catch(() => {});
   };
-  await zkus('hledání chatů', '#chats-search');
+  // Hledání chatů je od 2.108.0 okno (hledani.js) za „Hledat" v panelu — pole
+  // #chats-search v panelu je schované. Escape okno zavře, jinak by kryl úvodní pole.
+  await zkus('hledání chatů', '.hl-modal .hl-input',
+    async () => { await p.click('#nav-hledat'); await p.waitForTimeout(400); },
+    async () => { await p.keyboard.press('Escape'); await p.waitForTimeout(300); });
   await zkus('úvodní pole', '#welcome-prompt-input');
   await zkus('hledání v nastavení', '.set-search', async () => { await p.evaluate(() => document.getElementById('btn-settings').click()); await p.waitForTimeout(700); });
   // Zapomenuté tažení panelu (třída body.tahne) nesmí zablokovat políčka —
   // ve Firefoxu user-select:none vypne psaní úplně.
   await p.evaluate(() => { document.body.classList.add('tahne'); document.getElementById('btn-settings').click; });
-  const sel = await p.evaluate(() => ['#chats-search', '.set-search'].map((s) => { const e = document.querySelector(s); return e ? getComputedStyle(e).userSelect : 'x'; }));
+  const sel = await p.evaluate(() => ['#welcome-prompt-input', '.set-search'].map((s) => { const e = document.querySelector(s); return e ? getComputedStyle(e).userSelect : 'x'; }));
   const okSel = sel.every((v) => v !== 'none');
   if (!okSel) spatne++;
   console.log(`${jadro}: ${okSel ? 'OK ' : 'CHYBA'} políčka při zapomenutém tažení (user-select: ${sel.join(', ')})`);

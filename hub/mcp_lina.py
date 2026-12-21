@@ -32,7 +32,8 @@ from . import core
 ZASTUPCE = "mcp_lazy.py"
 # Naše mosty, které jsou malé samy (Python bez závislostí) — obal by nic neušetřil.
 VLASTNI_NECHAT = ("server_mcp.py", "server_napojeni_mcp.py", "pomocnici_mcp.py",
-                  "pocitac_mcp.py", "sdilene_mcp.py", "gemini_mcp.py", "ecomail_mcp.py")
+                  "pocitac_mcp.py", "sdilene_mcp.py", "gemini_mcp.py", "ecomail_mcp.py",
+                  "github_repa_mcp.py")
 KAZDYCH = 600
 _LOCK = threading.Lock()
 STAV = {"kdy": 0.0, "zabaleno": [], "chyba": ""}

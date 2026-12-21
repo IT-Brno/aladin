@@ -176,7 +176,7 @@ def _rejstrik(path, konec, cil):
 def _vyber(r, cil):
     """Množina uuid do větve: řetěz předků cíle + dotažené výsledky nástrojů."""
     if r["cil"] is None:
-        raise VetevChyba("Tuhle zprávu jsem v přepisu nenašel — možná ji Claude Code mezitím přepsal. "
+        raise VetevChyba("Tuhle zprávu jsem v přepisu nenašel — možná se přepis mezitím změnil. "
                          "Zkus konverzaci otevřít znovu.")
     vyber, u = [], r["rodic"].get(cil)
     videno = set()

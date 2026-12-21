@@ -18,6 +18,7 @@
  *        api.uloziste.set('k', 1); api.uloziste.get('k');
  *        api.hub('state');               // volání API hubu (plná práva!)
  *        api.nastaveni((box) => { … });  // vlastní nastavení v Pluginy
+ *        const box = api.sekce({nazev: 'Moje'}); // sekce v panelu vpravo
  *      });
  *
  *    Plugin běží se stejnými právy jako appka — proto je po přidání vypnutý
@@ -62,6 +63,9 @@
       },
       hub: (path, body) => io.api(path, body),
       nastaveni: (fn) => { const r = registrace.get(id); if (r) r.nastaveni = fn; },
+      // Vlastní sekce v panelu vpravo (pravy-panel.js) — vrátí prvek, do kterého
+      // plugin kreslí; člověk ji v panelu schová nebo přesune jako ostatní.
+      sekce: (opts) => (global.HubPravyPanel ? global.HubPravyPanel.registrujSekci(id, opts || {}) : null),
     };
   }
 
@@ -132,7 +136,7 @@
       telo.textContent = '';
       telo.appendChild(k === 'cc' ? claudeCode() : appka());
     };
-    for (const [k, t] of [['cc', 'Claude Code'], ['appka', 'Pro appku']]) {
+    for (const [k, t] of [['cc', 'Pro chaty'], ['appka', 'Pro appku']]) {
       const b = el('button', 'plg-tab', t);
       b.dataset.k = k;
       b.onclick = () => prepni(k);
@@ -917,7 +921,7 @@
   function palubaSkilly() {
     const wrap = el('div');
     wrap.appendChild(el('div', 'set-note',
-      'Skilly, které Aladin přibaluje (/deploy, /audit, /screenshot…). Po instalaci je máš v Claude Code ' +
+      'Skilly, které Aladin přibaluje (/deploy, /audit, /screenshot…). Po instalaci je máš v každém chatu ' +
       'jako /příkaz — v chatu napíšeš třeba /deploy.'));
     const stav = el('div', 'set-note', 'Načítám skilly…');
     const seznam = el('div', 'plg-seznam');
@@ -952,7 +956,7 @@
           r.title = 'Tenhle skill pracuje s Obsidian vaultem — nejdřív si ho nastav (Nastavení → Paměť).';
         } else if (x.installed) {
           tlacitka.appendChild(tlacitko('Odebrat', async () => {
-            if (await HubDialog.confirm('Odebrat skill /' + x.name + '? Příkaz pak v Claude Code nebude.',
+            if (await HubDialog.confirm('Odebrat skill /' + x.name + '? Příkaz pak v chatech nebude.',
                                         {title: 'Odebrat skill', ok: 'Odebrat'})) {
               await akce({akce: 'skill-odeber', name: x.name});
             }

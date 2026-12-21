@@ -146,7 +146,34 @@ v `HUB_WEB` a běžícímu do minuty přes `/api/web-host`. Hub ho zapíše do
 
 Po hesle brána chce ještě šesticiferný kód z aplikace v mobilu (TOTP,
 `gateway/totp.py` — Google Authenticator, Microsoft Authenticator, Authy…).
-Povinné je pro všechny (`HUB_GW_REQUIRE_2FA=0` ho vypne).
+Povinné je pro všechny — pravidlo serveru (`gateway/dvafa.py`, soubor
+`dvafa.json` vedle databáze). `HUB_GW_REQUIRE_2FA=0` mění jen výchozí hodnotu,
+dokud pravidlo nikdo neuložil.
+
+- **Pravidlo** mění správce v Nastavení → Účet → Členové (Povinné pro všechny
+  / Dobrovolné + odklad 0, 3, 7, 14, 30 dní), nebo
+  `claude-hub-admin 2fa pravidlo [povinne|vypnout] [--odklad DNY]`. Zapnout
+  povinné v hubu smí jen správce, který ověření sám má. Změny jdou do `tym.jsonl`.
+- **Odklad:** kdo ověření nemá, po hesle uvidí nastavení s tlačítkem „Nastavím
+  později · zbývá N dní“ a v Aladinu pruh s odpočtem a tlačítkem Nastavit
+  (`hub/static/dvafa.js`, brána `/gw/2fa/setup`). Odklad běží od uložení
+  pravidla, u nového účtu od založení. Po něm přihlášení bez ověření přestanou
+  platit a další přihlášení končí na nastavení — dál se nejde. Bez odkladu
+  (výchozí) se bez nastavení nepřihlásí vůbec.
+- **Tokeny** nesou, čím se člověk prokázal (`tokens.mfa`: 0 z doby před 2FA,
+  1 heslo + kód, 2 jen heslo). S povinným ověřením platí u účtu s ověřením jen 1,
+  u účtu bez něj 1 nebo 2 a jen během odkladu.
+- **Žádná cesta kolem:** Google platí za oba kroky jen u účtu, který ověření
+  má — jinak jde na jeho nastavení jako po hesle. Appka na počítači (heslo
+  i párování přes `/zarizeni`) odklad nedostane, párování chce plné
+  přihlášení. Změna hesla nepovýší přihlášení jen heslem. Napojení z appky
+  Claude (MCP OAuth, i obnovení tokenu) a WhatsApp (číslo propojené s účtem)
+  chtějí účet s ověřením vždycky, i během odkladu — WhatsApp jinak odpoví, ať si
+  ho člověk zapne.
+- **Záchrana:** správce si vlastní ověření v hubu vynulovat nemůže (nejde se
+  tak odříznout). Ztracený telefon i kódy u posledního správce:
+  `claude-hub-admin 2fa reset <e-mail>` na serveru, pak heslo a nové nastavení.
+  Když by se nedalo přihlásit nikomu: `claude-hub-admin 2fa pravidlo vypnout`.
 
 - **První přihlášení:** po správném heslu stránka ukáže QR kód a ruční klíč;
   ověřování se zapne, až ho člověk potvrdí prvním kódem. Pak ukáže osm

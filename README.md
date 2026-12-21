@@ -102,6 +102,13 @@ dělá jednu aplikaci:
 - **Statistiky** — kolik tokenů, kdy během dne píšeš, které projekty berou
   nejvíc, a commity z GitHubu. Počítá se z toho, co si Claude Code ukládá do
   `~/.claude`; nic se nikam neposílá.
+- **Tipy pro tebe** — Aladin se dívá, jak ho používáš, a navrhuje, co by ti
+  ušetřilo práci: totéž každé ráno → agent s plánem (předvyplněný), Gmail
+  napojený, ale nepoužívaný → ukázkové zadání, obří chaty → nový chat, projekty
+  bez briefingu, ruční Opus na drobnosti… Jeden tip na úvodu (Později / Už ne),
+  všechny v Nastavení → Průvodce a prohlídka a ve Statistikách. **Rozbor mého
+  používání** pošle vlastnímu Claudovi jen čísla (žádné texty zpráv) a vrátí
+  3–5 návrhů (`hub/tipy.py`, `hub/static/tipy.js`).
 - **Napojení (MCP)** — v nastavení je vidět, na co Claude Code dosáhne: konektory
   z účtu claude.ai i servery zaregistrované na stroji, u každého jestli opravdu
   odpovídá. Nečte se jen registrace — každý server se osloví, takže je poznat

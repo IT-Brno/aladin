@@ -421,7 +421,7 @@ def authorize(h, method):
         state = h.accounts.twofa(user["id"])
         if state["enabled"]:
             req["stage"] = "kod"
-        elif config.REQUIRE_2FA or req.get("scope") == podklady.SCOPE:
+        elif h.accounts.pravidlo.povinne(user) or req.get("scope") == podklady.SCOPE:
             # Podklady čte cizí aplikace: kód z aplikace vždycky, i když ho
             # brána jinak nevyžaduje.
             _req_drop(rid)

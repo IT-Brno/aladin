@@ -92,9 +92,16 @@ POMOCNIK_DENY = {
     "claude-ucet", "chat-delete", "chat-domu",
 }
 # … a tohle jen ke čtení (POST mění nastavení).
-POMOCNIK_READ_ONLY = {"pluginy", "pocitac", "agents", "auto-model-keep", "gemini"}
+POMOCNIK_READ_ONLY = {"pluginy", "pocitac", "agents", "auto-model-keep", "gemini",
+                      # Přizpůsobit a panel vpravo: POST mění nastavení vlastníka.
+                      "prizpusobeni", "pravy-panel"}
 # Akce v těle POSTu, které mažou.
 POMOCNIK_DENY_ACTIONS = {"project": {"remove"}, "firma": {"discard"}}
+# Akce (`akce` v těle POSTu), které mění vlastní agenty a naplánované úlohy
+# vlastníka (hub/postavy.py, hub/naplanovane.py) — čtení a zmínka agenta v chatu jdou.
+POMOCNIK_DENY_AKCE = {"agenti": {
+    "uloz", "smaz", "duplikuj", "verze", "import", "sablona", "pamet-uloz",
+    "podklad-pridat", "podklad-smaz", "plan-uloz", "plan-smaz", "plan-prepni", "plan-spust"}}
 
 _log_lock = threading.Lock()
 
@@ -171,6 +178,15 @@ def http_denied(role, method, path, query="", body=b""):
                 return "Nečitelný požadavek."
             if action in bad:
                 return "Pomocník nemaže."
+        bad = POMOCNIK_DENY_AKCE.get(name)
+        if bad:
+            try:
+                data = json.loads(body or b"{}") or {}
+                akce = str(data.get("akce") or "") if isinstance(data, dict) else None
+            except (ValueError, AttributeError):
+                return "Nečitelný požadavek."
+            if akce is None or akce in bad:
+                return "Pomocník nemění agenty ani naplánované úlohy."
     return None
 
 

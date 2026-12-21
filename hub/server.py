@@ -37,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (account, automodel, chats, hledani, clockify, connect, core, cteni, jev, motivy, pocitac, predplatne,
                fronta, pozadi, prenos, prenos_hub, prohlizec, pty_backend, qr, remote, restart, setup, stats, stazene,
                stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto, zaloha)
+from . import synchronizace
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -634,6 +635,7 @@ class Session:
                 "uspany": self.uspany,
                 "misto": getattr(self, "misto", None), "misto_pevne": bool(getattr(self, "misto_pevne", False)),
                 "prohlizec": bool(getattr(self, "prohlizec", False)),
+                "postava": getattr(self, "postava", "") or "",
                 "guest": (self.guest or {}).get("name") or (self.guest or {}).get("email") or ""}
 
 
@@ -742,11 +744,29 @@ class Hub:
         return None
 
     def open(self, kind, path, title, cols, rows, agent="", model="", resume="", fork=False,
-             vault="", prompt="", ukol="", spici=False, chce_misto=None, navic=None):
+             vault="", prompt="", ukol="", spici=False, chce_misto=None, navic=None, postava="",
+             kontext=None):
         # Tab s úkolem ze serveru (hub/pocitac.py): otevřený kvůli úkolu, nebo
         # pokračování jeho konverzace. Dostane hook, přes který žádosti
         # o souhlas jdou i na server; ručně otevřený tab nic z toho nemá.
         launch = meta = None
+        # Vlastní agent (hub/postavy.py): nový chat s jeho modelem, složkou a přepínači.
+        # Pokračování konverzace agenta si ho najde samo (core.cmd_agent podle id chatu).
+        postava = postava if kind == "project" and (agent or core.default_agent()) == "claude" else ""
+        if postava:
+            from . import postavy
+            if not postavy.najdi(postava):
+                postava = ""
+            elif not resume:
+                # Chat ve firmě: bez osobní paměti a podkladů agenta, ve složce firmy.
+                firma = str(vault) == "firma" or str(vault).startswith("firma:")
+                a_slozka, a_model, a_navic = postavy.spusteni(postava, prenosny=firma)
+                model = model or a_model
+                if a_slozka and not firma and (not path or path == core.HOME):
+                    path = a_slozka
+                navic = list(navic or []) + [x for x in a_navic
+                                             if not any(str(y).split("=")[0] == x.split("=")[0] for y in (navic or []))]
+                postavy.pouzit(postava)
         if kind == "project" and (agent or core.default_agent()) == "claude" \
                 and not core.on_gateway():
             meta = pocitac.ukol_for_tab(ukol, resume)
@@ -756,7 +776,7 @@ class Hub:
             launch = dict(launch or {"args": [], "env": {}, "bypass": True})
             launch["args"] = list(launch.get("args") or []) + [str(x) for x in navic]
         script, cwd, env = self._command_for(kind, path, agent, model, resume, fork, vault, prompt,
-                                             launch)
+                                             launch, postava, kontext=kontext)
         # Agent si model mohl doplnit sám (Ollama bez modelu nespustíš) —
         # ať se to dozví i tab, jinak by chip v bublině hlásil „výchozí".
         model = env.get("HUB_AGENT_MODEL") or model
@@ -784,11 +804,23 @@ class Hub:
             misto.uloz_chat(session.chat_id, m)
         if launch and meta:
             pocitac.bind_tab(launch, session, meta)
+        if postava and getattr(session, "chat_id", ""):
+            from . import postavy
+            postavy.priradit(session.chat_id, postava)
+        elif resume and kind == "project":
+            try:
+                from . import postavy
+                postava = postavy.pro_chat(resume)
+            except Exception:
+                postava = ""
+        session.postava = postava
+        # Kopie konverzace (fork): dokud nemá vlastní přepis, čtení ukazuje původní (core.transcript_for).
+        session.fork_z = resume if fork and resume else ""
         return session
 
     @staticmethod
     def _command_for(kind, path, agent="", model="", resume="", fork=False, vault="", prompt="",
-                     launch=None):
+                     launch=None, postava="", kontext=None):
         """(příkaz, pracovní složka, prostředí navíc) pro daný druh tabu."""
         if kind == "shell":
             return core.cmd_shell(), (path or core.HOME), {}
@@ -815,7 +847,8 @@ class Hub:
             except Exception as exc:
                 core.log_error("důvěra ke složce", exc)
         script, env = core.cmd_agent(path, agent, model=model, resume=resume, fork=fork,
-                                     vault=vault, prompt=prompt, launch=launch)
+                                     vault=vault, prompt=prompt, launch=launch, postava=postava,
+                                     kontext=kontext)
         return script, path, env
 
     def probud(self, s):
@@ -1134,6 +1167,14 @@ class Handler(BaseHTTPRequestHandler):
                                    f"{core.VAULT_UPLOAD_MAX // (1024 * 1024)} MB."}, 413)
             raw = self.rfile.read(length) if length > 0 else b""
             return self._api("vault-upload", query, {"raw": raw})
+        if parsed.path == "/api/pluginy-nahrat":
+            # Archiv pluginu (.zip / .plugin): tělo je soubor sám. Jen ověření a odložení,
+            # instalaci potvrdí člověk (akce nahrat-potvrdit). hub/pluginy_nahrani.py
+            if length > 50 * 1024 * 1024 + 1024:
+                self.close_connection = True
+                return self._json({"ok": False, "error": "Archiv je větší než 50 MB."}, 413)
+            raw = self.rfile.read(length) if length > 0 else b""
+            return self._api("pluginy-nahrat", query, {"raw": raw})
         # Největší JSON tělo je nahraný soubor v base64 (core.MAX_UPLOAD) — víc se do paměti nečte.
         if length > core.MAX_UPLOAD * 4 // 3 + 1024 * 1024:
             self.close_connection = True
@@ -1398,6 +1439,42 @@ class Handler(BaseHTTPRequestHandler):
             core.log_error(f"/api/state: {what} selhalo", exc)
             return default
 
+    def _synchronizace(self, payload, guest):
+        """/api/synchronizace — akce z Nastavení → Synchronizace a Vzhled.
+        Host v cizím prostoru nastavení vlastníka nemění."""
+        akce = str((payload or {}).get("akce") or "stav")
+        if guest and akce != "stav":
+            return self._json({"error": "Tohle nastavení patří vlastníkovi prostoru."}, 403)
+        try:
+            if akce == "stav":
+                return self._json({**synchronizace.stav(), "profily": synchronizace.profily_stav()})
+            if akce == "nastav":
+                return self._json(synchronizace.nastav(payload.get("zapnuto"), payload.get("skupiny")))
+            if akce == "ted":
+                return self._json(synchronizace.sync(rucne=True))
+            if akce == "rozhodnout":
+                volba = str(payload.get("volba") or "")
+                if volba not in ("stahnout", "nahrat", "sloucit"):
+                    return self._json({"error": "Neznámá volba."}, 400)
+                return self._json(synchronizace.sync(rucne=True, volba=volba))
+            if akce == "historie":
+                return self._json(synchronizace.historie())
+            if akce == "obnovit":
+                return self._json(synchronizace.obnovit(int(payload.get("id") or 0)))
+            if akce == "smazat-server":
+                return self._json(synchronizace.smazat_ze_serveru())
+            if akce == "profil":
+                if payload.get("auto") and core.TEST_MODE and not all(synchronizace._test_server()):
+                    # Zkušební hub nad opravdovým ~/.claude: samo od sebe nic nezapisovat.
+                    return self._json({"ok": True, "ignorovano": True, "profily": synchronizace.profily_stav()})
+                return self._json({"ok": True, "profily": synchronizace.uloz_profil(
+                    str(payload.get("profil") or ""), payload.get("zmena") or {})})
+            if akce == "stejny":
+                return self._json({"ok": True, "profily": synchronizace.nastav_stejny(bool(payload.get("stejny")))})
+        except (synchronizace.Chyba, ValueError, TypeError) as exc:
+            return self._json({"error": str(exc)}, 400)
+        return self._json({"error": "Neznámá akce."}, 400)
+
     def _api_inner(self, name, query, payload=None):
         payload = payload or {}
         guest = guest_from(self.headers)
@@ -1626,6 +1703,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Konverzace je otevřená v tabu — nejdřív ho zavři."}, 409)
             try:
                 moved = chats.delete_chat(chat_id)
+                try:
+                    from . import kontext_soubory
+                    kontext_soubory.zapomen(chat_id)     # soubory v kontextu smazaného chatu
+                except Exception as exc:
+                    core.log_error("chaty: smazání kontextu", exc)
             except ValueError as exc:
                 return self._json({"error": str(exc)}, 400)
             except OSError as exc:
@@ -1676,7 +1758,15 @@ class Handler(BaseHTTPRequestHandler):
                     session = None
                 path = core.transcript_for(session) if session else ""
             try:
-                return self._json(dict(vetev.rozvetvit(path, str(payload.get("uuid") or "")), ok=True))
+                r = vetev.rozvetvit(path, str(payload.get("uuid") or ""))
+                try:
+                    # Soubory v kontextu jdou s větví, dál ale patří jen jí (vlastní id).
+                    from . import kontext_soubory
+                    if path and r.get("id"):
+                        kontext_soubory.zkopiruj(os.path.basename(path)[:-6], str(r["id"]))
+                except Exception as exc:
+                    core.log_error("chat-vetev: soubory v kontextu", exc)
+                return self._json(dict(r, ok=True))
             except vetev.VetevChyba as exc:
                 return self._json({"error": str(exc)}, 409)
             except Exception as exc:
@@ -1800,6 +1890,9 @@ class Handler(BaseHTTPRequestHandler):
             if not session:
                 return self._json({"model": "", "label": "", "at": ""})
             return self._json(core.tab_model(session))
+        if name == "kontext-soubory":
+            # Soubory v kontextu chatu (hub/kontext_soubory.py) — jen cesty, nic se nenahrává.
+            return self._kontext_soubory(query, payload if isinstance(payload, dict) else {})
         if name == "soubory-hledani":
             # Našeptávač `@soubor` v bublině (hub/soubory_hledani.py). Kořen se
             # bere z tabu na serveru, od klienta chodí jen dotaz.
@@ -1860,6 +1953,8 @@ class Handler(BaseHTTPRequestHandler):
                 "palette": {"dark": core.DARK, "light": core.LIGHT},
                 # Zapnutý motiv (hub/motivy.py): přepsaná paleta a styl navíc.
                 "motiv": part("motiv", motivy.data, {"id": ""}),
+                # Vzhled zvlášť pro počítač a telefon (hub/synchronizace.py, synchronizace.js).
+                "zarizeni": part("profily zařízení", synchronizace.profily_stav, {}),
                 "doctor": core.doctor(),
                 "user": os.environ.get("USER") or os.environ.get("USERNAME") or "",
                 "obsidian": core.has_obsidian(),
@@ -2246,6 +2341,25 @@ class Handler(BaseHTTPRequestHandler):
                 out = vybava.instaluj(str(payload.get("id") or ""))
                 return self._json(out, 400 if out.get("error") else 200)
             return self._json(vybava.stav())
+        if name == "agenti":
+            # Vlastní agenti (hub/postavy.py) a jejich plány (hub/naplanovane.py).
+            return self._agenti(payload if isinstance(payload, dict) else {})
+        if name == "github-repa":
+            # GitHub jen do vybraných repozitářů (hub/github_repa.py). Host ne.
+            if guest:
+                return self._json({"error": "Nepovoleno."}, 403)
+            from . import github_repa
+            out, code = github_repa.api(payload if isinstance(payload, dict) else {})
+            return self._json(out, code)
+        if name == "tipy":
+            # Tipy, jak Aladina používat líp (hub/tipy.py). Host v cizím prostoru je nedostane.
+            if guest:
+                return self._json({"tipy": []})
+            from . import tipy
+            try:
+                return self._json(tipy.api(payload))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
         if name == "naplanovane":
             # Naplánované úlohy (hub/naplanovane.py): bez těla seznam, s `akce` změna.
             from . import naplanovane
@@ -2279,6 +2393,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Jen v prostoru na serveru."}, 400)
             reason = "uspani" if (payload or {}).get("duvod") == "uspani" else "restart"
             return self._json({"tabs": restart.snapshot(HUB, reason)})
+        if name.startswith("tabule"):
+            # Tabule u chatu (hub/tabule.py): uložená kresba, PNG + popis pro
+            # Clauda, snímky prohlížeče a obrázky z výsledků nástrojů. Hostům ne.
+            if guest:
+                return self._json({"error": "Nepovoleno."}, 403)
+            from . import tabule
+            sid = str((payload or {}).get("id") or (query.get("id") or [""])[0])
+            chat = (query.get("chat") or [""])[0]
+            try:
+                session = HUB.sessions.get(int(sid)) if sid.isdigit() else None
+            except ValueError:
+                session = None
+            out, kod = tabule.api(name, query, payload,
+                                  tag=core.tab_tag(session.id) if session else "",
+                                  prepis=lambda: (cteni.path_for(chat) if chat else
+                                                  core.transcript_for(session) if session else ""))
+            return self._json(out, kod)
         if name == "prohlizec-akce":
             # Co Claude v prohlížeči dělá (hub/prohlizec_proxy.py, Akce) — okno
             # appky to nakreslí přes obraz stránky (static/prohlizec.js).
@@ -2292,7 +2423,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 ciste.append({k: v for k, v in a.items()
                               if k in ("typ", "x", "y", "dy", "text", "klic", "url", "karta",
-                                       "tlacitko", "pocet", "ram", "ts")
+                                       "tlacitko", "pocet", "ram", "ts", "pred")
                               and isinstance(v, (str, int, float, bool))})
             if ciste:
                 HUB.broadcast({"t": "br-akce", "tab": str(payload.get("tab") or "")[:80], "akce": ciste})
@@ -2432,6 +2563,38 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as exc:
                     core.log_error("QR kód se nepovedl", exc)
             return self._json(state)
+        if name == "prizpusobeni":
+            # Nastavení → Přizpůsobit (hub/prizpusobeni.py): GET stav, POST změna
+            # (`nahradit` = celé nastavení), `akce: import` = soubor z exportu.
+            from . import prizpusobeni
+            if self.command == "POST":
+                data = payload if isinstance(payload, dict) else {}
+                try:
+                    if data.get("akce") == "import":
+                        prizpusobeni.importuj(data.get("data"))
+                    else:
+                        prizpusobeni.uloz(data.get("nastaveni") or {}, bool(data.get("nahradit")))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+            out = prizpusobeni.stav()
+            if query.get("export"):
+                out["export"] = prizpusobeni.export()
+            return self._json(out)
+        if name == "pravy-panel":
+            # Panel vpravo (hub/pravy_panel.py, hub/static/pravy-panel.js): GET stav,
+            # POST změna (`nahradit` = celé nastavení, `{nahradit: true}` bez dat = výchozí).
+            from . import pravy_panel
+            if self.command == "POST":
+                data = payload if isinstance(payload, dict) else {}
+                try:
+                    pravy_panel.uloz(data.get("nastaveni") or {}, bool(data.get("nahradit")))
+                except (ValueError, TypeError) as exc:
+                    return self._json({"error": str(exc)}, 400)
+            return self._json(pravy_panel.stav())
+        if name == "synchronizace":
+            # Nastavení na serveru a vzhled zvlášť pro počítač a telefon
+            # (hub/synchronizace.py, hub/static/synchronizace.js).
+            return self._synchronizace(payload, guest)
         if name == "config":
             allowed = ("project_dirs", "brain_dir", "onboarded", "vault_autosync",
                        "newtab", "extra_projects", "show_archived",
@@ -2605,12 +2768,35 @@ class Handler(BaseHTTPRequestHandler):
             if not path:
                 return self._json({"error": "chybí cesta"}, 400)
             return self._json(stats.project_detail(path))
+        if name == "pluginy-nahrat":
+            if guest_from(self.headers):
+                return self._json({"error": "V cizím prostoru plugin nahrát nejde."}, 403)
+            from . import pluginy_nahrani
+            out = pluginy_nahrani.priprav(query.get("name", [""])[0], (payload or {}).get("raw", b""))
+            return self._json(out, 200 if out.get("ok") else 400)
         if name == "pluginy":
             # Pluginy Claude Code (katalog, instalace) a pluginy appky (hub/pluginy.py).
             from . import pluginy
             co = payload.get("akce") or ""
+            if co in ("nahrat-potvrdit", "nahrat-zrusit", "aktualizovat-vse", "aladin-aktualizuj"):
+                from . import pluginy_aktualizace, pluginy_nahrani
+                if co == "nahrat-potvrdit":
+                    out = pluginy_nahrani.potvrd(payload.get("token", ""))
+                elif co == "nahrat-zrusit":
+                    out = pluginy_nahrani.zrus(payload.get("token", ""))
+                elif co == "aladin-aktualizuj":
+                    out = pluginy_aktualizace.aktualizuj_aladin(payload.get("druh", ""), payload.get("id", ""))
+                else:
+                    out = pluginy_aktualizace.aktualizuj_vse()
+                return self._json(out, 200 if out.get("ok") else 400)
+            if not co and (query.get("jen") or [""])[0] == "aktualizace":
+                from . import pluginy_aktualizace
+                return self._json(pluginy_aktualizace.kontrola(bool(query.get("refresh"))))
             if not co and (query.get("jen") or [""])[0] == "appka":
                 return self._json(pluginy.appka_seznam())
+            if not co and (query.get("jen") or [""])[0] == "obsah":
+                from . import mcp_nastroje
+                return self._json(mcp_nastroje.obsah_pluginu((query.get("id") or [""])[0]))
             if not co and (query.get("jen") or [""])[0] == "napojeni":
                 return self._json(pluginy.napojeni_katalog((query.get("q") or [""])[0]))
             if not co and (query.get("jen") or [""])[0] == "skilly":
@@ -2765,7 +2951,14 @@ class Handler(BaseHTTPRequestHandler):
                                              payload.get("label", ""),
                                              payload.get("account", ""),
                                              payload.get("client_id", ""),
-                                             payload.get("client_secret", ""))
+                                             payload.get("client_secret", ""),
+                                             payload.get("header", ""))
+                return self._json(result, 200 if result.get("ok") else 400)
+            if action == "zjistit":
+                result = connect.zjisti_napojeni(payload.get("url", ""))
+                return self._json(result, 200 if result.get("ok") else 400)
+            if action == "add-prikaz":
+                result = connect.add_prikaz(payload.get("label", ""), payload.get("prikaz", ""))
                 return self._json(result, 200 if result.get("ok") else 400)
             if action == "login":
                 result = connect.login_start(payload.get("name", ""))
@@ -2780,6 +2973,11 @@ class Handler(BaseHTTPRequestHandler):
             if action == "remove":
                 result = connect.remove_account(payload.get("service", ""),
                                                 payload.get("name", ""))
+                if result.get("ok"):
+                    # Co po `claude mcp logout` zůstalo v úložišti přihlášení (hub/napojeni_odebrat.py).
+                    from . import napojeni_odebrat
+                    napojeni_odebrat.po_odebrani(payload.get("name", ""))
+                    result["detail"] = (result.get("detail") or "Odebráno.") + " " + napojeni_odebrat.PLATI_OD
                 return self._json(result, 200 if result.get("ok") else 400)
             if action == "shared-sync":
                 # Sdílená napojení se změnila (nastavení mluví s bránou samo);
@@ -2799,6 +2997,29 @@ class Handler(BaseHTTPRequestHandler):
             # zvlášť (~10 s), takže stejný postup jako u statistik: spočítat na
             # pozadí a stránce vracet, co už je hotové.
             action = payload.get("action") or ""
+            if action == "perm-all":
+                from . import mcp_nastroje
+                return self._json(mcp_nastroje.vse())
+            if action in ("vypnuta", "vypni", "claudeai-vse"):
+                # Vypnutí napojení (deniedMcpServers, disableClaudeAiConnectors) — hub/mcp_nastroje.py
+                from . import mcp_nastroje
+                if action == "vypnuta":
+                    return self._json(mcp_nastroje.vypnuta())
+                if action == "vypni":
+                    result = mcp_nastroje.vypni(str(payload.get("name") or ""), bool(payload.get("on")))
+                else:
+                    result = mcp_nastroje.claudeai_vse(bool(payload.get("on")))
+                return self._json(result, 200 if result.get("ok") else 400)
+            if action in ("tools", "perm-get", "perm-set"):
+                # Nástroje a oprávnění jednoho napojení (hub/mcp_nastroje.py).
+                from . import mcp_nastroje
+                jm = str(payload.get("name") or (query.get("name") or [""])[0])
+                if action == "tools":
+                    return self._json({**mcp_nastroje.nastroje(jm, bool(payload.get("obnovit"))), "povoleni": mcp_nastroje.povoleni(jm)})
+                if action == "perm-get":
+                    return self._json(mcp_nastroje.povoleni(jm))
+                result = mcp_nastroje.nastav(jm, str(payload.get("tool") or ""), str(payload.get("mode") or ""))
+                return self._json(result, 200 if result.get("ok") else 400)
             if action == "add":
                 result = core.mcp_add(payload.get("name", ""),
                                       payload.get("values") or {},
@@ -2806,9 +3027,12 @@ class Handler(BaseHTTPRequestHandler):
                                       payload.get("path") or "")
                 return self._json(result, 200 if result.get("ok") else 400)
             if action == "remove":
-                result = core.mcp_remove(payload.get("name", ""),
-                                         payload.get("scope") or "user",
-                                         payload.get("path") or "")
+                # Odhlásit, odregistrovat a dočistit přihlášení (hub/napojeni_odebrat.py);
+                # u napojení, které odsud odebrat nejde, vrátí, odkud je a jak na něj.
+                from . import napojeni_odebrat
+                result = napojeni_odebrat.odebrat(payload.get("name", ""),
+                                                  payload.get("scope") or "user",
+                                                  payload.get("path") or "")
                 return self._json(result, 200 if result.get("ok") else 400)
             cached = core.job_state("mcp")
             # Účet se čte ze souboru, ne ze sítě — posílá se i do rozdělané
@@ -2824,14 +3048,139 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"running": True, "catalog": core.MCP_CATALOG,
                                    "account": acct,
                                    "step": "ptám se serverů…"})
+            from . import napojeni_odebrat
             return self._json({"running": False, "catalog": core.MCP_CATALOG,
-                               "account": acct, **done})
+                               "account": acct, **napojeni_odebrat.doplnit(done)})
+        if name == "komunita":
+            # Co používají a sdílejí kolegové z firmy (hub/komunita.py ↔ gateway/komunita.py).
+            # Host v cizím prostoru ne: sdílel by jménem vlastníka.
+            if guest_from(self.headers):
+                return self._json({"error": "V cizím prostoru komunita není."}, 403)
+            from . import komunita
+            data, code = komunita.api(payload if self.command == "POST" else {})
+            return self._json(data, code)
         if name == "update-status":
             return self._json(core.update_state())
         if name == "job":
             return self._json(core.job_state(
                 query.get("name", ["vault"])[0]))
         return self._json({"error": "unknown"}, 404)
+
+    @staticmethod
+    def _kontext_z_uvodu(msg, conn):
+        """Platné cesty z `kontext` ve zprávě `open` (jen nový chat), jinak None."""
+        if not isinstance(msg.get("kontext"), list) or not msg["kontext"] or msg.get("resume"):
+            return None
+        from . import kontext_soubory as K
+        prisne = bool(getattr(conn, "guest", None))
+        extra = () if prisne else [s.path for s in list(HUB.sessions.values()) if s.path]
+        return K.ciste(msg["kontext"], prisne, extra_roots=extra) or None
+
+    def _kontext_soubory(self, query, payload):
+        """Soubory v kontextu chatu (hub/kontext_soubory.py). Chat a projekt se
+        berou z tabu na serveru (id tabu), od klienta jen cesty a akce."""
+        from . import kontext_soubory as K
+        akce = str(payload.get("akce") or (query.get("akce") or ["stav"])[0])
+        prisne = bool(guest_from(self.headers))
+        extra = () if prisne else [s.path for s in list(HUB.sessions.values()) if s.path]
+        try:
+            if akce == "vypis":
+                return self._json(K.vypis(payload.get("cesta") or (query.get("cesta") or [""])[0], prisne,
+                                          skryte=bool(payload.get("skryte")), extra_roots=extra))
+            if akce == "hledat":
+                return self._json(K.hledat(payload.get("cesta") or (query.get("cesta") or [""])[0],
+                                           str(payload.get("q") or (query.get("q") or [""])[0])[:120],
+                                           prisne, extra_roots=extra))
+            if akce == "naseptat":
+                # `@/…` a `@~/…` v bublině (composer.js): celé cesty vedle zmínek agentů.
+                return self._json(K.naseptat(str(payload.get("q") or (query.get("q") or [""])[0]), prisne,
+                                             extra_roots=extra))
+            try:
+                session = HUB.sessions.get(int(payload.get("tab") or (query.get("tab") or ["0"])[0]))
+            except (TypeError, ValueError):
+                session = None
+            if not session or session.exited and not getattr(session, "uspany", False):
+                return self._json({"error": "Tab už neběží."}, 400)
+            chat = getattr(session, "chat_id", "") or session.resume or getattr(session, "uspany_chat", "") or ""
+            # Claude Code při pokračování občas založí nový přepis s novým id
+            # (core.transcript_for, `rodina`) — kontext jde s ním.
+            for stary in list(getattr(session, "rodina", None) or []):
+                if stary and stary != chat:
+                    K.zkopiruj(stary, chat, presunout=True)
+            projekt = session.path or ""
+            od = float(getattr(session, "started", 0) or 0)
+            chyby = []
+            if akce in ("pridat", "odebrat", "presun", "ohlaseno") and self.command != "POST":
+                return self._json({"error": "Jen POST."}, 405)
+            if akce == "pridat":
+                chyby = K.pridat(chat, projekt, payload.get("cesty"), str(payload.get("rozsah") or "chat"),
+                                 prisne, extra_roots=extra)
+            elif akce == "odebrat":
+                K.odebrat(chat, projekt, str(payload.get("cesta") or ""), str(payload.get("rozsah") or "chat"))
+            elif akce == "presun":
+                K.presunout(chat, projekt, str(payload.get("cesta") or ""), str(payload.get("rozsah") or ""))
+            elif akce == "ohlaseno":
+                K.ohlaseno(chat, projekt, payload.get("cesty"))
+            return self._json({**K.stav(chat, projekt, od), "chyby": chyby})
+        except K.Chyba as exc:
+            return self._json({"error": str(exc)}, 400)
+
+    def _agenti(self, payload):
+        import base64 as _b64
+        from . import naplanovane, postavy
+        akce = str(payload.get("akce") or "")
+        aid = str(payload.get("id") or "")
+        try:
+            if akce == "uloz":
+                return self._json({"agent": postavy.uloz(payload.get("agent"))})
+            if akce == "smaz":
+                return self._json(postavy.smaz(aid))
+            if akce == "duplikuj":
+                return self._json({"agent": postavy.duplikuj(aid)})
+            if akce == "verze":
+                return self._json({"agent": postavy.obnov_verzi(aid, int(payload.get("index") or 0))})
+            if akce == "export":
+                # Na počítači rovnou do ~/Stažené; v prostoru na serveru by tam soubor
+                # nikdo neviděl — tam ho stáhne prohlížeč (postavy.js, bez `cesta`).
+                return self._json({"soubor": postavy.export(aid),
+                                   "cesta": "" if core.on_gateway() else postavy.export_do_souboru(aid)})
+            if akce == "import":
+                return self._json({"agent": postavy.importuj(payload.get("data"))})
+            if akce == "sablona":
+                return self._json({"agent": postavy.ze_sablony(str(payload.get("klic") or ""))})
+            if akce == "navrh":
+                return self._json({"navrh": postavy.navrh(payload.get("popis"))})
+            if akce == "zminka":
+                # Firemní chat (prenosny): pokyny bez cest k osobní paměti a podkladům.
+                return self._json({"text": postavy.zminka(aid, str(payload.get("text") or "")[:20000],
+                                                          prenosny=bool(payload.get("prenosny")))})
+            if akce == "pamet":
+                return self._json({"text": postavy.pamet(aid)})
+            if akce == "pamet-uloz":
+                return self._json(postavy.uloz_pamet(aid, payload.get("text")))
+            if akce == "podklad-pridat":
+                try:
+                    data = _b64.b64decode(str(payload.get("data") or ""), validate=False)
+                except (ValueError, TypeError):
+                    return self._json({"error": "Soubor dorazil poškozený."}, 400)
+                return self._json({"podklady": postavy.pridat_podklad(aid, payload.get("nazev"), data)})
+            if akce == "podklad-smaz":
+                return self._json({"podklady": postavy.smazat_podklad(aid, payload.get("nazev"))})
+            if akce == "plan-uloz":
+                return self._json({"uloha": naplanovane.uloz(payload.get("uloha"))})
+            if akce == "plan-smaz":
+                return self._json(naplanovane.smaz(aid))
+            if akce == "plan-prepni":
+                return self._json({"uloha": naplanovane.prepni(aid, payload.get("zapnuto"))})
+            if akce == "plan-spust":
+                return self._json(naplanovane.spust(aid))
+        except (postavy.Chyba, naplanovane.Chyba) as exc:
+            return self._json({"error": str(exc)}, 400)
+        agenti = postavy.seznam()
+        return self._json({"agenti": agenti, "ulohy": naplanovane.seznam(), "domov": core.HOME,
+                           "pocitace": naplanovane.pocitace(), "chaty": postavy.vsechny_chaty(),
+                           "sablony": postavy.SABLONY, "styly": list(postavy.STYLY),
+                           "napojeni": sorted((core._claude_json().get("mcpServers") or {}).keys())})
 
     def _project(self, payload):
         """Štítek, briefing, archivace, přidání a odebrání projektu.
@@ -3055,7 +3404,11 @@ class Handler(BaseHTTPRequestHandler):
                                    # Obnova po restartu: tab mimo zrak se
                                    # založí uspaný (Session, `spici`).
                                    spici=msg.get("spici") is True,
-                                   chce_misto=msg.get("misto") if isinstance(msg.get("misto"), dict) else None)
+                                   chce_misto=msg.get("misto") if isinstance(msg.get("misto"), dict) else None,
+                                   # Vlastní agent (hub/postavy.py) pro nový chat.
+                                   postava=str(msg.get("postava", "") or "")[:12],
+                                   # Soubory v kontextu vybrané na úvodní obrazovce (kontext.js).
+                                   kontext=self._kontext_z_uvodu(msg, conn))
             except (pty_backend.PtyUnavailable, core.BashMissing) as exc:
                 core.log_error("tab se nepodařilo otevřít", exc)
                 conn.send_json({"t": "error", "ref": msg.get("ref"), "d": str(exc)})
@@ -3292,6 +3645,9 @@ def start():
     httpd = _otevrit_server(token)
     port = httpd.server_address[1]
     httpd.origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    # Most prohlížeče v tabech hlásí kliky Clauda TOMUHLE hubu (prohlizec_proxy.Akce),
+    # ne tomu z hub-bezi.json — jinak by zkušební hub (--test) akce svých tabů neviděl.
+    os.environ["HUB_AKCE_URL"] = f"http://127.0.0.1:{port}/api/prohlizec-akce?t={urllib.parse.quote(token)}"
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.2},
                      daemon=True).start()
     threading.Thread(target=watch_autosave, daemon=True).start()
@@ -3346,6 +3702,7 @@ def start():
     from . import spotreba_pc, stopka
     spotreba_pc.start()
     stopka.pri_startu()          # rychlé (jeden soubor) a dřív, než se otevře první tab
+    synchronizace.start()        # osobní nastavení přes server (na pozadí, jen přihlášeně)
     from . import hlas
     hlas.uklid()                 # starý místní Whisper a Piper pryč (na pozadí)
     from . import prohlizec_nastroje

@@ -190,7 +190,26 @@ def cmd_sdilene(a, args):
 
 
 def cmd_2fa(a, args):
-    """Dvoufázové ověření: stav, nebo reset (ztracený telefon i záložní kódy)."""
+    """Dvoufázové ověření: stav, reset (ztracený telefon i záložní kódy), nebo
+    pravidlo serveru (povinné / odklad, gateway/dvafa.py)."""
+    from . import dvafa
+    pravidlo = dvafa.Pravidlo(default=config.REQUIRE_2FA)
+    if args.action == "pravidlo":
+        # Záchrana i bez hubu: `2fa pravidlo vypnout` pustí všechny jen heslem,
+        # `2fa pravidlo povinne --odklad 7` dá týden na nastavení.
+        if args.email in ("povinne", "vypnout"):
+            pravidlo.uloz(args.email == "povinne", args.odklad, "claude-hub-admin")
+        elif args.email:
+            raise ValueError("pravidlo [povinne|vypnout] [--odklad DNY]")
+        p = pravidlo.verejne()
+        print("2FA: " + ("povinné pro všechny" if p["povinne"] else "dobrovolné")
+              + (f', odklad {p["odklad_dni"]} dní' if p["povinne"] and p["odklad_dni"] else "")
+              + ("" if p["ulozene"] else " (výchozí, zatím neuložené)"))
+        bez = a.bez_2fa()
+        if p["povinne"] and bez:
+            print(f"bez ověření ({len(bez)}): " + ", ".join(r["email"] for r in bez))
+        return
+    a.pravidlo = pravidlo
     if args.action == "status":
         email = (args.email or "").strip().lower()
         rows = [r for r in a.list() if not email or r["email"] == email]
@@ -199,9 +218,15 @@ def cmd_2fa(a, args):
         w = max(len(r["email"]) for r in rows)
         for r in rows:
             st = a.twofa(r["id"])
+            do = a.dvafa_stav(r["id"])["odklad_do"]
             print(f'{r["email"]:<{w}}  ' + (
                 f'zapnuté, záložních kódů zbývá {st["recovery_left"]}' if st["enabled"]
-                else "nenastavené — nastaví si ho při příštím přihlášení"))
+                else ("nenastavené — odklad do " + time.strftime("%d. %m. %Y %H:%M", time.localtime(do))
+                      if do > time.time() else
+                      # Grace over: say so instead of printing a date in the past.
+                      "nenastavené — odklad vypršel " + time.strftime("%d. %m. %Y", time.localtime(do))
+                      + ", bez nastavení se nepřihlásí" if do
+                      else "nenastavené — nastaví si ho při příštím přihlášení")))
         return
     if not args.email:
         raise ValueError("Zadej e-mail účtu.")
@@ -720,6 +745,11 @@ def cmd_remove(a, args):
     whatsapp.forget_user(user["id"])
     mcp_sdilene.forget_user(user["id"])
     try:
+        from . import komunita           # co používal a sdílel kolegům
+        komunita.forget_user(user["id"])
+    except (OSError, ValueError):
+        pass
+    try:
         slozky.sync()                    # pryč i ze sdílených trezorů
     except (OSError, ValueError):
         pass
@@ -1201,9 +1231,12 @@ def build_parser():
     sd = sub.add_parser("sdilene", help="sdílené Obsidiany: kdo je založil a kdo v nich je")
     sd.set_defaults(func=cmd_sdilene)
 
-    tf = sub.add_parser("2fa", help="dvoufázové ověření: stav, nebo reset (ztracený telefon)")
-    tf.add_argument("action", choices=("status", "reset"))
-    tf.add_argument("email", nargs="?", default="", help="e-mail účtu (u status volitelný)")
+    tf = sub.add_parser("2fa", help="dvoufázové ověření: stav, reset (ztracený telefon), pravidlo serveru")
+    tf.add_argument("action", choices=("status", "reset", "pravidlo"))
+    tf.add_argument("email", nargs="?", default="",
+                    help="e-mail účtu (u status volitelný); u pravidlo: povinne | vypnout")
+    tf.add_argument("--odklad", type=int, default=0,
+                    help="u pravidlo povinne: kolik dní (0–30) ho jde odložit")
     tf.set_defaults(func=cmd_2fa)
 
     zk = sub.add_parser("zamky", help="zablokovaná přihlášení po špatných pokusech: výpis, odemknutí")

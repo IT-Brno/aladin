@@ -279,13 +279,24 @@ function setTheme(dark, remember) {
     try { localStorage.setItem('hub-theme', dark ? 'dark' : 'light'); } catch (_) { /* nic */ }
     // Téma si pamatuje i hub (hub-config): paměť prohlížeče se na počítači
     // ztratí s každým novým portem hubu a appka z plochy má vlastní.
-    api('config', {theme: dark ? 'dark' : 'light'}).catch(() => {});
+    // Telefon s vlastním vzhledem si ho ukládá do svého profilu (synchronizace.js).
+    if (!(window.HubSynchronizace && HubSynchronizace.ulozRezim(dark ? 'dark' : 'light')))
+      api('config', {theme: dark ? 'dark' : 'light'}).catch(() => {});
   }
   applyTheme();
 }
 
 /* Téma uložené v hubu má přednost před pamětí prohlížeče. */
 function themeFromState() {
+  // Telefon s vlastním vzhledem (Nastavení → Vzhled, synchronizace.js): režim
+  // z profilu telefonu, '' = podle systému. Téma počítače (`theme`) se nemění.
+  const tel = window.HubSynchronizace ? HubSynchronizace.rezim(STATE) : null;
+  if (tel !== null) {
+    const dark = tel ? tel === 'dark' : !window.matchMedia('(prefers-color-scheme: light)').matches;
+    try { if (tel) localStorage.setItem('hub-theme', tel); else localStorage.removeItem('hub-theme'); } catch (_) { /* nic */ }
+    if (dark !== DARK) { DARK = dark; applyTheme(); }
+    return;
+  }
   const t = STATE && STATE.config && STATE.config.theme;
   if (t !== 'dark' && t !== 'light') {
     // Hub téma ještě nezná, prohlížeč ano (volba z doby před touhle verzí):
@@ -492,7 +503,7 @@ function editProject(p) {
         <div class="set-title" style="margin-top:16px">Briefing</div>
         <div class="set-note">Napiš vlastními slovy, o co v projektu jde — stack,
           hosting, klient, na co si dát pozor. Uloží se do
-          <code>CLAUDE.md</code> projektu, takže to Claude Code přečte sám,
+          <code>CLAUDE.md</code> projektu, takže to Aladin přečte sám,
           jakmile projekt otevřeš.</div>
         <textarea class="ed-brief" rows="8"
           placeholder="Např.: E-shop na vlastním PHP, Wedos hosting, deploy přes FTP…"></textarea>
@@ -2394,6 +2405,15 @@ function renderChats() {
     });
     item.classList.toggle('gone', !c.exists);
     item.dataset.id = c.id;
+    // Chat s vlastním agentem (postavy.js): jeho ikona a barva místo běžného avataru.
+    const ag = window.HubPostavy && HubPostavy.proChat(c.id);
+    if (ag) {
+      const av = item.querySelector('.chat-av');
+      av.classList.add('chat-av-agent');
+      av.textContent = ag.ikona || '🤖';
+      av.style.setProperty('--druh', ag.barva || 'var(--accent)');
+      av.title = 'Agent ' + ag.nazev;
+    }
     // Chat, ve kterém zrovna jsem: stejné podsvícení jako pod myší (jako na claude.ai).
     item.classList.toggle('aktivni', !!ACTIVE && tabPatriChatu(ACTIVE, c));
     const znak = zrcadloZnak(c);
@@ -2899,13 +2919,17 @@ function syncActionbar(tab) {
 /* Jen viditelnost, nic nenačítá — tohle volá i `clockify-drawn`, takže kdyby
    sáhlo zpátky na panel(), točilo by se to pořád dokola. */
 function showActionbar(tab) {
+  // Sekce, které si člověk v panelu schoval (Upravit, pravy-panel.js), se nepočítají.
+  const PP = window.HubPravyPanel;
+  const vidi = (k) => !PP || PP.ukazuje(k);
   const prehled = renderPrehled(tab);
-  const acts = showsActions(tab);
+  const acts = showsActions(tab) && vidi('akce');
   $('actions').hidden = !acts;
-  $('actionbar').querySelector('.barlabel').hidden = !acts;
-  const clock = !$('clockify').hidden;
+  $('actions-label').hidden = !acts;
+  const clock = !$('clockify').hidden && vidi('stopky');
   $('clockify-label').hidden = !clock;
-  $('actionbar').hidden = !(acts || clock || prehled);
+  const plg = !!(PP && PP.pluginyMajiObsah());
+  $('actionbar').hidden = !(acts || clock || prehled || plg);
 }
 
 let dulFiltr = '';                       // barva, podle které se poznámky v Průběhu filtrují
@@ -3854,7 +3878,8 @@ function prehledStabilne(tab, box) {
 function renderPrehled(tab) {
   const box = $('prehled');
   if (!box) return false;
-  const neco = prehledStabilne(tab, box);
+  // Schovaný Průběh (Upravit panel vpravo, pravy-panel.js) panel nerozšiřuje.
+  const neco = (!window.HubPravyPanel || HubPravyPanel.ukazuje('prehled')) && prehledStabilne(tab, box);
   box.hidden = !neco;
   document.body.classList.toggle('ma-prehled', neco);
   return neco;
@@ -3883,24 +3908,28 @@ document.addEventListener('clockify-drawn', () => showActionbar(ACTIVE));
 function renderActions() {
   const box = $('actions');
   box.textContent = '';
+  let list = [];
   for (const a of ACTIONS) {
     if (a.dev && !devMode()) continue;
     if (!STATE.skills.includes(a.skill)) continue;  // never offer "Unknown command"
-    const el = document.createElement('button');
-    el.className = 'barbtn';
-    el.innerHTML = icon(a.icon) + '<span></span>';
-    el.querySelector('span').textContent = a.label;
-    el.onclick = () => runSlash(a.cmd);
-    box.appendChild(el);
+    list.push({id: 'skill:' + a.skill, label: a.label, icon: a.icon, run: () => runSlash(a.cmd)});
   }
   // Tlačítka pluginů appky (pluginy.js, api.akce).
   for (const a of (window.HubPluginy ? HubPluginy.akce() : [])) {
+    list.push({id: 'plugin:' + a.id + ':' + a.label, label: a.label, icon: 'i-plus', cls: 'plg-akce',
+               title: a.title || ('Plugin ' + a.id),
+               run: () => { try { a.run(); } catch (err) { toast('Plugin ' + a.id + ': ' + err.message); } }});
+  }
+  // Pořadí, schované a vlastní akce (Upravit panel vpravo, pravy-panel.js).
+  if (window.HubPravyPanel) list = HubPravyPanel.akce(list);
+  for (const a of list) {
     const el = document.createElement('button');
-    el.className = 'barbtn plg-akce';
-    el.innerHTML = icon('i-plus') + '<span></span>';
+    el.className = 'barbtn' + (a.cls ? ' ' + a.cls : '');
+    el.innerHTML = icon(a.icon || 'i-bolt') + '<span></span>';
     el.querySelector('span').textContent = a.label;
-    el.title = a.title || ('Plugin ' + a.id);
-    el.onclick = () => { try { a.run(); } catch (err) { toast('Plugin ' + a.id + ': ' + err.message); } };
+    if (a.title) el.title = a.title;
+    el.dataset.akce = a.id;
+    el.onclick = a.run;
     box.appendChild(el);
   }
   showActionbar(ACTIVE);
@@ -4562,6 +4591,9 @@ const UVOD_VETY = {
 };
 let uvodVeta = {part: '', text: ''};
 function vetaUvodu(part) {
+  // Vlastní věta z Nastavení → Osobní (prizpusobit.js) má přednost před náhodnou.
+  const vlastni = window.HubPrizpusobit && HubPrizpusobit.veta();
+  if (vlastni) return vlastni;
   if (uvodVeta.part !== part) {
     const moznosti = [...UVOD_VETY.vse, ...(UVOD_VETY[part] || [])];
     uvodVeta = {part, text: moznosti[Math.floor(Math.random() * moznosti.length)]};
@@ -4744,7 +4776,18 @@ function welcomeBar() {
   $('welcome-prompt-mode').onclick = welcomeModeMenu;
   $('welcome-prompt-slash').onclick = welcomeSlashMenu;
   // „+“ je jen na přílohy; model a ostatní volby jsou pod čipem s modelem (na telefonu při psaní).
-  $('welcome-prompt-plus').onclick = (ev) => { ev.preventDefault(); picker.click(); };
+  // Soubory v kontextu (kontext.js): jen cesty, přenesou se do nového chatu.
+  $('welcome-prompt-plus').onclick = (ev) => {
+    ev.preventDefault();
+    if (!window.HubKontext || !window.HubSheet) { picker.click(); return; }
+    HubSheet.open('', [
+      {icon: 'i-image', label: 'Nahrát přílohu', desc: 'Fotka nebo soubor z tohohle zařízení (pošle se kopie)',
+       run: () => picker.click()},
+      {icon: 'i-folder', label: 'Přidat ke kontextu…',
+       desc: 'Soubory a složky z disku — Claude dostane jen cestu a přečte si je sám',
+       run: () => HubKontext.otevriUvod()},
+    ], $('welcome-prompt-plus'));
+  };
   $('welcome-prompt-model').onclick = welcomeModelMenu;
   // Možnosti: kde chat poběží, model, příkazy, režim — vše v jedné nabídce (PC i telefon).
   $('welcome-prompt-opts').onclick = (ev) => {
@@ -4795,6 +4838,15 @@ function welcomeSend() {
   const text = String(input.value || '').trim();
   const prilohy = WELCOME.atts.slice();
   if (!text && !prilohy.length) return;
+  // „@Agent zpráva“ (postavy.js): nový chat rovnou s tím agentem (ve firmě chat firmy, novyChatSAgentem).
+  const zm = window.HubPostavy && HubPostavy.najdiZminku(text);
+  if (zm) {
+    input.value = '';
+    WELCOME.atts = [];
+    welcomeRenderAtts();
+    novyChatSAgentem(zm.agent, zm.zbytek, prilohy, WELCOME.rezim);
+    return;
+  }
   const id = welcomeAgentId();
   const model = lsGet('hub.auto:' + id) === '0' ? (lsGet('hub.model:' + id) || '') : '';
   const tab = newChatHere('', {model});
@@ -4859,6 +4911,7 @@ function renderWelcome() {
   renderWelcomeFirmy();
   renderWelcomeStats();
   HubStats.planNaUvodu(hubIO(), $('welcome-usage'));
+  if (window.HubTipy) HubTipy.naUvodu();       // jeden tip, jak Aladina používat líp (tipy.js)
   renderWelcomeUpdate();
 
   const facts = [];
@@ -5308,7 +5361,9 @@ async function reload() {
   renderNewTabButtons();
   applyProstor();
   for (const t of TABS) paintAgent(t);
-  applyMotiv(STATE.motiv);           // motiv (barvy + CSS) a s ním applyTheme
+  // Motiv (barvy + CSS) a s ním applyTheme; telefon s vlastním vzhledem má svůj (synchronizace.js).
+  applyMotiv(window.HubSynchronizace ? HubSynchronizace.motiv(STATE) : STATE.motiv);
+  if (window.HubSynchronizace) HubSynchronizace.init(hubIO());   // profil zařízení a nastavení na serveru
   HubVerxee.apply(STATE);            // Nahlásit chybu / Podat návrh, jen s klíčem
   if (window.HubUpozorneni) HubUpozorneni.init({toast, focusTab: (id) => focusTab(id),
                                                  aktivni: () => (ACTIVE ? ACTIVE.id : '')});
@@ -5369,15 +5424,19 @@ function newAgentMenu(ev) {
 /* ── tabs ─────────────────────────────────────────────────────────────────── */
 // Běží obnova tabů po restartu: tab bez konverzace tu není nový chat, ale starý.
 let OBNOVA_TABU = false;
-function openTab({kind, path, title, agent, model, mode, resume, fork, vault, prompt, spici, background}) {
+function openTab({kind, path, title, agent, model, mode, resume, fork, vault, prompt, spici, background, postava}) {
   // Nový chat (bez konverzace, mimo obnovu) začíná vždy prázdný — viz konceptKlice.
   // `background`: obnova po restartu — tab se nepřepne a vykreslí se až při otevření.
   const tab = createTab({kind, path, title, agent, model, mode, resume, vault,
                          novy: !resume && !OBNOVA_TABU, background: !!background});
   const dims = measure(tab);
+  // Soubory v kontextu vybrané na úvodu (kontext.js) jdou s prvním novým chatem.
+  const kontext = window.HubKontext && kind === 'project' && !resume && (!agent || agent === 'claude')
+    ? HubKontext.vezmiUvod() : [];
   send({t: 'open', ref: tab.ref, kind, path, title, agent: agent || '',
         model: model || '', resume: resume || '', fork: !!fork,
-        vault: vault || '', prompt: prompt || '', spici: !!spici, cols: dims.cols, rows: dims.rows});
+        vault: vault || '', prompt: prompt || '', spici: !!spici, postava: postava || '',
+        kontext, cols: dims.cols, rows: dims.rows});
   return tab;
 }
 
@@ -5984,6 +6043,9 @@ function showProjekty(on) {
   if (!page) return;
   page.hidden = !on;
   $('nav-projekty').classList.toggle('on', !!on);
+  // Stránka Agentů (postavy.js) se zavírá spolu s Projekty: otevřený tab ji schová.
+  if (window.HubPostavy) HubPostavy.skryj();
+  $('nav-agenti').classList.remove('on');
   if (!on) return;
   if (ACTIVE) activate(null);        // taby běží dál, jen se na ně nekouká
   page.hidden = false;
@@ -5992,6 +6054,56 @@ function showProjekty(on) {
   renderProjekty();
   if (window.HubMobile) HubMobile.closeDrawer();
   if (!document.body.classList.contains('is-touch')) $('pp-q').focus();
+}
+
+/* ── Agenti (postavy.js, hub/postavy.py) ───────────────────────────────────
+   Stránka jako Projekty; chat s agentem je běžný tab s Claudem, jen s pokyny agenta. */
+function postavyIO() {
+  return {
+    api, toast, confirm: askConfirm, escapeHtml, kdy, showMenu,
+    chaty: () => CHATS,
+    otevritChat: (c) => openChat(c),
+    projekty: () => (STATE && STATE.projects) || [],
+    novyChat: novyChatSAgentem,
+    // Název firmy, když je okno ve firemním prostoru (chat s agentem se pak otevře ve firmě).
+    firma: () => { const f = prostorFirma(); return f ? f.nazev : ''; },
+    // Po smazání agenta zmizí jeho ikona ze seznamu chatů hned.
+    poZmene: () => renderChatsSoon(),
+  };
+}
+function showAgenti(pohled) {
+  if (!window.HubPostavy) return;
+  if (ACTIVE) activate(null);
+  showProjekty(false);
+  $('welcome').hidden = true;
+  $('nav-agenti').classList.add('on');
+  HubPostavy.ukaz(postavyIO(), pohled);
+  if (window.HubMobile) HubMobile.closeDrawer();
+}
+window.hubAgenti = showAgenti;
+
+/* Nový chat s agentem: složka a model od agenta (server, Hub.open), první zpráva
+   jako z úvodního pole. Bez textu jen otevřený chat, ať člověk napíše sám. */
+function novyChatSAgentem(a, text, prilohy, rezim) {
+  const title = (a.ikona ? a.ikona + ' ' : '') + a.nazev;
+  // Ve firmě chat firmy (její složka a trezor); agent tam jde bez osobní paměti a podkladů (Hub.open).
+  const f = prostorFirma();
+  const tab = f
+    ? openTab({kind: 'project', path: firmaPrace(f.zkratka, '', ''), title: title + ' · ' + f.nazev,
+               agent: 'claude', vault: firmaVaultId(f), postava: a.id})
+    : openTab({kind: 'project', path: a.slozka || STATE.home, title, agent: 'claude', postava: a.id});
+  if (tab && (text || (prilohy && prilohy.length))) prvniZprava(tab, text, prilohy || [], rezim || '');
+  return tab;
+}
+function prvniZprava(tab, text, prilohy, rezim) {
+  let tries = 0;
+  const t = setInterval(() => {
+    if (++tries > 60 || !TABS.includes(tab)) return clearInterval(t);
+    const c = tab.composer;
+    if (!c) return;
+    const hotovo = c.odeslat ? c.odeslat(text, prilohy, rezim) : (c.run && c.run(text + '\r'));
+    if (hotovo) clearInterval(t);
+  }, 250);
 }
 
 /* ── Klienti: Projekty ve firmě ────────────────────────────────────────────
@@ -6690,6 +6802,11 @@ function topbarMenu(btn, opts) {
   if (!zeSupliku && ACTIVE && ACTIVE.cteni && ACTIVE.cteni.prehled) {
     items.push({icon: 'i-status', label: 'Průběh', color: 'var(--accent)', run: () => openPrehled(ACTIVE)});
   }
+  // Tabule chatu (tabule.js): kreslení pro Aladina + co právě dělá.
+  if (!zeSupliku && ACTIVE && ACTIVE.cteni && window.HubTabule) {
+    const tab = ACTIVE;
+    items.push({icon: 'i-image', label: 'Tabule', color: 'var(--accent)', run: () => HubTabule.otevri(tab)});
+  }
   // Sdílení chatu: na telefonu není lišta s tlačítkem, tak je to tady.
   if (!zeSupliku && (onServer() || naPcSeServerem()) && ACTIVE && (ACTIVE.chat || ACTIVE.resume) && ACTIVE.kind !== 'shell') {
     const rel = relaceTabu(ACTIVE);
@@ -6701,6 +6818,8 @@ function topbarMenu(btn, opts) {
      (a Průběh a Sdílení patří ⋯ nahoře u chatu) — nic se v nabídkách neopakuje. */
   if (!zeSupliku) items.push({icon: 'i-folder', label: ($('nav-projekty').textContent || '').trim() || 'Projekty',
               run: () => showProjekty(true)});
+  // Vlastní agenti (postavy.js) — v panelu jen v motivu Claude, tady pro všechny vzhledy.
+  if (!zeSupliku && window.HubPostavy) items.push({icon: 'i-agent', label: 'Agenti', run: () => showAgenti()});
   // Poznámky jen v Obsidianu (přepínač osobní / firemní je uvnitř).
   const mem = STATE.memory || {};
   if (!zeSupliku && (mem.enabled || hasFirma())) {
@@ -6853,6 +6972,7 @@ function handle(msg) {
     setTimeout(() => { try { window.close(); } catch (_) { /* nic */ } }, 1500);
     return;
   }
+  if (msg.t === 'br-akce' && window.HubTabule) HubTabule.naAkce(msg);   // kliky Clauda na tabuli
   if (msg.t && msg.t.startsWith('br-')) { if (window.HubProhlizec) HubProhlizec.naZpravu(msg); return; }
   if (msg.t === 'out') {
     const tab = TABS.find(t => t.id === msg.id);
@@ -6897,6 +7017,7 @@ function handle(msg) {
       if (tab === ACTIVE) document.dispatchEvent(new CustomEvent('hub-tab', {detail: {id: tab.id, title: tab.title, path: tab.path || ''}}));
       tab.bypass = !!msg.bypass;
       tab.chat = msg.chat || tab.chat || '';
+      if (msg.postava && tab.chat && window.HubPostavy) { HubPostavy.znamyChat(tab.chat, msg.postava); renderChatsSoon(); }
       tab.misto = msg.misto || null;
       tab.mistoPevne = !!msg.misto_pevne;
       prekresliMisto(tab);
@@ -6924,7 +7045,11 @@ function handle(msg) {
       zapamatujZavreny(tab);
       tab.el.classList.add('exited');
       // Ve čtení terminál není vidět — bez hlášky by jen přestalo přibývat.
-      if (tab.cteni) tab.cteni.upozorni('Claude Code v tomhle tabu skončil. Konverzaci otevřeš znovu v seznamu Konverzace.');
+      if (tab.cteni) {
+        const kdo = (tab.agent || STATE.default_agent) === 'claude' ? 'Aladin'
+          : ((agentById(tab.agent || STATE.default_agent) || {}).label || 'Agent');
+        tab.cteni.upozorni(kdo + ' v tomhle tabu skončil. Konverzaci otevřeš znovu v seznamu chatů.');
+      }
     }
   } else if (msg.t === 'tab-uspany') {
     const tab = TABS.find(t => t.id === msg.id);
@@ -6936,6 +7061,8 @@ function handle(msg) {
       ? 'Prostoru došla paměť (' + msg.pouzito + ' z ' + msg.strop + ' MB), server ukončil proces. Zavři nepotřebné taby.'
       : 'Prostor je skoro na stropu paměti (' + msg.pouzito + ' z ' + msg.strop + ' MB). Zavři nepotřebné taby a testy.');
   } else if (msg.t === 'tab-opened') {
+    // Plán agenta (hub/naplanovane.py) i tab z jiného okna: chat patří agentovi.
+    if (msg.postava && msg.chat && window.HubPostavy) { HubPostavy.znamyChat(msg.chat, msg.postava); renderChatsSoon(); }
     // Tab z jiného okna téhož hubu (appka i prohlížeč naráz). Přidá se na
     // pozadí — přepnout na něj by tomu, kdo tu zrovna pracuje, sebralo tab.
     if (!TABS.some(t => t.id === msg.id)) {
@@ -7342,7 +7469,12 @@ function hubIO() {
     open: openLink,
     pickFolder,
     reload,
-    refreshState: async () => { STATE = await api('state'); markAdvanced(); renderBranding(); applyMotiv(STATE.motiv); HubVerxee.apply(STATE); syncPanelNav(); },
+    refreshState: async () => {
+      STATE = await api('state'); markAdvanced(); renderBranding();
+      applyMotiv(window.HubSynchronizace ? HubSynchronizace.motiv(STATE) : STATE.motiv);
+      themeFromState();          // režim se mohl změnit synchronizací (synchronizace.js)
+      HubVerxee.apply(STATE); syncPanelNav();
+    },
     // Motiv přepnutý v Nastavení → Aladin Market → Motivy, bez obnovení okna.
     setMotiv: applyMotiv,
     openWizard: () => HubOnboarding.open({...hubIO(), state: STATE}),
@@ -7600,8 +7732,14 @@ async function main() {
   $('btn-chats-vyber').onclick = () => { if (vyberRezim) vyberKonec(); else vyberZapni(); };
   for (const b of document.querySelectorAll('#chats-vyber [data-akce]')) b.onclick = () => vyberAkce(b.dataset.akce);
   $('nav-hledat').onclick = () => { closeDrawer(); if (window.HubHledani) HubHledani.otevri(); };
-  $('nav-customize').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'panel'});
-  $('nav-naplanovane').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'naplanovane'});
+  // Přizpůsobit → první sekce skupiny Přizpůsobit (Osobní: o mně, úvod; prizpusobit.js).
+  $('nav-customize').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'osobni'});
+  $('nav-agenti').onclick = () => showAgenti();
+  if (window.HubPostavy) {
+    // Po načtení agentů se seznam chatů překreslí s jejich ikonami.
+    HubPostavy.init(postavyIO()).then(() => renderChatsSoon());
+    HubPostavy.pripojNapovedu($('welcome-prompt-input'));
+  }
   $('nav-terminal').onclick = () => openTab({kind: 'shell', path: '', title: 'Terminál'});
   $('welcome-prompt-input').addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !(window.HubIME && !window.HubIME.enterOdesle(ev))) {
@@ -7656,6 +7794,15 @@ async function main() {
     ev.returnValue = '';             // vyžadují starší prohlížeče
   });
 
+  // Panel vpravo: pořadí sekcí, schované a vlastní rychlé akce (pravy-panel.js).
+  if (window.HubPravyPanel) {
+    HubPravyPanel.start({
+      api, toast, renderActions, openUrl: openLink, novyChat: novyChatSAgentem,
+      showActionbar: () => showActionbar(ACTIVE),
+      runSlash: (cmd) => (ACTIVE && ACTIVE.id ? runSlash(cmd) : toast('Nejdřív otevři chat.')),
+    });
+  }
+
   // Pluginy appky (pluginy.js, hub/pluginy.py) — zapnuté se načtou teď.
   if (window.HubPluginy) {
     HubPluginy.start({
@@ -7666,6 +7813,10 @@ async function main() {
         return ACTIVE.composer.run(text + '\r');
       },
     });
+  }
+  if (window.HubTabule) {
+    HubTabule.install({toast, aktivni: () => (ACTIVE && ACTIVE.cteni ? ACTIVE : null),
+                       posli: (tab, text) => !!(tab && tab.composer && tab.composer.run(text + '\r'))});
   }
   if (window.HubProhlizec) {
     HubProhlizec.install({send, copy: (t) => copyText(t),

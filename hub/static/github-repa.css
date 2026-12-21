@@ -1,0 +1,42 @@
+/* GitHub jen do vybraných repozitářů (github-repa.js). */
+.ghr-panel { align-self: stretch; gap: 10px; }
+.ghr-panel .set-note { margin-bottom: 0; }
+.ghr-telo, .ghr-vyber, .ghr-sdileni { align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+.ghr-telo[hidden], .ghr-vyber[hidden], .ghr-token[hidden] { display: none; }
+.ghr-horni { display: flex; align-items: center; gap: 10px; }
+.ghr-hledat.set-input, .ghr-rucne .set-input, .ghr-token-in.set-input { width: auto; padding: 7px 10px; }
+.ghr-hledat { flex: 1; min-width: 0; }
+.ghr-pocet { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.ghr-seznam {
+  max-height: 300px; overflow-y: auto; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--bg);
+}
+.ghr-seznam > .set-dim, .ghr-seznam > .set-warn { padding: 10px 12px; }
+.ghr-radek {
+  display: flex; align-items: center; gap: 10px; padding: 7px 12px; cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+.ghr-radek:last-child { border-bottom: 0; }
+.ghr-radek:hover { background: var(--card-hover); }
+.ghr-radek input[type="checkbox"] { accent-color: var(--accent); flex: none; }
+.ghr-radek > .ghr-jmeno { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ghr-radek > .ghr-jmeno > span { color: var(--fg-bright); font-size: 13px; overflow-wrap: anywhere; }
+.ghr-radek > .ghr-jmeno > small { color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ghr-radek > .ghr-pravo.set-input { flex: none; font-size: 12px; width: auto; min-width: 8.5rem; }
+.ghr-pravo:disabled { opacity: .45; }
+.ghr-rucne { display: flex; gap: 8px; }
+.ghr-rucne input { flex: 1; min-width: 0; }
+.ghr-token { align-self: stretch; display: flex; flex-direction: column; gap: 8px; }
+.ghr-kroky { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ghr-token-in { flex: 1; min-width: 180px; }
+.ghr-ok { font-size: 12.5px; }
+.ghr-stitek { color: var(--accent); }
+.ghr-slot:empty { display: none; }
+.ps-gh-repa { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 10px; }
+.ps-gh-repa > small { color: var(--dim); }
+.ghr-agent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ghr-agent .ghr-slot { flex-basis: 100%; }
+@media (max-width: 640px) {
+  .ghr-radek { flex-wrap: wrap; }
+  .ghr-pravo { margin-left: 26px; }
+}

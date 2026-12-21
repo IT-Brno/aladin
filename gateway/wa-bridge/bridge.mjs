@@ -9,8 +9,11 @@
 // Gateway API (POST /gw/whatsapp/bridge, header X-WA-Token):
 //   {op:"seznam"}                          -> {firmy:[{firma, telefon}]}
 //   {op:"stav", firma, pripojeno, qr, jid} -> {ok}
-//   {op:"udalost", firma, udalost}         -> {odpovedi:[{komu,text,citovat,oznacit}], opustit}
+//   {op:"udalost", firma, udalost}         -> {odpovedi:[{komu,text,citovat,citovat_id,oznacit}],
+//                                              reakce:[{komu,id,emoji}], smazat:[{komu,id}], opustit}
 //   (a group event carries `clenove`: phone numbers of its members, so the gateway knows who reads along)
+//   `citovat_id` quotes that earlier message (swipe-reply), `citovat` the incoming one; `reakce` puts an
+//   emoji on a message (empty `id` = the incoming one). Messages are found in a short memory-only cache.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -20,12 +23,16 @@ import pino from 'pino'
 import QRCode from 'qrcode'
 import makeWASocket, {
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
   useMultiFileAuthState,
 } from 'baileys'
 
-import { buildEvent, chunk, digitsOf, membersOf, reactionEvent, rememberNames, senderPhone, textOf, withMentions } from './lib.mjs'
+import {
+  buildEvent, chunk, digitsOf, membersOf, quoteFor, reactionEvent, reactionKey, rememberMessage, rememberNames,
+  senderPhone, validEmoji, withMentions,
+} from './lib.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const GATEWAY = process.env.WA_GATEWAY_URL || 'http://127.0.0.1:8800'
@@ -68,11 +75,17 @@ async function pushState(slug, s) {
   }
 }
 
+// Sends a message and remembers it, so people's reactions and replies to it are recognised.
+async function send(s, jid, content, opts = {}) {
+  const sent = await s.sock.sendMessage(jid, content, opts)
+  if (sent) rememberMessage(seen, sent)
+  return sent
+}
+
 async function deliver(slug, s, replies, incoming) {
-  const sock = s.sock
   for (const r of replies) {
     if (r.anketa) { // WhatsApp poll: the people vote right in the chat
-      await sock.sendMessage(r.komu, { poll: { name: r.anketa.otazka, values: r.anketa.moznosti,
+      await send(s, r.komu, { poll: { name: r.anketa.otazka, values: r.anketa.moznosti,
         selectableCount: r.anketa.vice ? 0 : 1 } }).catch((e) => log('anketa', e.message))
       continue
     }
@@ -82,11 +95,21 @@ async function deliver(slug, s, replies, incoming) {
       const members = r.komu.endsWith('@g.us') ? (await groupInfo(slug, s, r.komu)).members : []
       ;({ text, mentions } = withMentions(text, r.oznacit, members))
     }
+    const quoted = quoteFor(r, seen, incoming) // swipe-reply to that message
     const parts = chunk(text)
     for (let i = 0; i < parts.length; i++) {
-      const opts = i === 0 && r.citovat && incoming ? { quoted: incoming } : {}
-      await sock.sendMessage(r.komu, i === 0 && mentions.length ? { text: parts[i], mentions } : { text: parts[i] }, opts)
+      const opts = i === 0 && quoted ? { quoted } : {}
+      await send(s, r.komu, i === 0 && mentions.length ? { text: parts[i], mentions } : { text: parts[i] }, opts)
     }
+  }
+}
+
+// 👍 / ❤️ … on a message instead of (or next to) a text answer.
+async function react(slug, s, list, incoming) {
+  for (const r of list || []) {
+    const key = validEmoji(r.emoji) && reactionKey(String(r.id || ''), r.komu, seen, incoming)
+    if (!key) { log(`[${slug}] reakci nemám na co dát`); continue }
+    await s.sock.sendMessage(r.komu, { react: { text: r.emoji, key } }).catch((e) => log('reakce', e.message))
   }
 }
 
@@ -107,14 +130,26 @@ async function groupInfo(slug, s, jid) {
 
 const groupName = async (slug, s, jid) => (await groupInfo(slug, s, jid)).name
 
-// id -> {od, text} of recent group messages, so a reaction can say what it was about (memory only).
+// id -> {od, text, mine, chat, msg} of recent messages (groups and private chats, the bot's own too):
+// a reaction can say what it was about, and the bot can quote or react to them by id (memory only).
 const seen = new Map()
-const SEEN_MAX = 3000
-function remember(m) {
-  const id = m.key?.id, text = textOf(m)
-  if (!id || !text || !m.key.remoteJid?.endsWith('@g.us')) return
-  seen.set(id, { od: m.key.fromMe ? 'Asistent' : (m.pushName || ''), text })
-  if (seen.size > SEEN_MAX) seen.delete(seen.keys().next().value)
+const reacted = new Map() // "chat|message id|who" -> emoji, so a taken-back reaction says which one
+
+// Attachments travel to the gateway as base64 (loopback). Only what may be answered is downloaded:
+// every private message, in a group only when the bot is tagged, named or replied to. Bigger than the cap: just flagged.
+const PRILOHA_MAX = Number(process.env.WA_PRILOHA_MAX_MB || 25) * 1024 * 1024
+async function fetchMedia(slug, s, m, ev) {
+  const nahlas = ev.typ === 'dm' || ev.oznacen || ev.odpoved_botovi || ev.zminen
+  if (!nahlas) { delete ev.priloha; if (!ev.text) ev.text = ''; ev.bez_prilohy = true; return }
+  if (ev.priloha.velikost > PRILOHA_MAX) { ev.priloha.prilis_velka = true; return }
+  try {
+    const buf = await downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.sock.updateMediaMessage })
+    if (buf.length > PRILOHA_MAX) { ev.priloha.prilis_velka = true; return }
+    ev.priloha.data = buf.toString('base64')
+  } catch (e) {
+    log(`[${slug}] příloha se nestáhla: ${e.message}`)
+    ev.priloha.chyba = true
+  }
 }
 
 const names = new Map() // digits of a participant id -> push name (memory only)
@@ -122,18 +157,28 @@ const names = new Map() // digits of a participant id -> push name (memory only)
 async function onMessage(slug, s, m) {
   if (Number(m.messageTimestamp) < BOOTED_AT - 60) return // backlog replayed on connect
   rememberNames(m, names)
-  remember(m)
-  const reakce = reactionEvent(m, seen, names)
+  rememberMessage(seen, m)
+  const reakce = reactionEvent(m, seen, names, s.botIds, reacted)
   if (reakce) {
-    const g = await groupInfo(slug, s, reakce.skupina)
-    Object.assign(reakce, { skupina_nazev: g.name, clenove: g.members.map((p) => p.tel).filter(Boolean) })
-    await gateway({ op: 'udalost', firma: slug, udalost: reakce }).catch((e) => log(`[${slug}] reakce: ${e.message}`))
+    if (reakce.skupina) {
+      const g = await groupInfo(slug, s, reakce.skupina)
+      Object.assign(reakce, { skupina_nazev: g.name, clenove: g.members.map((p) => p.tel).filter(Boolean) })
+    }
+    try {
+      // Usually just context for the gateway; a 👎 / ❓ on the bot's message may get a short answer.
+      const out = await gateway({ op: 'udalost', firma: slug, udalost: reakce })
+      if (out.odpovedi?.length) await deliver(slug, s, out.odpovedi, null)
+      await react(slug, s, out.reakce, null)
+    } catch (e) {
+      log(`[${slug}] reakce: ${e.message}`)
+    }
     return
   }
   if (m.message?.messageHistoryBundle) log(`[${slug}] přišla historie skupiny (messageHistoryBundle) — zatím se nečte`)
   const ev = buildEvent(m, s.botIds, names)
   if (!ev) return
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
+  if (ev.priloha) await fetchMedia(slug, s, m, ev)
   const typing = setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000)
   try {
     if (ev.skupina) {
@@ -142,10 +187,9 @@ async function onMessage(slug, s, m) {
       ev.clenove = g.members.map((p) => p.tel).filter(Boolean)
     }
     const out = await gateway({ op: 'udalost', firma: slug, udalost: ev })
-    if (out.odpovedi?.length) {
-      await s.sock.readMessages([m.key]).catch(() => {})
-      await deliver(slug, s, out.odpovedi, m)
-    }
+    if (out.odpovedi?.length || out.reakce?.length) await s.sock.readMessages([m.key]).catch(() => {})
+    await react(slug, s, out.reakce, m)
+    if (out.odpovedi?.length) await deliver(slug, s, out.odpovedi, m)
     for (const d of out.smazat || []) { // delete the bot's own message (people reply "smaž" to it)
       await s.sock.sendMessage(d.komu, { delete: { remoteJid: d.komu, fromMe: true, id: d.id } })
         .catch((e) => log('smazat', e.message))

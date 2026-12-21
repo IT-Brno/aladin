@@ -152,7 +152,10 @@ def op_click(args):
             raise UiError(f"Prvek „{row['name']}“ nejde kliknout přes přístupnost{(' (' + err + ')') if err else ''}; "
                           f"leží na obrazovce na {box[0] + box[2] // 2},{box[1] + box[3] // 2}.")
         raise UiError(f"Prvek „{row['name']}“ nejde kliknout přes přístupnost.")
-    return {"clicked": f"{row['role']} „{row['name']}“ v {row['app']}"}
+    out = {"clicked": f"{row['role']} „{row['name']}“ v {row['app']}"}
+    if row.get("box"):
+        out["box"] = list(row["box"])          # kam se klikalo — tabule na snímku ukáže značku
+    return out
 
 
 def op_type(args):

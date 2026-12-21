@@ -771,6 +771,10 @@
 
   function naZpravu(msg) {
     if (!root) {
+      // Prohlížeč neběží (odpověď na pasivní dotaz): spojení se nenavázalo. Bez
+      // tohohle zůstalo `otevrene` viset a okno otevřené později o prohlížeč
+      // nepožádalo — navždy „Připojuji prohlížeč…“ (prohlížeč se nespustil).
+      if (msg.t === 'br-nic') { otevrene = false; return; }
       // Pasivní sledování: okno ještě neexistuje, ale chat má karty → postaví se lišta.
       if (msg.t !== 'br-info') return;
       ohlasTaby(msg);
@@ -1044,7 +1048,9 @@
                 ceka.find((p) => vyber && p.tab === vyber) || ceka[0];
     if (ted) {
       if (stav !== 'okno' || ted.id !== msg.active) {
-        if (stav !== 'okno') { nastav('okno', true); samo = true; }
+        // `samo` musí platit dřív, než nastav() spočítá viditelnost — jinak okno
+        // u karty bez chatu (nebo z jiného chatu) zůstalo skryté až do další zprávy.
+        if (stav !== 'okno') { samo = true; nastav('okno', true); }
         if (ted.tab && ted.tab !== '?' && ted.tab !== vyber) vyberChat(ted.tab, ted.id);
         else if (ted.id !== msg.active) send({t: 'br', a: 'tab', id: ted.id});
       }

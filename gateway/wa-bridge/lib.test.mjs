@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  reactionEvent,
+  mediaOf,
+  reactionEvent, rememberMessage, validEmoji, reactionKey, quoteFor,
   membersOf, withMentions, zminkaJmena, buildEvent, chunk, phoneOf, senderPhone, stripMention } from './lib.mjs'
 
 const BOT = ['420111222333@s.whatsapp.net', '99887766@lid']
@@ -22,10 +23,10 @@ test('direct message becomes a dm event', () => {
   assert.deepEqual(buildEvent(m, BOT), { typ: 'dm', od: '420777123456', chat: m.key.remoteJid, text: 'ahoj', jmeno: 'Eva' })
 })
 
-test('own messages, status and empty text are dropped', () => {
+test('own messages, status and stickers are dropped', () => {
   assert.equal(buildEvent({ key: { remoteJid: 'a@s.whatsapp.net', fromMe: true }, message: { conversation: 'x' } }, BOT), null)
   assert.equal(buildEvent({ key: { remoteJid: 'status@broadcast' }, message: { conversation: 'x' } }, BOT), null)
-  assert.equal(buildEvent({ key: { remoteJid: 'a@s.whatsapp.net' }, message: { imageMessage: {} } }, BOT), null)
+  assert.equal(buildEvent({ key: { remoteJid: 'a@s.whatsapp.net' }, message: { stickerMessage: {} } }, BOT), null)
 })
 
 test('group mention and reply to the bot are detected, mention token stripped', () => {
@@ -120,8 +121,109 @@ test('a reaction in a group becomes an event that knows what it reacted to', () 
   assert.equal(ev.skupina, '1203@g.us')
   assert.deepEqual(ev.na, { od: 'Petr', text: 'sraz v pátek' })
   assert.equal(ev.od, '420777123456')
-  assert.equal(reactionEvent({ ...r, message: { reactionMessage: { key: { id: 'M1' }, text: '' } } }, seen), null)
-  assert.equal(reactionEvent({ ...r, key: { ...key, remoteJid: 'a@s.whatsapp.net' } }, seen), null)
+  assert.equal(ev.na_id, 'M1')
+  assert.equal(ev.na_botovo, false)                              // a stranger's message
   assert.equal(reactionEvent({ ...r, key: { ...key, fromMe: true } }, seen), null)
+  assert.equal(reactionEvent({ ...r, key: { ...key, remoteJid: 'status@broadcast' } }, seen), null)
+  assert.equal(reactionEvent({ key, message: { conversation: 'x' } }, seen), null)
   assert.equal(reactionEvent(r, new Map()).na, null)
+})
+
+test('a taken-back reaction is relayed with the emoji it had', () => {
+  const key = { remoteJid: '1203@g.us', participant: '420777123456@s.whatsapp.net', id: 'R1' }
+  const reacted = new Map()
+  const dej = (text) => reactionEvent({ key, message: { reactionMessage: { key: { id: 'M1' }, text } } }, new Map(), new Map(), BOT, reacted)
+  assert.equal(dej('❤️').zruseno, undefined)
+  const zpet = dej('')
+  assert.equal(zpet.zruseno, true)
+  assert.equal(zpet.emoji, '')
+  assert.equal(zpet.puvodni, '❤️')
+  assert.equal(dej('').puvodni, '')                               // nothing remembered any more
+})
+
+test('reaction in a private chat on the bot\'s own message', () => {
+  const seen = new Map()
+  rememberMessage(seen, { key: { remoteJid: '420777123456@s.whatsapp.net', id: 'B1', fromMe: true }, message: { conversation: 'Porada je v 10.' } })
+  const m = { key: { remoteJid: '420777123456@s.whatsapp.net', id: 'R2' }, pushName: 'Jan',
+    message: { reactionMessage: { key: { id: 'B1', fromMe: true }, text: '👍' } } }
+  const ev = reactionEvent(m, seen, new Map(), BOT)
+  assert.equal(ev.typ, 'dm')
+  assert.equal(ev.skupina, undefined)
+  assert.equal(ev.od, '420777123456')
+  assert.equal(ev.na_botovo, true)
+  assert.deepEqual(ev.na, { od: 'Asistent', text: 'Porada je v 10.' })
+  // the bot is recognised by its id in the reacted key even without the cache (lid group)
+  const g = { key: { remoteJid: '1203@g.us', participant: '420777000002@s.whatsapp.net', id: 'R3' },
+    message: { reactionMessage: { key: { id: 'X', participant: '99887766@lid' }, text: '😂' } } }
+  assert.equal(reactionEvent(g, new Map(), new Map(), BOT).na_botovo, true)
+})
+
+test('buildEvent carries the message id and swipe-replies, also in private chats', () => {
+  const dmKey = { remoteJid: '420777123456@s.whatsapp.net', id: 'Q1', fromMe: false }
+  const ev = buildEvent({ key: dmKey, message: { extendedTextMessage: { text: 'jo, to platí',
+    contextInfo: { stanzaId: 'B1', participant: BOT[0], quotedMessage: { conversation: 'Porada v 10?' } } } } }, BOT)
+  assert.equal(ev.id, 'Q1')
+  assert.deepEqual(ev.citovano, { od: '', text: 'Porada v 10?', id: 'B1', botovo: true })
+  assert.equal(ev.citovano_botovo, true)
+  // a quote of somebody else in a group is not addressed to the bot
+  const g = buildEvent({ key: { remoteJid: '1203@g.us', participant: '420777000002@s.whatsapp.net', id: 'Q2' },
+    message: { extendedTextMessage: { text: 'souhlas', contextInfo: { stanzaId: 'P1', participant: '420777000003@s.whatsapp.net',
+      quotedMessage: { conversation: 'jdeme v pátek' } } } } }, BOT, new Map([['420777000003', 'Petr']]))
+  assert.equal(g.odpoved_botovi, false)
+  assert.deepEqual(g.citovano, { od: 'Petr', text: 'jdeme v pátek', id: 'P1' })
+  assert.equal(g.citovano_botovo, undefined)
+})
+
+test('rememberMessage keeps the newest messages and skips reactions', () => {
+  const seen = new Map()
+  for (let i = 0; i < 5; i++) rememberMessage(seen, { key: { remoteJid: 'c@g.us', id: `M${i}` }, pushName: 'Eva', message: { conversation: `t${i}` } }, 3)
+  assert.deepEqual([...seen.keys()], ['M2', 'M3', 'M4'])
+  rememberMessage(seen, { key: { remoteJid: 'c@g.us', id: 'R' }, message: { reactionMessage: { text: '👍' } } }, 3)
+  assert.equal(seen.has('R'), false)
+  rememberMessage(seen, { key: { remoteJid: 'c@g.us', id: 'V' }, message: { audioMessage: { ptt: true } } }, 3)
+  assert.equal(seen.get('V').text, '[hlas]')
+  assert.equal(seen.get('V').msg.key.id, 'V')
+})
+
+test('validEmoji: one emoji only, never text', () => {
+  for (const e of ['👍', '❤️', '😂', '🙏🏻', '👨‍👩‍👧', '🇨🇿', '✅']) assert.equal(validEmoji(e), true, e)
+  for (const e of ['', 'ok', ':)', '👍 díky', '1', '<script>', 'x'.repeat(20), '—']) assert.equal(validEmoji(e), false, e)
+})
+
+test('reactionKey and quoteFor find the message by id, in the same chat only', () => {
+  const seen = new Map()
+  rememberMessage(seen, { key: { remoteJid: 'c@g.us', id: 'M1', participant: '420777000002@s.whatsapp.net' }, message: { conversation: 'sraz?' } })
+  const incoming = { key: { remoteJid: 'c@g.us', id: 'IN', participant: '420777000003@s.whatsapp.net' }, message: { conversation: 'díky' } }
+  assert.equal(reactionKey('', 'c@g.us', seen, incoming), incoming.key)
+  assert.equal(reactionKey('IN', 'c@g.us', seen, incoming), incoming.key)
+  assert.equal(reactionKey('M1', 'c@g.us', seen, incoming).id, 'M1')
+  assert.equal(reactionKey('M1', 'jina@g.us', seen, null), null)      // never across chats
+  assert.equal(reactionKey('NIC', 'c@g.us', seen, null), null)
+  assert.equal(quoteFor({ komu: 'c@g.us', citovat_id: 'M1' }, seen, incoming).key.id, 'M1')
+  assert.equal(quoteFor({ komu: 'c@g.us', citovat: true }, seen, incoming), incoming)
+  assert.equal(quoteFor({ komu: 'c@g.us', citovat: true, citovat_id: 'NIC' }, seen, incoming), incoming) // unknown id: the incoming one
+  assert.equal(quoteFor({ komu: 'c@g.us', citovat: false }, seen, incoming), null)
+  assert.equal(quoteFor({ komu: 'jina@g.us', citovat_id: 'M1' }, seen, null), null)
+  const reakce = { key: incoming.key, message: { reactionMessage: { text: '👎' } } }
+  assert.equal(quoteFor({ komu: 'c@g.us', citovat: true }, seen, reakce), null)  // a reaction is never quoted
+})
+
+test('mediaOf: voice note, video, picture, document', () => {
+  assert.deepEqual(mediaOf({ message: { audioMessage: { ptt: true, mimetype: 'audio/ogg; codecs=opus', seconds: 12, fileLength: '5000' } } }),
+    { typ: 'hlas', mime: 'audio/ogg; codecs=opus', nazev: '', velikost: 5000, sekundy: 12 })
+  assert.equal(mediaOf({ message: { audioMessage: { ptt: false } } }).typ, 'audio')
+  assert.equal(mediaOf({ message: { videoMessage: { mimetype: 'video/mp4', seconds: 3 } } }).typ, 'video')
+  assert.equal(mediaOf({ message: { imageMessage: { mimetype: 'image/jpeg' } } }).typ, 'obrazek')
+  const d = mediaOf({ message: { documentMessage: { fileName: 'nabidka.pdf', mimetype: 'application/pdf' } } })
+  assert.equal(d.typ, 'dokument'); assert.equal(d.nazev, 'nabidka.pdf')
+  assert.equal(mediaOf({ message: { conversation: 'ahoj' } }), null)
+})
+
+test('buildEvent: attachment without text is relayed, with a caption keeps it, a bare reaction is not', () => {
+  const key = { remoteJid: '420777@s.whatsapp.net', id: 'A1', fromMe: false }
+  const ev = buildEvent({ key, pushName: 'Eva', message: { audioMessage: { ptt: true, seconds: 5 } } }, ['999@s.whatsapp.net'])
+  assert.equal(ev.typ, 'dm'); assert.equal(ev.text, ''); assert.equal(ev.priloha.typ, 'hlas')
+  const cap = buildEvent({ key, message: { imageMessage: { caption: 'co je to?', mimetype: 'image/png' } } }, [])
+  assert.equal(cap.text, 'co je to?'); assert.equal(cap.priloha.typ, 'obrazek')
+  assert.equal(buildEvent({ key, message: { stickerMessage: {} } }, []), null)
 })

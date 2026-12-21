@@ -136,7 +136,7 @@ def fetch(token):
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             return {"ok": False, "druh": "vyprselo",
-                    "chyba": "Přihlášení vypršelo. Otevři Claude Code, obnoví se samo, a zkus to znovu."}
+                    "chyba": "Přihlášení vypršelo. Otevři v Aladinovi libovolný chat, obnoví se samo, a zkus to znovu."}
         # 403 (token bez scope user:profile) a ostatní: zkusit druhou cestu.
     except (OSError, ValueError):
         pass

@@ -33,10 +33,26 @@ export function textOf(m) {
   ).trim()
 }
 
+// Voice note, audio, video, picture or document in a message (what it is, not its bytes).
+// typ: hlas (voice note) | audio | video | obrazek | dokument
+export function mediaOf(m) {
+  const msg = m.message || {}
+  const a = msg.audioMessage
+  if (a) return { typ: a.ptt ? 'hlas' : 'audio', mime: a.mimetype || '', nazev: '', velikost: Number(a.fileLength || 0), sekundy: Number(a.seconds || 0) }
+  const v = msg.videoMessage
+  if (v) return { typ: 'video', mime: v.mimetype || '', nazev: '', velikost: Number(v.fileLength || 0), sekundy: Number(v.seconds || 0) }
+  const i = msg.imageMessage
+  if (i) return { typ: 'obrazek', mime: i.mimetype || '', nazev: '', velikost: Number(i.fileLength || 0), sekundy: 0 }
+  const d = msg.documentMessage || msg.documentWithCaptionMessage?.message?.documentMessage
+  if (d) return { typ: 'dokument', mime: d.mimetype || '', nazev: String(d.fileName || ''), velikost: Number(d.fileLength || 0), sekundy: 0 }
+  return null
+}
+
 function contextOf(m) {
   const msg = m.message || {}
   return (
     msg.extendedTextMessage?.contextInfo ||
+    msg.audioMessage?.contextInfo ||
     msg.imageMessage?.contextInfo ||
     msg.videoMessage?.contextInfo ||
     msg.documentMessage?.contextInfo ||
@@ -134,40 +150,108 @@ export function buildEvent(m, botIds, names = new Map()) {
   if (!chat || chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return null
   const isGroup = chat.endsWith('@g.us')
   let text = textOf(m)
-  if (!text) return null
+  const priloha = mediaOf(m)
+  if (!text && !priloha) return null
   const od = senderPhone(isGroup ? { ...m.key, remoteJid: '' } : m.key)
   const ev = { typ: isGroup ? 'skupina' : 'dm', od, chat, text, jmeno: m.pushName || '' }
+  if (m.key.id) ev.id = String(m.key.id) // lets the gateway quote it or react to it later
+  if (priloha) ev.priloha = priloha
   if (isGroup) {
     ev.skupina = chat
     Object.assign(ev, addressedToBot(m, botIds))
     ev.zminen = zminkaJmena(text)
     ev.text = stripMention(cleanMentions(text, m, botIds, names))
-    const q = quotedOf(m, names)
-    if (q) ev.citovano = q
   }
+  // Swipe-reply: which message this one answers (groups and private chats alike).
+  const q = quotedOf(m, names)
+  if (q) ev.citovano = q
   // Reply to one of the bot's own messages (the gateway may delete it on "smaž").
   const ctx = contextOf(m)
   if (ctx.stanzaId && ctx.participant && addressedToBot(m, botIds).odpoved_botovi) {
     ev.citovano_id = String(ctx.stanzaId)
     ev.citovano_botovo = true
+    if (ev.citovano) ev.citovano.botovo = true
   }
   return ev
 }
 
-// A reaction (👍, ❤️…) to a message in a group. `seen` = Map of message id -> {od, text} the bridge saw.
-// Returns null for everything else, and for a removed reaction (empty emoji).
-export function reactionEvent(m, seen = new Map(), names = new Map()) {
+// A reaction (👍, ❤️…) to a message, in a group or a private chat. `seen` = Map of message id ->
+// {od, text, mine} the bridge saw (see rememberMessage). An empty emoji = the reaction was taken back
+// (`zruseno`, with the emoji it had in `puvodni` when `reacted` remembers it).
+// `na_botovo` = it reacts to one of the bot's own messages. Returns null for everything else.
+export function reactionEvent(m, seen = new Map(), names = new Map(), botIds = [], reacted = new Map()) {
   const r = m.message?.reactionMessage
   const chat = m.key?.remoteJid
-  if (!r || m.key.fromMe || !String(r.text || '').trim() || !chat?.endsWith('@g.us')) return null
-  const orig = seen.get(String(r.key?.id || '')) || null
+  if (!r || !m.key || m.key.fromMe || !chat) return null
+  if (chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return null
+  const isGroup = chat.endsWith('@g.us')
+  const naId = String(r.key?.id || '')
+  const orig = seen.get(naId) || null
   const d = digitsOf(r.key?.participant)
-  return {
-    druh: 'reakce', typ: 'skupina', skupina: chat, chat,
-    od: senderPhone({ ...m.key, remoteJid: '' }), jmeno: m.pushName || '',
-    emoji: String(r.text).trim().slice(0, 16),
+  const mine = new Set(botIds.map(digitsOf).filter(Boolean))
+  const od = senderPhone(isGroup ? { ...m.key, remoteJid: '' } : m.key)
+  const emoji = String(r.text || '').trim().slice(0, 16)
+  const klic = `${chat}|${naId}|${od || digitsOf(m.key.participant || chat)}`
+  const ev = {
+    druh: 'reakce', typ: isGroup ? 'skupina' : 'dm', chat,
+    od, jmeno: m.pushName || '', emoji,
+    na_id: naId,
+    na_botovo: !!(r.key?.fromMe || orig?.mine || (d && mine.has(d))),
     na: orig ? { od: orig.od || names.get(d) || '', text: String(orig.text || '').slice(0, 300) } : null,
   }
+  if (isGroup) ev.skupina = chat
+  if (emoji) {
+    reacted.set(klic, emoji)
+    if (reacted.size > SEEN_MAX) reacted.delete(reacted.keys().next().value)
+  } else {
+    ev.zruseno = true
+    ev.puvodni = reacted.get(klic) || ''
+    reacted.delete(klic)
+  }
+  return ev
+}
+
+// ── short memory of messages, so the bot can quote them or react to them by id ─────────
+export const SEEN_MAX = 2000
+
+// Remembers a message (incoming or the bot's own sent one) under its id: who wrote it, its text,
+// and the raw message for quoting. Reactions, polls updates and protocol messages are skipped.
+export function rememberMessage(seen, m, max = SEEN_MAX) {
+  const id = m?.key?.id
+  const msg = m?.message
+  const chat = m.key.remoteJid
+  if (!id || !msg || !chat || chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return
+  if (msg.reactionMessage || msg.protocolMessage || msg.pollUpdateMessage) return
+  const text = textOf(m) || (mediaOf(m) ? `[${mediaOf(m).typ}]` : msg.pollCreationMessage?.name || msg.pollCreationMessageV3?.name || '')
+  if (!text) return
+  seen.delete(id) // re-insert = newest
+  seen.set(id, { od: m.key.fromMe ? 'Asistent' : (m.pushName || ''), text, mine: !!m.key.fromMe,
+    chat: m.key.remoteJid, msg: { key: m.key, message: msg, messageTimestamp: m.messageTimestamp } })
+  while (seen.size > max) seen.delete(seen.keys().next().value)
+}
+
+// Emoji the bot may react with: one short emoji, no letters, digits or plain ASCII.
+export function validEmoji(text) {
+  const t = String(text || '').trim()
+  if (!t || t.length > 16 || /[\p{L}\p{N}\x00-\x7f]/u.test(t)) return false
+  return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(t)
+}
+
+// Key of the message to react to: the incoming one when `id` is empty or matches it, else one from `seen`.
+export function reactionKey(id, chat, seen = new Map(), incoming = null) {
+  if (incoming?.key && (!id || incoming.key.id === id) && incoming.key.remoteJid === chat) return incoming.key
+  const e = id ? seen.get(id) : null
+  return e && e.chat === chat ? e.msg.key : null
+}
+
+// Message to quote for a reply: `citovat_id` from the short memory, else the incoming one when `citovat`.
+export function quoteFor(r, seen = new Map(), incoming = null) {
+  if (r.citovat_id) {
+    const e = seen.get(String(r.citovat_id))
+    if (e && e.chat === r.komu) return e.msg
+    if (incoming?.key?.id === r.citovat_id) return incoming
+  }
+  return r.citovat && incoming && !incoming.message?.reactionMessage ? incoming : null
 }
 
 // Remember who is who: the digits of every id a message carries -> its push name.

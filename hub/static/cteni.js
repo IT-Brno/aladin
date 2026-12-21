@@ -357,6 +357,8 @@
   function markdown(text, image) {
     // Značka ladění hlasu ([[hlas: …]], hlas.js) není pro oči.
     if (global.HubHlas && global.HubHlas.bezZnacky) text = global.HubHlas.bezZnacky(text, false);
+    // Kresba pro tabuli (```tabule, tabule.js) — v chatu jen jako řádek.
+    if (global.HubTabule && global.HubTabule.bezZnacky) text = global.HubTabule.bezZnacky(text);
     if (global.HubVault && global.HubVault.render) {
       try {
         return global.HubVault.render(jakoHtml(text), {resolve: () => '', image: image || (() => ''), breaks: true}).html;
@@ -1910,9 +1912,19 @@
         }
         bubble.appendChild(imgs);
       }
+      // Agent přivolaný zmínkou @Jméno (hub/postavy.py): jeho pokyny Claude dostal, v bublině jen štítek.
+      if (b.agent) {
+        // Ikona a barva agenta, když ho Aladin zná (postavy.js); smazaný zůstane jen se jménem.
+        const ag = window.HubPostavy && (HubPostavy.seznam() || []).find((x) => x.nazev === b.agent);
+        const chip = el('div', 'cteni-agent', (ag && ag.ikona ? ag.ikona + ' ' : '') + '@' + b.agent);
+        if (ag && ag.barva) chip.style.setProperty('--accent', ag.barva);
+        bubble.appendChild(chip);
+      }
       const hovor = b.text ? hovorKarta(b.text) : null;
       if (hovor) { row.classList.add('cteni-hovor-row'); bubble.appendChild(hovor); }
       else if (b.text) bubble.appendChild(textSOdkazy(b.text));
+      // Soubory v kontextu (kontext.js, hub/kontext_soubory.py): Claude dostal jen cesty, tady čipy.
+      if (b.kontext && b.kontext.length && window.HubKontext) bubble.appendChild(window.HubKontext.cipyBubliny(b.kontext));
       // Stránka z rozšíření Aladin v prohlížeči (hub/rozsireni.py): příloha, ne text pro Clauda.
       if (b.stranka && (b.stranka.title || b.stranka.url)) {
         const p = el('a', 'cteni-stranka');
@@ -3300,7 +3312,7 @@
     const root = el('div', 'cteni');
     const scroll = el('div', 'cteni-scroll');
     const mount = el('div', 'cteni-flow');
-    const prazdno = el('div', 'cteni-empty', 'Zatím nic — napiš Claudovi dole.');
+    const prazdno = el('div', 'cteni-empty', 'Zatím nic — napiš Aladinovi dole.');
     prazdno.hidden = true;           // dokud nepřijde první odpověď, je vidět kostra
     // Kostra (skeleton) místo prázdna, než se konverzace načte (Jura, 6. 11. 2026).
     // Zmizí sama, jakmile je v proudu první zpráva, nebo když server řekne „nic tu není“.

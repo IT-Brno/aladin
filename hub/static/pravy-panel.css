@@ -1,0 +1,131 @@
+/* Panel vpravo — úprava (pravy-panel.js): tlačítko Upravit nahoře v panelu,
+   schované sekce a okno „Upravit panel vpravo“. Načítá se za hub.css. */
+
+/* ── V panelu ─────────────────────────────────────────────────────────── */
+.pvp-sekce.pvp-skryta { display: none !important; }
+.pvp-hlava { display: flex; justify-content: flex-end; margin: -6px 0 2px; }
+.pvp-upravit {
+  display: inline-flex; align-items: center; gap: 5px;
+  font: inherit; font-size: 11.5px; color: var(--dim);
+  background: none; border: 1px solid transparent; border-radius: var(--radius, 8px);
+  padding: 3px 7px; cursor: pointer;
+}
+.pvp-upravit .ico { width: 13px; height: 13px; }
+.pvp-upravit:hover { color: var(--fg-bright); background: var(--card-hover); }
+.pvp-upravit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: var(--fg-bright); }
+/* Telefon: v šuplíku na tlačítko jde palcem. */
+@media (max-width: 820px) {
+  .pvp-hlava { margin: 0 0 2px; }
+  .pvp-upravit { padding: 8px 10px; font-size: 13px; }
+}
+
+/* ── Okno ─────────────────────────────────────────────────────────────── */
+.onb.pvp-modal { z-index: 95; }
+.pvp-box { width: min(560px, 100%); max-height: min(760px, 92vh); outline: none; }
+.pvp-box .onb-head { padding: 16px 18px 12px; }
+.pvp-x {
+  font: inherit; font-size: 22px; line-height: 1; width: 34px; height: 34px; flex: none;
+  background: none; border: 0; border-radius: var(--radius, 8px); color: var(--dim); cursor: pointer;
+}
+.pvp-x:hover { background: var(--card-hover); color: var(--fg-bright); }
+.pvp-telo { padding: 6px 18px 14px; overflow-y: auto; flex: 1 1 auto; overscroll-behavior: contain; }
+.pvp-foot {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+}
+.pvp-stav { font-size: 12px; color: var(--dim); min-height: 1em; }
+.pvp-stav.ok { color: var(--green); }
+.pvp-stav.chyba { color: var(--red); }
+
+.pvp-skupina { margin-top: 14px; }
+.pvp-skupina-nazev { font-size: 13px; font-weight: 700; color: var(--fg-bright); margin: 0 0 6px; }
+.pvp-pozn { font-size: 12px; color: var(--dim); margin: 0 0 8px; line-height: 1.45; }
+
+.pvp-seznam { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pvp-radek {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius, 8px);
+  padding: 4px 6px 4px 2px; min-height: 44px;
+}
+.pvp-radek.vypnuto .pvp-nazev { color: var(--dim); }
+.pvp-radek.vypnuto .pvp-nazev .ico { opacity: .5; }
+.pvp-radek.tazeny { border-color: var(--accent); box-shadow: 0 6px 18px rgba(0, 0, 0, .3); position: relative; z-index: 1; }
+.pvp-seznam.tahne { user-select: none; -webkit-user-select: none; }
+.pvp-tah {
+  flex: none; width: 26px; align-self: stretch; display: flex; align-items: center; justify-content: center;
+  cursor: grab; touch-action: none; color: var(--dim); border-radius: 6px;
+}
+.pvp-tah svg { width: 10px; height: 16px; fill: currentColor; }
+.pvp-tah:hover { color: var(--fg-bright); background: var(--card-hover); }
+.pvp-seznam.tahne .pvp-tah { cursor: grabbing; }
+.pvp-zaskrt { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; cursor: pointer; padding: 4px 0; }
+.pvp-zaskrt input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.pvp-text { display: flex; flex-direction: column; min-width: 0; }
+.pvp-nazev { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--fg-bright); min-width: 0; }
+.pvp-nazev > span:not(.pvp-stitek) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvp-nazev .ico { width: 15px; height: 15px; flex: none; color: var(--dim); }
+.pvp-stitek {
+  flex: none; font-size: 10.5px; color: var(--dim); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0 6px; line-height: 16px;
+}
+.pvp-popis { font-size: 11.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pvp-ovl { display: flex; align-items: center; gap: 2px; flex: none; }
+.pvp-posun {
+  font: inherit; font-size: 14px; min-width: 30px; height: 30px; padding: 0 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 1px solid transparent; border-radius: 6px; color: var(--dim); cursor: pointer;
+}
+.pvp-posun .ico { width: 14px; height: 14px; }
+.pvp-posun:hover:not(:disabled) { background: var(--card-hover); color: var(--fg-bright); }
+.pvp-posun:disabled { opacity: .3; cursor: default; }
+.pvp-posun:focus-visible, .pvp-tah:focus-visible, .pvp-ikona:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pvp-smaz:hover:not(:disabled), .pvp-smaz.jiste { color: var(--red); }
+.pvp-smaz.jiste { font-size: 12px; border-color: var(--red); }
+
+.pvp-pridat { margin-top: 2px; }
+
+/* Formulář vlastní akce */
+.pvp-form {
+  display: flex; flex-direction: column; gap: 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg, 12px);
+  padding: 12px; margin: 4px 0 10px; background: var(--bg);
+}
+.pvp-form-nazev { font-size: 13px; font-weight: 700; color: var(--fg-bright); }
+.pvp-f { display: flex; flex-direction: column; gap: 4px; }
+.pvp-f[hidden] { display: none; }
+.pvp-f-popis { font-size: 12px; color: var(--fg); font-weight: 600; }
+.pvp-f-pozn { font-size: 11.5px; color: var(--dim); line-height: 1.4; }
+.pvp-form .set-input, .pvp-form .set-select { width: 100%; box-sizing: border-box; }
+.pvp-textarea { resize: vertical; min-height: 34px; font: inherit; }
+.pvp-ikony { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; }
+.pvp-ikona {
+  height: 34px; display: flex; align-items: center; justify-content: center;
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; color: var(--fg); cursor: pointer;
+}
+.pvp-ikona .ico { width: 16px; height: 16px; }
+.pvp-ikona:hover { color: var(--fg-bright); border-color: var(--dim); }
+.pvp-ikona.on { border-color: var(--accent); color: var(--fg-bright); box-shadow: inset 0 0 0 1px var(--accent); }
+.pvp-chyba { font-size: 12px; color: var(--red); }
+.pvp-chyba[hidden] { display: none; }
+.pvp-form-tl { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 600px) {
+  .onb.pvp-modal { padding: 0; align-items: stretch; }
+  .pvp-box { width: 100%; max-height: none; height: 100%; border-radius: 0; border: 0; }
+  .pvp-box .onb-head { padding: calc(12px + env(safe-area-inset-top)) 12px 10px; }
+  .pvp-telo { padding: 4px 12px 12px; }
+  .pvp-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
+  .pvp-posun { min-width: 36px; height: 36px; }
+  .pvp-tah { width: 32px; }
+  .pvp-ikony { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); }
+  .pvp-ikona { height: 40px; }
+}
+.pvp-zaskrt { font-weight: 400; }
+.pvp-nazev { font-weight: 600; }
+.pvp-popis { font-weight: 400; }
+/* Přebíjí obecné `.onb-body label > span` (blok, tučné, 12 px) z hub.css. */
+.onb-body .pvp-zaskrt > .pvp-text {
+  display: flex; flex-direction: column; min-width: 0; margin: 0;
+  font-size: inherit; font-weight: 400; color: inherit;
+}
+.onb-body .pvp-f > .pvp-f-popis { margin-bottom: 0; }

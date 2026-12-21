@@ -131,9 +131,11 @@ def _verze_souboru(mid, styl):
     return max(stamps) if stamps else 0
 
 
-def data():
-    """Zapnutý motiv pro okno: přepsaná paleta a adresa stylu (do stavu hubu)."""
-    mid = aktivni()
+def data(mid=None):
+    """Zapnutý motiv pro okno: přepsaná paleta a adresa stylu (do stavu hubu).
+    S `mid` data jiného nainstalovaného motivu — vzhled telefonu
+    (hub/synchronizace.py, profily zařízení) může mít jiný motiv než počítač."""
+    mid = aktivni() if mid is None else (str(mid) if _kde(mid) else "")
     if not mid:
         return {"id": ""}
     m = _manifest(_kde(mid)) or {}

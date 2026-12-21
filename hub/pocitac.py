@@ -1137,6 +1137,26 @@ def _ui(fn):
     return run
 
 
+def snimek_bez_ptani():
+    """Smí se obrazovka vyfotit bez dalšího souhlasu? Jen při přístupu „vše“ nebo
+    během „povolit na 30 minut“ — jinak by snímek u kliknutí obešel souhlas se snímkem."""
+    return access_level() == "vse" or GRANT["until"] > time.time()
+
+
+def _po_kliku(res, args):
+    """Klik v okně aplikace: když o to Claude řekne (tabule chce vidět, kam klikl)
+    a snímek obrazovky je povolený bez ptaní, přibalí se k výsledku."""
+    if args.get("snimek") and isinstance(res, dict) and snimek_bez_ptani():
+        try:
+            time.sleep(0.4)                       # ať je na snímku už výsledek kliknutí
+            png = _screen_png()
+            if len(png) <= MAX_TRANSFER:
+                res["snimek"] = {"mime": "image/png", "data": base64.b64encode(png).decode("ascii")}
+        except TaskError:
+            pass
+    return res
+
+
 def op_clipboard_get(_args):
     if core.IS_MAC:
         argvs = [["pbpaste"]]
@@ -1286,7 +1306,8 @@ OPS = {"sessions": op_sessions, "session_read": op_session_read, "session_send":
        "upload": op_upload, "run": op_run, "ps": op_ps, "notify": op_notify,
        "screenshot": op_screenshot, "clipboard_get": op_clipboard_get,
        "clipboard_set": op_clipboard_set, "open": op_open,
-       "ui_list": _ui("op_list"), "ui_click": _ui("op_click"), "ui_type": _ui("op_type")}
+       "ui_list": _ui("op_list"), "ui_click": lambda a: _po_kliku(_ui("op_click")(a), a),
+       "ui_type": _ui("op_type")}
 
 
 # ── úkoly na později ─────────────────────────────────────────────────────────

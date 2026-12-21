@@ -869,8 +869,17 @@ def t_ui_prvky(a):
 
 
 def t_ui_klik(a):
-    res, pc = on_pc("ui_click", _ui_args(a), a.get("pocitac"))
-    return f"Kliknuto na počítači {pc}: {res.get('clicked')}."
+    res, pc = on_pc("ui_click", {**_ui_args(a), "snimek": True}, a.get("pocitac"))
+    text = f"Kliknuto na počítači {pc}: {res.get('clicked')}."
+    box = res.get("box")
+    if isinstance(box, list) and len(box) == 4:
+        # Tvar „na obrazovce x,y“ čte tabule (static/tabule.js) — značka kliknutí na snímku.
+        text += f" Prvek je na obrazovce {box[0] + box[2] // 2},{box[1] + box[3] // 2} ({box[2]}×{box[3]})."
+    snimek = res.get("snimek") if isinstance(res.get("snimek"), dict) else {}
+    if snimek.get("data"):
+        return [{"type": "text", "text": text + " Obrazovka po kliknutí je na snímku."},
+                {"type": "image", "data": snimek["data"], "mimeType": snimek.get("mime") or "image/png"}]
+    return text
 
 
 def t_ui_psat(a):

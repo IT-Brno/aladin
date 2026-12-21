@@ -298,11 +298,15 @@ TAG_BLOCK_RE = re.compile(
     r"<(local-command-stdout|local-command-stderr|task-notification|"
     r"command-message)>.*?</\1>", re.S)
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# Soubory v kontextu (hub/kontext_soubory.py): blok cest, ze kterých Claude čte.
+# Do paměti ani do Obsidianu nepatří — z výtahu pryč (řádky cest a věta za nimi).
+KONTEXT_RE = re.compile(r"\n*\[Soubory v kontextu — Aladin\]\n(?:- [^\n]*(?:\n|$))+(?:Obsah ti nikdo[^\n]*)?")
 
 
 def clean_user(text):
     if not isinstance(text, str):
         return ""
+    text = KONTEXT_RE.sub("", text)
     text = REMINDER_RE.sub("", text)
     cmd = re.search(r"<command-name>(.*?)</command-name>", text, re.S)
     if cmd:
@@ -583,6 +587,8 @@ Today is {today}.
    `- [Title](file.md) — hook`. Do not otherwise rewrite MEMORY.md.
 6. Do not touch session-state.md, hub-postup.md or anything outside this folder.
    Never write secrets (tokens, passwords, API keys, private URLs with tokens).
+   Files the user only gave Claude to read ("soubory v kontextu") stay out of
+   memory: never copy their content, facts quoted from them, or their paths.
 7. If nothing is worth remembering, change nothing.
 8. Your final line must be exactly `HUB-AUTOSAVE: <comma-separated file names
    you created or changed>` or `HUB-AUTOSAVE: nic`.

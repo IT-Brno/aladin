@@ -158,6 +158,8 @@ def _klic(text, obrazky=()):
 
 _IMAGE_TAG = re.compile(r"\[Image #\d+\]", re.I)
 _STRANKA = re.compile(r"\n*\[Stránka(?: v prohlížeči —|, kterou má člověk teď otevřenou)")
+# Agent přivolaný do běžného chatu zmínkou @Jméno (hub/postavy.py, zminka).
+_ZMINKA = re.compile(r"\n*\[Přivolaný agent „([^“\n]{1,80})“ — jen pro tuhle zprávu\]")
 
 
 def _zprava_cloveka(obsah):
@@ -187,6 +189,14 @@ def _zprava_cloveka(obsah):
             ("title", re.search(r"^Název: (.*)$", zbytek, re.M)),
             ("url", re.search(r"^Adresa: (.*)$", zbytek, re.M)),
             ("html", re.search(r"^Celá stránka jako HTML \(příloha\): (.*)$", zbytek, re.M)))}
+    zminka = _ZMINKA.search(text)
+    if zminka:
+        blok["text"] = _zkrat(text[:zminka.start()].strip(), MAX_TEXT)
+        blok["agent"] = zminka.group(1)
+    # Soubory v kontextu (hub/kontext_soubory.py): cesty jsou pro Clauda, v bublině čipy.
+    if "[Soubory v kontextu — Aladin]" in blok["text"]:
+        from . import kontext_soubory
+        blok["text"], blok["kontext"] = kontext_soubory.rozeber(blok["text"])
     if not cesty and text.strip().split(" ", 1)[0] in _TICHE_PRIKAZY:
         blok["tichy"] = True             # potvrdí se, ale bublina se nekreslí
     if vlozene:
