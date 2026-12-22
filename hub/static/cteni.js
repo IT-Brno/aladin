@@ -285,9 +285,12 @@
   const DUL_BARVY = ['#e0843c', '#f85149', '#3fb950', '#4c97f0', '#a371f7', '#d29922', '#e5609c'];
   const DUL_JMENA = {'#e0843c': 'oranžová', '#f85149': 'červená', '#3fb950': 'zelená', '#4c97f0': 'modrá',
                      '#a371f7': 'fialová', '#d29922': 'žlutá', '#e5609c': 'růžová'};
-  function paleta(kotva, aktualni, vyber, odeber, kopie) {
+  function paleta(kotva, aktualni, vyber, odeber, kopie, reakce) {
     document.querySelectorAll('.dul-paleta').forEach((n) => n.remove());
+    if (global.HubReakce) global.HubReakce.zavri();
     const box = el('div', 'dul-paleta');
+    // Reakce na zprávu (reakce.js) — nahoře, jako ve WhatsAppu.
+    if (reakce) { box.classList.add('s-reakcemi'); box.appendChild(reakce(() => zavri())); }
     // Kopírování (jen u zpráv ve Čtení): celá zpráva, a když je co, i označený kousek.
     if (kopie && kopie.zprava) {
       const z = el('button', 'dul-kopie', 'Kopírovat zprávu');
@@ -321,6 +324,10 @@
     function zavri() { box.remove(); document.removeEventListener('mousedown', mimo, true); document.removeEventListener('keydown', esc, true); }
     function mimo(ev) { if (!box.contains(ev.target)) zavri(); }
     function esc(ev) { if (ev.key === 'Escape') zavri(); }
+    const umisti = () => {
+      box.style.top = Math.max(8, Math.min(window.innerHeight - box.offsetHeight - 8, r.bottom + 4)) + 'px';
+    };
+    box.addEventListener('rk-zmena', umisti);          // rozbalená další emoji
     setTimeout(() => { document.addEventListener('mousedown', mimo, true); document.addEventListener('keydown', esc, true); }, 0);
   }
 
@@ -1095,7 +1102,7 @@
                                   odpovez = null, stahovani = null, znovu = null, jeOnline = null,
                                   pozastaveno = null, pozastavit = null, serverZnovu = null, serverIhned = null,
                                   serverSeznam = null, serverUprav = null, serverSmaz = null,
-                                  rozvetvit = null, odchozi = null, zahod = null, naZivo = null} = {}) {
+                                  rozvetvit = null, odchozi = null, zahod = null, naZivo = null, reakce = null} = {}) {
     const st = stahovani || vychoziStahovani();
     /* Odkaz v Markdownu je <a> bez href (vault.js) — sám nikam nevede,
        otevřít ho musí hub. V okně appky by holý odkaz stejně nic neudělal. */
@@ -1484,7 +1491,7 @@
     }
     pripojListuVyberu();
     // Pravý klik / podržení zprávy: vybereš barvu nebo zprávu zkopíruješ.
-    function dulMenu(ev, k, text) {
+    function dulMenu(ev, k, text, rk) {
       ev.preventDefault();
       ev.stopPropagation();
       dulNacti();
@@ -1492,7 +1499,8 @@
       const oznaceno = String(window.getSelection()).trim();
       paleta({x: ev.clientX, y: ev.clientY}, d && d.barva, (b) => dulPridej(k, text, b),
              d ? () => dulOdeber(k) : null,
-             copy ? {zprava: () => zkopiruj(text), vyber: oznaceno ? () => zkopiruj(oznaceno) : null} : null);
+             copy ? {zprava: () => zkopiruj(text), vyber: oznaceno ? () => zkopiruj(oznaceno) : null} : null,
+             rk ? (hotovo) => rk.chat.rada(rk.rid, hotovo) : null);
     }
     /* Stejná věta napsaná dvakrát jsou dvě zprávy, každá s vlastní poznámkou:
        první má starý klíč (uložené poznámky se nerozbijí), další #2, #3… */
@@ -1507,7 +1515,7 @@
       row.addEventListener('contextmenu', (ev) => {
         // Odkazy a vybraný text nech prohlížeči — menu až na prázdné místo zprávy.
         if (ev.target.closest('a, img') || String(window.getSelection()).trim()) return;
-        dulMenu(ev, k, text);
+        dulMenu(ev, k, text, row._rk);
       });
       row.classList.add('ma-poznamku');
       dulRadky.set(k, row);
@@ -2833,6 +2841,7 @@
         mount.appendChild(radek);
         if (zadaniZ) { zadaniZ.row = radek; zadaniZ = null; }
         if (b.text) pripojPoznamku(radek, b.text);
+        if (reakce) reakce.pripoj(radek, b);
         if (b.uuid && global.HubRewind && !(typeof sdileny === 'function' ? sdileny() : sdileny)) global.HubRewind.pripoj(radek, b);
         return;
       }
@@ -2924,25 +2933,17 @@
           kop.innerHTML = '<svg class="ico"><use href="#i-copy"/></svg>';
           kop.onclick = () => { copy(b.text); if (notice) notice('Odpověď zkopírována.'); };
           ak.appendChild(kop);
-          /* Palec nahoru / dolů: jen záznam v tomhle prohlížeči (Claude Code nemá kam
-             hodnocení poslat) — ať je vidět, co se povedlo. Klepnutí podruhé ho zruší. */
-          const klic = 'hub.palec.' + (b.uuid || norm(b.text).slice(0, 60));
-          let hod = '';
-          try { hod = localStorage.getItem(klic) || ''; } catch (_) { hod = ''; }
-          const palec = (druh, ico, titul) => {
-            const t = el('button', 'cteni-odp-btn palec' + (hod === druh ? ' on' : ''));
+          // Palec nahoru / dolů je zkratka na reakci 👍 / 👎 (reakce.js, hub/reakce.py).
+          const palce = reakce && b.rid ? [['👍', 'i-thumb-up', 'Dobrá odpověď'], ['👎', 'i-thumb-down', 'Špatná odpověď']] : [];
+          for (const [emoji, ico, titul] of palce) {
+            const t = el('button', 'cteni-odp-btn palec');
             t.type = 'button';
             t.title = titul;
-            t.dataset.druh = druh;
+            t.dataset.emoji = emoji;
             t.innerHTML = '<svg class="ico"><use href="#' + ico + '"/></svg>';
-            t.onclick = () => {
-              hod = hod === druh ? '' : druh;
-              try { if (hod) localStorage.setItem(klic, hod); else localStorage.removeItem(klic); } catch (_) { /* nic */ }
-              for (const x of ak.querySelectorAll('.palec')) x.classList.toggle('on', x.dataset.druh === hod);
-            };
-            return t;
-          };
-          ak.append(palec('up', 'i-thumb-up', 'Dobrá odpověď'), palec('down', 'i-thumb-down', 'Špatná odpověď'));
+            t.onclick = () => reakce.nastav(b.rid, reakce.moje(b.rid) === emoji ? '' : emoji);
+            ak.appendChild(t);
+          }
           /* Znovu: pošle Claudovi totéž zadání ještě jednou (Claude Code odpověď přegenerovat neumí). */
           const zadani = pr.zadani.length ? pr.zadani[pr.zadani.length - 1].text : '';
           if (odpovez && zadani) {
@@ -2954,6 +2955,11 @@
             ak.appendChild(znovuB);
           }
           box.appendChild(ak);
+        }
+        if (reakce) {
+          reakce.pripoj(box, b, {zmena: (moje) => {
+            for (const x of box.querySelectorAll('.palec')) x.classList.toggle('on', x.dataset.emoji === moje);
+          }});
         }
         // Přečíst nahlas (hlas.js) — tlačítko v rohu bubliny. Nová odpověď
         // v tabu, na který se člověk dívá, se se zapnutým předčítáním čte sama.
@@ -3286,15 +3292,27 @@
   }
 
   /* Připojení na server: od kterého bajtu dál a co z toho přišlo. */
-  function zdroj(io, dotaz) {
+  /* Reakce chatu (reakce.js) nad API hubu; `kam` = {id: tab} nebo {chat: id}. */
+  function reakceHubu(io, kam) {
+    if (!global.HubReakce) return null;
+    let ja = '';
+    const rk = global.HubReakce.chat({notice: io.notice, ja: () => ja,
+                                      posli: (rid, e) => io.api('reakce', Object.assign({rid, e}, kam()))});
+    rk.odpoved = (res) => { if (typeof res.ja === 'string') ja = res.ja; rk.prijmi(res.reakce); };
+    return rk;
+  }
+
+  function zdroj(io, dotaz, rk) {
     let odkud = 0;
     let hotovo = false;
     let src = '';          // který přepis se čte — server podle něj pozná přestěhování
     return {
       async dalsi() {
         const url = 'cteni?' + (typeof dotaz === 'function' ? dotaz() : dotaz) +
-                    '&from=' + odkud + (src ? '&src=' + encodeURIComponent(src) : '');
+                    '&from=' + odkud + (src ? '&src=' + encodeURIComponent(src) : '') +
+                    (rk ? '&reakce=' + rk.n : '');
         const res = await io.api(url);
+        if (rk && res) rk.odpoved(res);
         if (!res || !res.ready) return {blocks: [], konec: true};
         if (res.src) src = res.src;
         const posun = res.next !== odkud;
@@ -3349,7 +3367,9 @@
 
     /* Předčítá se jen to, co přibude naživo — ne historie při otevření tabu. */
     let nacteno = false;
+    const rk = reakceHubu(io, () => ({id: tab.id}));
     const proud = flow(mount, io.imageUrl, {
+      reakce: rk,
       openLink: io.openLink, notice: io.notice, copy: io.copy, odpovez: io.odpovez,
       naPozadi: io.naPozadi || null,
       sdileny: io.sdileny || null,
@@ -3380,7 +3400,7 @@
         else if (e.co === 'dopis' && nacteno) hriste.dopis(e.smer);
       },
     });
-    const data = zdroj(io, () => 'id=' + encodeURIComponent(tab.id || ''));
+    const data = zdroj(io, () => 'id=' + encodeURIComponent(tab.id || ''), rk);
     let timer = null, prazdnych = 0, zivy = true, ceka = false;
 
     /* Starší zprávy z prvního načtení (tik): vlastní proud nad hlavním, vykreslí
@@ -3417,7 +3437,7 @@
       obal.appendChild(box);
       scroll.insertBefore(obal, mount);
       const starsi = flow(box, io.imageUrl, {
-        historie: true, openLink: io.openLink, notice: io.notice, copy: io.copy,
+        historie: true, reakce: rk, openLink: io.openLink, notice: io.notice, copy: io.copy,
         sdileny: io.sdileny || null,
         rozvetvit: io.rozvetvit ? (uuid) => io.rozvetvit({id: tab.id}, uuid) : null,
         dulKlic: () => tab.id || '',
@@ -3701,10 +3721,11 @@
     setTimeout(() => pole.focus(), 0);
 
     const scroll = q('.cteni-scroll');
-    const proud = flow(q('.cteni-flow'), io.imageUrl, {historie: true, openLink: io.openLink,
+    const rk = reakceHubu(io, () => ({chat: chat.id}));
+    const proud = flow(q('.cteni-flow'), io.imageUrl, {historie: true, reakce: rk, openLink: io.openLink,
                                                         notice: io.notice, copy: io.copy,
                                                         rozvetvit: io.rozvetvit ? (uuid) => io.rozvetvit({chat: chat.id}, uuid, zavrit) : null});
-    const data = zdroj(io, 'chat=' + encodeURIComponent(chat.id));
+    const data = zdroj(io, 'chat=' + encodeURIComponent(chat.id), rk);
 
     (async () => {
       // Načte se celý zbytek přepisu, ne jen první kus — stará konverzace se
@@ -3826,7 +3847,12 @@
     // Obrázek z prostoru majitele (i přiložený v bublině) jde přes bránu, která ověří,
     // že se v tomhle chatu opravdu objevil.
     const obrazek = (p) => (OBRAZEK.test(p) ? stahovani.nahled(p) : io.imageUrl(p));
-    const proud = flow(q('.cteni-flow'), obrazek, {openLink: io.openLink, notice: io.notice, copy: io.copy,
+    let mujKlic = '-';             // než přijde první odpověď brány, moje reakce se nepozná
+    const rk = global.HubReakce ? global.HubReakce.chat({
+      notice: io.notice, ja: () => mujKlic, majitel: () => share.majitel,
+      posli: (rid, e) => io.gw('/reakce', {id: share.id, rid, e}),
+    }) : null;
+    const proud = flow(q('.cteni-flow'), obrazek, {reakce: rk, openLink: io.openLink, notice: io.notice, copy: io.copy,
                                                          sdileny: sdilenoInfo, stahovani});
     scroll.addEventListener('scroll', () => {
       uDna = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < U_DNA;
@@ -4100,7 +4126,7 @@
       ceka = true;
       let dalsi = prazdnych < 6 && !document.hidden ? 1200 : 4000;
       try {
-        const res = await io.gw('/cteni?id=' + encodeURIComponent(share.id) + '&from=' + odkud);
+        const res = await io.gw('/cteni?id=' + encodeURIComponent(share.id) + '&from=' + odkud + (rk ? '&reakce=' + rk.n : ''));
         if (!zivy) return;
         if (res.offline) {
           nastavStav(share.majitel + ' je offline', 'vypnuto');
@@ -4111,6 +4137,8 @@
           if (mdl) { modelChip.textContent = mdl; modelChip.title = 'Model, kterým Claude v tomhle chatu odpovídá (' + res.model + ')'; modelChip.hidden = false; }
           // Jméno, podle kterého se pozná, které bubliny jsou moje — dřív než se kreslí.
           if (res.relace && res.relace.ja) sdilenoInfo.ja = res.relace.ja;
+          if (typeof res.ja_klic === 'string') mujKlic = res.ja_klic;
+          if (rk) rk.prijmi(res.reakce);
           odkud = res.next !== undefined ? res.next : odkud;
           if (res.blocks && res.blocks.length) {
             proud.add(res.blocks);

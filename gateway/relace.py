@@ -620,6 +620,20 @@ def smazat_ulozeny(user, sid):
 _PSANI = {}                   # uid → časy posledních zpráv (proti zahlcení)
 
 
+_REAKCE = {}                  # uid → časy posledních reakcí
+
+
+def smi_reagovat(user):
+    """Nejvýš 30 reakcí za 20 s na člověka (zvlášť od zpráv)."""
+    teď = time.time()
+    casy = [t for t in _REAKCE.get(int(user["id"]), []) if teď - t < 20]
+    if len(casy) < 30:
+        casy.append(teď)
+        _REAKCE[int(user["id"])] = casy
+        return True
+    return False
+
+
 def smi_poslat(user):
     """Nejvýš 6 zpráv za 20 s na člověka — Claude Code to stejně nestíhá číst."""
     teď = time.time()
@@ -644,6 +658,34 @@ def pridej_stav(result, pub, moje_role, user=None, majitel_offline=False):
                         "clenove": pub["clenove"], "diva": pub["diva"], "pisou": pub["pisou"],
                         "role": moje_role, "psat": psat, "ja": jmeno(user) if user else "",
                         "majitel_offline": bool(majitel_offline)}
+
+
+def _reakce_kdo(user, moje_role):
+    """Klíč člověka u reakcí (hub/reakce.py): majitel "", kolega "u<id>"."""
+    return "" if moje_role == "majitel" else "u%d" % int(user["id"])
+
+
+def reakce_do(result, owner, chat, user, moje_role, od):
+    """K přepisu sdíleného chatu přidá reakce lidí — ze souboru v domově majitele."""
+    from hub import reakce
+    from . import workspace
+    reakce.k_vysledku(result, chat, od, os.path.join(workspace.home_for(owner), ".claude"))
+    result["ja_klic"] = _reakce_kdo(user, moje_role)
+    return result
+
+
+def reagovat(user, rid, zprava, emoji):
+    """Reakce na zprávu ve sdíleném chatu. Smí každý, kdo chat smí číst; platí
+    i když majiteli zrovna neběží prostor."""
+    from hub import reakce
+    from . import workspace
+    entry, moje_role = ziskat(user, rid)
+    owner = _account(entry.get("owner"))
+    prepis = prepis_offline(owner, entry.get("chat"))
+    if not prepis:
+        raise ValueError("Chat se nenašel.")
+    return reakce.nastav(entry["chat"], zprava, emoji, prepis, klic=_reakce_kdo(user, moje_role),
+                         jmeno=jmeno(user), claude_dir=os.path.join(workspace.home_for(owner), ".claude"))
 
 
 def prepis_offline(owner, chat):

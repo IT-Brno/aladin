@@ -7,7 +7,8 @@
 // says. Texts are never written to disk here either.
 //
 // Gateway API (POST /gw/whatsapp/bridge, header X-WA-Token):
-//   {op:"seznam"}                          -> {firmy:[{firma, telefon}]}
+//   {op:"seznam"}                          -> {firmy:[{firma, telefon}], zpravy:[{id, firma, komu, text}]}
+//   {op:"odeslano", id}                    -> {ok}   (that queued message went out)
 //   {op:"stav", firma, pripojeno, qr, jid} -> {ok}
 //   {op:"udalost", firma, udalost}         -> {odpovedi:[{komu,text,citovat,citovat_id,oznacit}],
 //                                              reakce:[{komu,id,emoji}], smazat:[{komu,id}], opustit}
@@ -179,12 +180,15 @@ async function onMessage(slug, s, m) {
   if (!ev) return
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
   if (ev.priloha) await fetchMedia(slug, s, m, ev)
-  const typing = setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000)
+  // Unaddressed group messages may well end in silence: no "typing…" for those.
+  const osloven = ev.typ === 'dm' || ev.oznacen || ev.odpoved_botovi || ev.zminen
+  const typing = osloven ? setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000) : null
   try {
     if (ev.skupina) {
       const g = await groupInfo(slug, s, ev.skupina)
       ev.skupina_nazev = g.name
       ev.clenove = g.members.map((p) => p.tel).filter(Boolean)
+      ev.neznami = !g.members.length || g.members.some((p) => !p.tel) // somebody reads along and we do not know who
     }
     const out = await gateway({ op: 'udalost', firma: slug, udalost: ev })
     if (out.odpovedi?.length || out.reakce?.length) await s.sock.readMessages([m.key]).catch(() => {})
@@ -202,7 +206,7 @@ async function onMessage(slug, s, m) {
     log(`[${slug}] událost selhala: ${e.message}`)
   } finally {
     clearInterval(typing)
-    s.sock.sendPresenceUpdate('paused', ev.chat).catch(() => {})
+    if (osloven) s.sock.sendPresenceUpdate('paused', ev.chat).catch(() => {})
   }
 }
 
@@ -304,10 +308,36 @@ async function stopSession(slug, wipe) {
   log(`[${slug}] spojení ukončeno${wipe ? ' a přihlášení smazáno' : ''}`)
 }
 
+// Messages the gateway wants to send on its own (news about a ticket…). Confirmed one by one;
+// `outbox` keeps a message from going out twice when the confirmation gets lost.
+const outbox = new Set()
+let sending = false
+async function sendQueued(list) {
+  if (sending) return
+  sending = true
+  try {
+    for (const z of list || []) {
+      const s = sessions.get(z.firma)
+      if (!s?.connected) continue
+      if (!outbox.has(z.id)) {
+        await send(s, z.komu, { text: z.text })
+        outbox.add(z.id)
+      }
+      await gateway({ op: 'odeslano', id: z.id })
+      outbox.delete(z.id)
+    }
+  } catch (e) {
+    log(`zpráva z fronty: ${e.message}`)
+  } finally {
+    sending = false
+  }
+}
+
 async function reconcile() {
   let firmy
+  let zpravy = []
   try {
-    firmy = (await gateway({ op: 'seznam' })).firmy || []
+    ({ firmy = [], zpravy = [] } = await gateway({ op: 'seznam' }))
   } catch (e) {
     log(`gateway nedostupná: ${e.message}`)
     return
@@ -320,6 +350,7 @@ async function reconcile() {
   for (const [slug, phone] of wanted) {
     if (!sessions.has(slug)) await startSession(slug, phone).catch((e) => log(`[${slug}] start selhal: ${e.message}`))
   }
+  if (zpravy.length) await sendQueued(zpravy)
 }
 
 setInterval(() => reconcile().catch((e) => log(e.message)), POLL_MS)

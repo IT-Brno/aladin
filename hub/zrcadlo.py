@@ -446,13 +446,18 @@ def _kolo(jen=None):
         velikost += sum(_velikost(r) for r in radky)
         if velikost >= DAVKA or len(davka) >= 40:
             break
-    from . import pocitac
+    from . import pocitac, reakce
     with _LOCK:
         doruceno = list(_BEH["doruceno"])
+    # Reakce na zprávy (hub/reakce.py) chatů, které na serveru jsou — tam i zpátky.
+    re_stav = data.get("reakce") if isinstance(data.get("reakce"), dict) else {}
+    re_chaty = set(data["chaty"]) | set(mapa)
+    re_dal, re_zmeny = reakce.zmeny_od(int(re_stav.get("odeslano") or 0), re_chaty)
     res, err, _kind = account._call("/gw/zrcadlo/sync", token=core.CONFIG.get("gw_token", ""),
                                     timeout=60, payload={
                                         "pocitac": pocitac.device_id(), "jmeno": socket.gethostname(),
-                                        "chaty": davka, "doruceno": doruceno})
+                                        "chaty": davka, "doruceno": doruceno,
+                                        "reakce": {"od": int(re_stav.get("prijato") or 0), "r": re_zmeny}})
     if res is None:
         with _LOCK:
             _BEH["chyba"] = err
@@ -462,6 +467,9 @@ def _kolo(jen=None):
     for z in res.get("zpravy") or []:
         if isinstance(z, dict):
             _prijmi_zpravu(z)
+    if isinstance(res.get("reakce"), dict):       # starší server reakce nezná
+        reakce.slij(res["reakce"].get("r"), re_chaty)
+        data["reakce"] = {"odeslano": re_dal, "prijato": int(res["reakce"].get("od") or 0)}
     hotove = []                               # pouštěné chaty, které server má celé
     for cid, r in (res.get("chaty") or {}).items():
         if cid not in mapa:

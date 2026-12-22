@@ -502,9 +502,9 @@ def hledat(cesta, dotaz, prisne=False, extra_roots=()):
 HOOK_NASTROJE = "Read|Grep|Glob|NotebookRead|LS|Bash"
 
 
-def _hook_skript():
+def _hook_skript(jmeno="kontext_hook.py"):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    skript = os.path.join(root, "tools", "kontext_hook.py")
+    skript = os.path.join(root, "tools", jmeno)
     return skript if os.path.isfile(skript) else ""
 
 
@@ -520,8 +520,16 @@ def _hook(projekt):
     projekt = klic_projektu(projekt)
     if projekt and '"' not in projekt:
         prikaz += f' "{projekt}"'
-    return {"hooks": {"PreToolUse": [{"matcher": HOOK_NASTROJE, "hooks": [
-        {"type": "command", "command": prikaz, "timeout": 10}]}]}}
+    hooks = {"PreToolUse": [{"matcher": HOOK_NASTROJE, "hooks": [
+        {"type": "command", "command": prikaz, "timeout": 10}]}]}
+    # Reakce na zprávy (hub/reakce.py) dostane Claude s další zprávou člověka.
+    reakce = _hook_skript("reakce_hook.py")
+    if reakce:
+        if core.IS_WINDOWS:
+            reakce = reakce.replace("\\", "/")
+        hooks["UserPromptSubmit"] = [{"hooks": [
+            {"type": "command", "command": f'"{python}" "{reakce}"', "timeout": 10}]}]
+    return {"hooks": hooks}
 
 
 def _sluc(cil, zdroj):

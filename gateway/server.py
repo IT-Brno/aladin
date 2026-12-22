@@ -1473,7 +1473,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/gw/relace/soubor":
                 return self._relace_soubor(method, user)
             if route in ("/gw/relace", "/gw/relace/cteni", "/gw/relace/poslat", "/gw/relace/priloha", "/gw/relace/pokracovat",
-                        "/gw/relace/zapnout", "/gw/relace/pritomnost"):
+                        "/gw/relace/zapnout", "/gw/relace/pritomnost", "/gw/relace/reakce"):
                 return self._gw_relace(route, method, user)
             if route == "/gw/tym":
                 return self._gw_team(method, user)
@@ -1755,7 +1755,10 @@ class Handler(BaseHTTPRequestHandler):
         form = self._read_form()
         op = str(form.get("op") or "")
         if op == "seznam":
-            return self._json({"ok": True, "firmy": wa_provoz.seznam_pro_bridge()})
+            return self._json({"ok": True, "firmy": wa_provoz.seznam_pro_bridge(), "zpravy": tikety.zpravy()})
+        if op == "odeslano":
+            tikety.odeslano(form.get("id"))
+            return self._json({"ok": True})
         slug = str(form.get("firma") or "")
         if op == "stav":
             wa_provoz.zapsat_stav(slug, form)
@@ -2629,6 +2632,21 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             result["pisou"] = relace.verejne(user, str(form.get("id") or ""), entry)["pisou"]
             return self._json(result)
 
+        if route == "/gw/relace/reakce":
+            if method != "POST" or not self._account_post_ok():
+                return self._json({"error": "Jen z hubu."}, 403)
+            form = self._read_form()
+            if not relace.smi_reagovat(user):
+                return self._json({"error": "Moc rychle za sebou, chvilku počkej."}, 429)
+            try:
+                return self._json(relace.reagovat(user, str(form.get("id") or ""), str(form.get("rid") or ""),
+                                                  str(form.get("e") or "")))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 403)
+            except OSError as exc:
+                _errlog("reakce ve sdíleném chatu", exc)
+                return self._json({"error": "Reakci se nepodařilo uložit."}, 500)
+
         # Čtení a psaní — vždycky přes majitelův hub, a jen když mu prostor běží
         # (kvůli dívání se neprobouzí spící prostor).
         if route == "/gw/relace/priloha":
@@ -2702,6 +2720,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                     result["bezi"] = False
                     relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user,
                                        majitel_offline=True)
+                    relace.reakce_do(result, owner, entry["chat"], user, _role,
+                                     (query.get("reakce") or ["0"])[0])
                     return self._json(result)
             return self._json({"offline": True, "zprava": "Majitel má prostor vypnutý — zpráva by nikam nedošla. "
                                                           "Čtení funguje, psát jde, až ho zapne."})
@@ -2711,6 +2731,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": str(exc)}, 502)
         if tool == "sdilet_cteni":
             relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user)
+            relace.reakce_do(result, owner, entry["chat"], user, _role, (query.get("reakce") or ["0"])[0])
         return self._json(result)
 
     def _relace_soubor(self, method, user):
@@ -3967,7 +3988,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 doruceno = form.get("doruceno") if isinstance(form.get("doruceno"), list) else []
                 return self._json(zrcadlo.sync(user, form.get("pocitac"), form.get("jmeno"),
                                                chaty[:50], [str(c) for c in uvolneno][:50],
-                                               [str(c) for c in doruceno][:100]))
+                                               [str(c) for c in doruceno][:100],
+                                               form.get("reakce")))
             if route == "/gw/zrcadlo/stahnout":
                 return self._json(zrcadlo.stahnout(user, form.get("chat"), form.get("od")))
             if route == "/gw/zrcadlo/smazat":

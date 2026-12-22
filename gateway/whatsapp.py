@@ -34,6 +34,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 
 from . import config, firmy, shared
 
@@ -41,6 +42,8 @@ KOD_PLATI = 10 * 60          # jak dlouho jde ověřit číslo kódem
 KOD_POKUSY = 5               # kolik špatných kódů, než se kód zahodí
 LIMIT_HODINA = 30            # zpráv na člověka za hodinu
 LIMIT_DEN = 200              # zpráv na číslo bota za den
+SAM_HODINA = 12              # kolik neoslovených otázek za hodinu ve skupině Aladin posoudí
+SAM_DEN = 80                 # a kolik za den na číslo bota (oslovené zprávy z toho neubírají)
 ZADOSTI_STROP = 20           # kolik žádostí od neznámých čísel může čekat
 TELEFON = re.compile(r"\d{7,15}")
 _LOCK = threading.Lock()
@@ -499,15 +502,65 @@ def smi_odpovedet(slug, klic):
     entry = cislo_firmy(slug) or {}
     hodina = int(entry.get("limit_hodina") or LIMIT_HODINA)
     den = int(entry.get("limit_den") or LIMIT_DEN)
+    return _pocitadlo(slug, klic, "*", hodina, den)
+
+
+def smi_sam(slug, jid):
+    """Vlastní počítadlo pro otázky, kde Aladina nikdo neoslovil: ať z limitu
+    neujídají těm, kdo se ho opravdu ptají."""
+    return _pocitadlo(slug, "sam:" + str(jid), "sam:*", SAM_HODINA, SAM_DEN)
+
+
+def _pocitadlo(slug, klic, celkem, hodina, den):
     nyni = time.time()
     with _LOCK:
         moje = [t for t in _POUZITI.get((slug, klic), []) if nyni - t < 3600]
-        vsechny = [t for t in _POUZITI.get((slug, "*"), []) if nyni - t < 86400]
+        vsechny = [t for t in _POUZITI.get((slug, celkem), []) if nyni - t < 86400]
         if len(moje) >= hodina or len(vsechny) >= den:
-            _POUZITI[(slug, klic)], _POUZITI[(slug, "*")] = moje, vsechny
+            _POUZITI[(slug, klic)], _POUZITI[(slug, celkem)] = moje, vsechny
             return False
         _POUZITI[(slug, klic)] = moje + [nyni]
-        _POUZITI[(slug, "*")] = vsechny + [nyni]
+        _POUZITI[(slug, celkem)] = vsechny + [nyni]
+    return True
+
+
+# ── otázka do skupiny, kterou nikdo Aladinovi neadresoval ────────────────────
+_TAZACI = re.compile(
+    r"^(?:ahoj|cau|zdar|lidi|prosim|hele|hej|a)?[\s,]*"
+    r"(?:kdo|kdy|kde|kam|kudy|odkud|jak\w*|proc|kolik\w*|ktery|ktera|ktere|cim|ceho|nevi|nevite|vite|vi nekdo|"
+    r"nema nekdo|mate nekdo|netusi|netusite)\b|\bnevi(?:te)? nekdo\b|\bvi nekdo\b")
+
+
+def otazka_do_skupiny(udalost):
+    """Vypadá zpráva jako otázka na všechny? Laciné síto před Claudem: odpověď na zprávu
+    jiného člověka a zpráva, kde je někdo označený (@Jméno), na Aladina nemíří."""
+    text = str(udalost.get("text") or "").strip()
+    if not 8 <= len(text) <= 1500 or text.startswith(("/", "[")) or len(text.split()) < 2:
+        return False
+    if udalost.get("citovano") or re.search(r"(?:^|\s)@\S", text):
+        return False
+    bez_odkazu = re.sub(r"https?://\S+", " ", text)
+    if "?" in bez_odkazu:
+        return True
+    holy = "".join(c for c in unicodedata.normalize("NFD", bez_odkazu.lower()) if not unicodedata.combining(c))
+    return bool(_TAZACI.search(holy.strip()))
+
+
+def skupina_sama(slug, jid):
+    """Smí se Aladin ve skupině ozvat sám? Ano, dokud to někdo z firmy nevypne (/ticho)."""
+    e = _load()["skupiny"].get(slug, {}).get(str(jid))
+    return bool(e) and e.get("sama", True) is not False
+
+
+def nastavit_sama(slug, jid, zapnout):
+    with _locked():
+        data = _load()
+        e = data["skupiny"].get(slug, {}).get(str(jid))
+        if not e:
+            return False
+        e["sama"] = bool(zapnout)
+        _save(data)
+    zaznam("skupina-sama" if zapnout else "skupina-ticho", slug, "")
     return True
 
 
@@ -532,7 +585,8 @@ def rozhodni(slug, udalost):
         prikaz   — příkaz od oprávněného (`prikaz`, `argument`, `uid`)
         clovek   — odpovědět v prostoru člověka (`uid`)
         skupina  — odpovědět ve skupině (`od_uid` když je pisatel člen, `jen_zminka` když
-                   padlo jen jméno a bot má sám posoudit, jestli se ho někdo ptá)
+                   padlo jen jméno a bot má sám posoudit, jestli se ho někdo ptá; `sam` když
+                   ho nikdo neoslovil a zpráva je otázka do větší skupiny)
         limit    — odpověď by byla, ale limit vyčerpán
     """
     if not cislo_firmy(slug):
@@ -585,6 +639,9 @@ def rozhodni(slug, udalost):
     if prikaz and prikaz[0] == "zakaz" and clen:
         return {"akce": "prikaz", "prikaz": "zakaz", "argument": jid, "uid": int(clen["id"]),
                 "kapitan": firmy.role(clen, slug) == "kapitan"}
+    if prikaz and prikaz[0] in ("ticho", "mluv") and clen:
+        return {"akce": "prikaz", "prikaz": prikaz[0], "argument": jid, "uid": int(clen["id"]),
+                "kapitan": firmy.role(clen, slug) == "kapitan"}
     primo = bool(udalost.get("oznacen") or udalost.get("odpoved_botovi"))
     # Malá skupina (nanejvýš dva lidé + Aladin): čte každou zprávu a sám zváží,
     # jestli se hodí odpovědět (pozdrav, dobrou noc, díky) — jinak [[ticho]].
@@ -592,10 +649,19 @@ def rozhodni(slug, udalost):
     # Right after Aladin's own answer a reply often goes to him without his name
     # („moc mluvíš“, „díky“, „a co termín?“) — he decides himself, like a mention.
     navazuje = bool(udalost.get("navazuje"))
+    sam = False
     if not (primo or udalost.get("zminen") or mala or navazuje):
-        return {"akce": "kontext"}
+        # Nobody addressed him, but it is a question to everyone: he may answer when he really knows.
+        sam = not udalost.get("priloha") and otazka_do_skupiny(udalost) and skupina_sama(slug, jid)
+        if not sam:
+            return {"akce": "kontext"}
     if (cislo_firmy(slug) or {}).get("skupiny_jen_firma") and not clen and not host:
         return {"akce": "kontext"}
+    if sam:
+        if not smi_sam(slug, jid):
+            return {"akce": "kontext"}
+        return {"akce": "skupina", "od_uid": int(clen["id"]) if clen else None, "jen_zminka": True,
+                "mala": False, "navazuje": False, "sam": True}
     if not smi_odpovedet(slug, jid):
         # Jen zmínka jménem nestojí za upozornění na limit; ve skupině by to rušilo.
         return {"akce": "limit"} if primo else {"akce": "kontext"}

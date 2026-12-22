@@ -1,0 +1,61 @@
+/* Reakce na zprávy (reakce.js) — lišta emoji, smajlík pod myší a odznak u zprávy. */
+.rk-lista {
+  position: fixed; z-index: 10001; padding: 5px 7px; max-width: min(340px, calc(100vw - 16px));
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 26px;
+  box-shadow: 0 8px 28px #0007; animation: rk-ven .14s ease-out;
+}
+.rk-lista:has(.cela) { border-radius: 18px; max-height: 60vh; overflow-y: auto; }
+.rk-rada { display: flex; flex-wrap: wrap; gap: 1px; }
+.rk-emoji {
+  width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%; background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 22px;
+  color: var(--fg-bright); transition: transform .1s ease;
+  animation: rk-emoji .2s cubic-bezier(.2, 1.4, .5, 1) both; animation-delay: calc(var(--i, 0) * 18ms);
+}
+.rk-emoji:hover, .rk-emoji:focus-visible { transform: scale(1.22); outline: none; }
+.rk-emoji:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.rk-emoji.on { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.rk-emoji.rk-vic { font-family: inherit; font-size: 20px; color: var(--dim); background: var(--card-hover); }
+.rk-emoji.rk-vic:hover { color: var(--fg-bright); }
+@keyframes rk-ven { from { opacity: 0; transform: translateY(6px) scale(.94); } }
+@keyframes rk-emoji { from { opacity: 0; transform: translateY(8px) scale(.4); } }
+
+/* V nabídce pravého tlačítka (cteni.js, paleta). */
+.dul-paleta.s-reakcemi { max-width: min(330px, calc(100vw - 16px)); }
+.dul-paleta .rk-rada { flex: 1 0 100%; padding-bottom: 7px; margin-bottom: 1px; border-bottom: 1px solid var(--border); }
+
+.rk-najeti {
+  position: fixed; z-index: 60; width: 30px; height: 30px; padding: 0; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--bg-card); border: 1px solid var(--border); color: var(--dim);
+}
+.rk-najeti.v-okne { z-index: 95; }
+.rk-najeti[hidden] { display: none; }
+.rk-najeti:hover { color: var(--fg-bright); background: var(--card-hover); }
+.rk-najeti .ico, .rk-dotyk .ico { width: 17px; height: 17px; }
+
+/* Smajlík přímo u odpovědi, kde není myš. */
+.rk-dotyk { display: none; }
+.is-touch .rk-dotyk {
+  display: inline-flex; align-items: center; justify-content: center; position: absolute; right: 6px; bottom: 5px;
+  width: 32px; height: 32px; padding: 0; border: none; border-radius: 50%; background: none; color: var(--dim); opacity: .8;
+}
+
+.rk-odznak {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 12px; cursor: pointer;
+  background: var(--bg-card); border: 1px solid var(--border); color: var(--dim); font: inherit; font-size: 12px;
+  box-shadow: 0 1px 3px #0004; animation: rk-emoji .2s cubic-bezier(.2, 1.4, .5, 1) both;
+}
+.rk-odznak:hover { background: var(--card-hover); }
+.rk-odznak.moje { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+.rk-odznak-e {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: 14px; line-height: 1; letter-spacing: 1px;
+}
+.rk-odznak-n { font-variant-numeric: tabular-nums; }
+/* Uvnitř odpovědi, ne přes její okraj: mimo obrys by ho ořízlo content-visibility (hub.css). */
+.cteni-say > .rk-odznak { display: flex; width: fit-content; margin: 7px 0 0; }
+.cteni-me > .rk-odznak { margin: -13px 10px 0 0; position: relative; z-index: 1; }
+
+html[data-vpohyb="off"] .rk-lista, html[data-vpohyb="off"] .rk-emoji { animation: none; }
+@media (prefers-reduced-motion: reduce) { .rk-lista, .rk-emoji, .rk-odznak { animation: none; } }

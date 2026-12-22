@@ -123,10 +123,11 @@ Dokumenty, Tabulky, Prezentace, Formuláře, Úkoly, Kontakty a aplikaci
 ho: `claude-hub-admin google set`. Google běží přes workspace-mcp na `uv`,
 který doinstaluje `install.sh`.
 
-**Tlačítko Nahlásit chybu / Podat návrh** (Verxee Debug) v prostorech zapne
-`claude-hub-admin verxee set vxd_…` (klíč z https://alba-rosa.cz/debug/ →
-Klíče a domény; mezi doménami klíče musí být adresa brány). Prostor ho dostane
-při dalším startu; `verxee remove` ho vypne, `verxee status` ukáže klíč.
+**Tlačítka Chyba / Návrh** v prostorech zakládají tickety v Pendulu, bez nastavení
+v projektu Aladin. Jiný projekt: `claude-hub-admin verxee set ptk_…` (Pendulum →
+projekt → Tickety → Nasazení na web; mezi doménami klíče musí být adresa brány).
+Prostor ho dostane při dalším startu; `verxee remove` vrátí výchozí, `verxee status`
+ukáže klíč. Hlídač zdraví brány (`gateway/zdravi.py`) do ticketů nepíše nikdy.
 
 **Web účtu (FTP)** — kam Claude v prostoru zveřejňuje appky a stránky:
 
@@ -942,6 +943,32 @@ píše — zpráva dojde do chatu majitele s jeho jménem v hranatých závorká
   z týmu (`admin.py`) sdílení smaže.
 * **Právo psát je právo zadávat práci majitelovu Claudovi s jeho oprávněními** (i v režimu
   bez ptaní). Výchozí je jen čtení; psát dávej jen lidem, kterým to svěříš.
+
+Reakce na zprávy (👍 ❤️ …) jdou přes `POST /gw/relace/reakce` a smí je každý, kdo
+chat smí číst. Brána je píše do `~/.claude/hub-reakce.json` v domově majitele,
+takže fungují, i když mu prostor neběží. Text zprávy se bere vždycky z přepisu,
+od reagujícího jde jen emoji.
+
+## WhatsApp: skupiny a tickety
+
+**Otázky bez oslovení.** V povolené skupině se Aladin smí ozvat i sám, když je
+zpráva otázka na všechny a odpověď opravdu zná. Má na to vlastní limit (12 za
+hodinu na skupinu, 80 za den) a jen podklady, které smí vidět úplně každý
+přítomný: žádný osobní Obsidian ani napojení toho, kdo se ptal. Když WhatsApp
+některého člena neukáže, bere jen konverzaci skupiny. Člen firmy to ve skupině
+vypne příkazem `/ticho` a vrátí `/mluv`.
+
+**Chyba nebo nápad → ticket** (`gateway/tikety.py`). Člen firmy napíše, co nefunguje
+nebo co by se mělo změnit, Aladin sepíše ticket a po „zapiš“ ho založí v Pendulu
+v projektu Aladin. Brána se pak každých 10 minut ptá na stav a novou odpověď týmu
+nebo změnu stavu pošle do téhož chatu. `/tickety` ukáže vlastní tickety, `/ticket
+12 text` k ticketu něco připíše.
+
+```bash
+sudo claude-hub-admin tikety                                   # co je nastavené
+sudo claude-hub-admin tikety projekt <zkratka> ptk_… --popis "…"   # další aplikace
+sudo claude-hub-admin tikety clovek <telefon> <jméno>          # někdo bez účtu ve firmě
+```
 
 ## Přístup do cizího prostoru
 

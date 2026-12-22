@@ -397,6 +397,61 @@ class Podklady(ProvozZaklad):
         self.assertIn("cizi1 = ", v["system"])
         self.assertIn("[[povoleni:", v["system"])
 
+    def test_sam_jen_spolecne_podklady(self):
+        """Neoslovená otázka: do chatu nesmí nic, co nevidí úplně každý ve skupině."""
+        vsichni = [TEL_K, TEL_C, TEL_CIZI]
+        napojeni = wp.wa_poznamky.napojeni
+        wp.wa_poznamky.napojeni = lambda user: self.fail("napojení se nesmí použít")
+        wp.wa_poznamky.povolene = lambda user: {"Osobní/plat.md": "/p/plat.md", "Firma/postup.md": "/f/postup.md"}
+        try:
+            self.odpoved = "Rozpočet je…"
+            out = self.psat(GRP, TEL_C, "Kolik je rozpočet?", vsichni)
+            v = self.volani[-1]
+            self.assertEqual((v["soubory"], v["cizi"]), ({}, []))        # cizí účet nemá → společné není nic
+            self.assertIn("Nikdo tě neoslovil: je to otázka", v["system"])
+            self.assertNotIn("[[povoleni:", v["system"])
+            self.assertTrue(v["text"].startswith("Zpráva do skupiny od"))
+            self.assertEqual(self.texty(out), ["Rozpočet je…"])
+        finally:
+            wp.wa_poznamky.napojeni = napojeni
+
+    def test_sam_prunik_obsidianu_a_neznamy_ctenar(self):
+        cizi_tel = "420777000011"
+        self.overit(base.OBEMA, cizi_tel)
+        ma = {KAPITAN["id"]: {"F/spolecne.md": "/f/s.md", "O/plat.md": "/k/plat.md"},
+              CLEN["id"]: {"F/spolecne.md": "/f/s.md", "O/plat.md": "/c/plat.md", "O/muj.md": "/c/muj.md"},
+              base.OBEMA["id"]: {"F/spolecne.md": "/f/s.md"}}
+        wp.wa_poznamky.povolene = lambda user: ma[user["id"]]
+        ti = [TEL_K, TEL_C, cizi_tel]
+        self.psat(GRP, TEL_C, "Kde máme postup?", ti)
+        self.assertEqual(list(self.volani[-1]["soubory"]), ["F/spolecne.md"])
+        # Hned další otázka „navazuje“ na odpověď, o kterou nikdo nestál: pořád jen společné podklady.
+        self.psat(GRP, TEL_C, "A kde je plat?", ti)
+        self.assertIn("hned po tvé odpovědi", self.volani[-1]["system"])
+        self.assertEqual(list(self.volani[-1]["soubory"]), ["F/spolecne.md"])
+        self.psat(GRP, TEL_C, "A kde je plat?", ti, neznami=True)         # někoho WhatsApp neukázal
+        self.assertEqual(self.volani[-1]["soubory"], {})
+        # Kdo ho osloví, dostane své podklady jako vždycky, i v navazující zprávě.
+        self.psat(GRP, TEL_C, "Kde je plat?", ti, oznacen=True)
+        self.assertIn("O/plat.md", self.volani[-1]["soubory"])
+        self.psat(GRP, TEL_C, "a kde to mám?", ti)
+        self.assertIn("O/plat.md", self.volani[-1]["soubory"])
+
+    def test_sam_mlci_a_ticho(self):
+        ti = [TEL_K, TEL_C, TEL_CIZI]
+        self.odpoved = "[[ticho]]"
+        self.assertEqual(self.psat(GRP, TEL_C, "Kdy přijdeš domů?", ti)["odpovedi"], [])
+        n = len(self.volani)
+        self.assertEqual(self.psat(GRP, TEL_C, "jdu na oběd", ti)["odpovedi"], [])
+        self.assertEqual(len(self.volani), n)                            # Claude se vůbec nevolá
+        self.assertIn("/mluv", self.texty(self.psat(GRP, TEL_C, "/ticho", ti))[0])
+        self.psat(GRP, TEL_C, "Kdy je schůzka?", ti)
+        self.assertEqual(len(self.volani), n)
+        self.odpoved = "Zítra v 9."
+        self.assertEqual(self.texty(self.psat(GRP, TEL_C, "Kdy je schůzka?", ti, oznacen=True)), ["Zítra v 9."])
+        self.psat(GRP, TEL_C, "/mluv", ti)
+        self.assertEqual(self.texty(self.psat(GRP, TEL_K, "Kdy je další schůzka?", ti)), ["Zítra v 9."])
+
     def test_soukrome_jen_vlastni_skupiny(self):
         wp.udalost("a", dm(TEL_C, "kolik je rozpočet?"))
         self.assertIn("skupina Vedení.md", self.volani[-1]["soubory"])
@@ -586,6 +641,9 @@ class ReakceACitace(ProvozZaklad):
         hist = self.dotazy[-1][1]
         self.assertIn(("Asistent", "[reaguje 👍]"), hist)
         self.assertIn("[[reakce:", self.dotazy[-1][0])               # pokyny o reakcích jsou v system promptu
+        # naostro 21. 12.: Aladin svou 👍 připsal člověku a psal mu „mám ji jako #1“
+        self.assertIn("„Asistent: [reaguje 👍]“ jsi dal ty", self.dotazy[-1][0])
+        self.assertIn("do textu odpovědi je nepiš", self.dotazy[-1][0])
 
     def test_odpoved_s_reakci_i_textem(self):
         self.odpoved = "Rádo se stalo, kdyžtak napiš. [[reakce: ❤️]]"

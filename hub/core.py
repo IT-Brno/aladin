@@ -76,10 +76,13 @@ CONFIG_PATH = os.path.join(CLAUDE_DIR, "hub-config.json")
 
 # Everything machine-specific lives in hub-config.json — see hub-config.example.json.
 # Missing file or missing keys → these defaults, all of them optional at runtime.
-# Výchozí klíč tlačítka Nahlásit chybu: každý hub hlásí do portálu Verxee Debug
-# sám, bez nastavování. Klíč je veřejný, chrání ho seznam domén (127.0.0.1,
-# localhost, test.alba-rosa.cz). Prázdný řetězec v hub-config.json tlačítko vypne.
-VERXEE_KLIC_VYCHOZI = "vxd_acc213c5649c28723f438849"
+# Výchozí klíč tlačítka Chyba / Návrh: každý hub zakládá tickety v Pendulu
+# (projekt Aladin) sám, bez nastavování. Klíč je veřejný, chrání ho seznam domén
+# u klíče (127.0.0.1, localhost, adresy serverů). Prázdný řetězec v hub-config.json
+# tlačítko vypne.
+VERXEE_KLIC_VYCHOZI = "ptk_6e8f57e87d599a94dfbdf261"
+# Dřívější výchozí klíč (portál Verxee Debug). Kdo ho má uložený, přejde na nový sám.
+VERXEE_KLIC_STARY = "vxd_acc213c5649c28723f438849"
 
 DEFAULTS = {
     "project_dirs": ["~/Desktop", "~/Projects", "~/dev", "/opt/lampp/htdocs"],
@@ -133,14 +136,14 @@ DEFAULTS = {
     # Claude v prostoru na vlastním předplatném (hub/predplatne.py): true = člověk
     # automatické propojení před vstupem do prostoru odmítl, už se samo neptá.
     "predplatne_skip": False,
-    # Tlačítko Nahlásit chybu / Podat návrh (Verxee Debug, hub/static/verxee.js):
-    # veřejný klíč `vxd_…` z https://alba-rosa.cz/debug/ → Klíče a domény.
+    # Tlačítko Chyba / Návrh (hub/static/verxee.js): veřejný klíč `ptk_…`
+    # z Pendula → projekt → Tickety → Nasazení na web.
     # Prázdný = tlačítko se neukáže a skript se vůbec nenačte. Na bráně ho
     # do prostorů píše správce (`claude-hub-admin verxee set`).
     "verxee_debug_klic": VERXEE_KLIC_VYCHOZI,
 }
 
-VERXEE_KLIC = re.compile(r"vxd_[a-f0-9]{24}")
+VERXEE_KLIC = re.compile(r"ptk_(?:\d{1,9}\.)?[a-f0-9]{24}|vxd_[a-f0-9]{24}")
 
 
 def _hodnota_ok(klic, v):
@@ -184,6 +187,8 @@ def load_config():
         cfg.update({k: v for k, v in raw.items() if _hodnota_ok(k, v)})
     except Exception:
         pass  # no config yet → defaults; the app must never fail to start on this
+    if cfg["verxee_debug_klic"] == VERXEE_KLIC_STARY:
+        cfg["verxee_debug_klic"] = VERXEE_KLIC_VYCHOZI
     # Vývojářský režim přibyl ve 2.1.0 a výchozí vypnuto platí jen pro nové
     # instalace, kterých se na něj zeptá průvodce. Kdo hub nastavený už má a
     # klíč v souboru nemá, ten Deploy, Push, Projekty, Taby, Paměť i Logy
@@ -3850,6 +3855,13 @@ ALADIN_PROMPT = (
     "prostorem, cizími prostory (Možnosti → Kde chat běží) a firmami. Verzi appky najdeš dole v postranním "
     "panelu; co kde najít, ví README repa IT-Brno/aladin. Co v Aladinovi nevíš jistě, neuhaduj — řekni "
     "to a nabídni, že se podíváš do nastavení nebo README.\n"
+    "\n## Co si uživatel přeje, to platí i příště\n"
+    "Když řekne, jak něco chce dělat (styl, formát, kam ukládat, co nedělat), když tě opraví nebo opravu "
+    "opakuje, zapiš to hned, ne až na konci: do paměti jako poznámku typu feedback. Jestli tam o tom poznámka "
+    "už je, přepiš ji tak, aby v ní stálo jen to, co platí teď, a oprav i její řádek v MEMORY.md — dvě verze "
+    "téhož pravidla jsou horší než žádná. Než začneš dělat výstup, na který pravidlo je (PDF, výkres, e-mail, "
+    "tabulka…), přečti si ho a výsledek podle něj před odevzdáním zkontroluj. Postup, který se opakuje, nabídni "
+    "uložit jako skill. Soubory ukládej jen tam, kam patří, a pracovní po sobě ukliď.\n"
 )
 
 
@@ -4039,6 +4051,12 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
             pokyny.append(prizpusobeni.pokyn())
         except Exception as exc:
             log_error("přizpůsobení: pokyn pro tab", exc)
+        # Co se uživateli na odpovědích líbilo a co ne (reakce na zprávy, hub/reakce.py).
+        try:
+            from . import reakce
+            pokyny.append(reakce.pokyn())
+        except Exception as exc:
+            log_error("reakce: pokyn pro tab", exc)
         # Vlastní agent (hub/postavy.py): nový chat ho dostane od hubu, pokračování
         # konverzace (i po restartu nebo probuzení) si ho najde podle id chatu.
         try:

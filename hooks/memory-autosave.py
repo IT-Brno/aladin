@@ -580,11 +580,21 @@ Today is {today}.
    write or update ONE note: `error_<slug>.md`, `learning_<slug>.md` or
    `win_<slug>.md` (type: reference), with **Kontext / Detail / Poučení**.
    Routine work gets no extra note.
+   USER'S RULE — when the user says how they want things done, corrects Claude,
+   repeats a correction or changes their mind ("vždycky…", "už zase…", "ne, takhle"),
+   that is the most valuable thing to keep. Find the feedback note on that topic
+   and rewrite it so it states only what holds now; none exists → create
+   `feedback_<slug>.md` (type: feedback): the rule first, then **Proč:** and
+   **Jak použít:**. The latest statement wins: delete the older contradicting
+   one from the note AND correct its line in MEMORY.md, so no two places
+   disagree. When the rule applies only somewhere (one file type, one client),
+   say where. Only what the user said themselves, never what Claude proposed.
 4. Never duplicate: Glob/Grep for an existing note first and update it instead.
    Notes already written for this session are listed below — update those.
 5. For every NEW file add one line to MEMORY.md under the matching section
-   (`## Projekty a reference`, `## Poznatky`, `## Chyby`, `## Úspěchy`):
-   `- [Title](file.md) — hook`. Do not otherwise rewrite MEMORY.md.
+   (`## Projekty a reference`, `## Poznatky`, `## Chyby`, `## Úspěchy`; for a
+   feedback note the section with the user's rules): `- [Title](file.md) — hook`.
+   Do not otherwise rewrite MEMORY.md, except a line that no longer matches its note.
 6. Do not touch session-state.md, hub-postup.md or anything outside this folder.
    Never write secrets (tokens, passwords, API keys, private URLs with tokens).
    Files the user only gave Claude to read ("soubory v kontextu") stay out of

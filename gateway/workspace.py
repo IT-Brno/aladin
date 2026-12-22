@@ -896,17 +896,19 @@ def pwa_id(user):
     return hmac.new(key, str(user["id"]).encode(), hashlib.sha256).hexdigest()[:24]
 
 
-VERXEE_KLIC = re.compile(r"vxd_[a-f0-9]{24}")
+VERXEE_KLIC = re.compile(r"ptk_(?:\d{1,9}\.)?[a-f0-9]{24}|vxd_[a-f0-9]{24}")
+VERXEE_VYCHOZI = "ptk_6e8f57e87d599a94dfbdf261"      # projekt Aladin v Pendulu (Tickety)
+VERXEE_STARY = "vxd_acc213c5649c28723f438849"       # dřívější výchozí klíč; kdo ho má uložený, přejde na Pendulum sám
 
 
 def verxee_klic():
-    """Klíč tlačítka Nahlásit chybu / Podat návrh, nebo "" (claude-hub-admin verxee)."""
+    """Klíč tlačítka Chyba / Návrh (claude-hub-admin verxee), jinak výchozí."""
     try:
         with open(config.VERXEE_KLIC_FILE, encoding="ascii") as fh:
             klic = fh.read().strip()
     except (OSError, ValueError):
-        return "vxd_acc213c5649c28723f438849"     # výchozí klíč hubu, soubor správce ho přebije
-    return klic if VERXEE_KLIC.fullmatch(klic) else "vxd_acc213c5649c28723f438849"
+        klic = ""
+    return klic if VERXEE_KLIC.fullmatch(klic) and klic != VERXEE_STARY else VERXEE_VYCHOZI
 
 
 def _hub_config(user, home):

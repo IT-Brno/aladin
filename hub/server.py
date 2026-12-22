@@ -1865,7 +1865,34 @@ class Handler(BaseHTTPRequestHandler):
                                     start, path)
             out = cteni.read(path, start, tail=not start)
             out["src"] = here
+            if here and "reakce" in query:
+                from . import reakce
+                reakce.k_vysledku(out, here, query["reakce"][0])
+                out["ja"] = "u%d" % guest["id"] if guest else ""
             return self._json(out)
+        if name == "reakce":
+            # Reakce na zprávu (hub/reakce.py): 👍 ❤️ …, prázdné emoji ji zruší.
+            if self.command != "POST":
+                return self._json({"error": "Jen POST."}, 405)
+            from . import reakce
+            chat = str(payload.get("chat") or "")
+            if chat:
+                path = cteni.path_for(chat)
+            else:
+                try:
+                    session = HUB.sessions.get(int(payload.get("id") or 0))
+                except (TypeError, ValueError):
+                    session = None
+                path = core.transcript_for(session) if session else ""
+            if not path:
+                return self._json({"error": "Chat se nenašel."}, 404)
+            try:
+                return self._json(reakce.nastav(
+                    os.path.basename(path)[:-6], payload.get("rid"), payload.get("e"), path,
+                    klic="u%d" % guest["id"] if guest else "",
+                    jmeno=(guest.get("name") or guest.get("email") or "") if guest else ""))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
         if name.startswith("rewind-"):
             # Vrácení souborů k zprávě (hub/rewind.py) — hostům ne.
             if guest:
@@ -2625,7 +2652,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Klíč na serveru nastavuje správce."}, 403)
                 klic = str(updates["verxee_debug_klic"] or "").strip()
                 if klic and not core.VERXEE_KLIC.fullmatch(klic):
-                    return self._json({"error": "Klíč vypadá jako vxd_ a 24 znaků 0–9 a a–f."}, 400)
+                    return self._json({"error": "Klíč vypadá jako ptk_ a 24 znaků 0–9 a a–f."}, 400)
                 updates["verxee_debug_klic"] = klic
             if "novy_chat_agent" in updates and not re.fullmatch(r"[a-z0-9_-]{0,40}", str(updates["novy_chat_agent"])):
                 return self._json({"error": "Neznámý agent."}, 400)

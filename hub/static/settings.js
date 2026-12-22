@@ -1305,6 +1305,11 @@
       rows.appendChild(r);
     }
     box.appendChild(rows);
+    // Barvy a styl kreslení tabule (tabule.js) — totéž je na tabuli pod tlačítkem Vzhled.
+    if (global.HubTabule && global.HubTabule.vzhledEl && !state.guest) {
+      box.appendChild(el('div', 'set-title', 'Tabule'));
+      box.appendChild(global.HubTabule.vzhledEl());
+    }
     return box;
   }
 
@@ -1511,20 +1516,20 @@
     const klic = (state.config && state.config.verxee_debug_klic) || '';
     if (state.config && state.config.gateway_user) {
       wrap.appendChild(el('div', 'set-note', klic
-        ? 'Tlačítko vpravo dole posílá hlášení správci Aladina (Verxee Debug).'
+        ? 'Tlačítka Chyba a Návrh v horní liště zakládají tickety v Pendulu, v projektu Aladin.'
         : 'Tlačítko na hlášení chyb a návrhů na tomhle serveru zapíná správce.'));
       return wrap;
     }
     wrap.appendChild(el('div', 'set-note',
-      'Tlačítko vpravo dole — červená půlka chyba, modrá návrh. Hlášení jdou do ' +
-      'portálu Verxee Debug a Claude je přečte příkazem „chyby". Klíč vxd_… najdeš ' +
-      'na alba-rosa.cz/debug v Klíče a domény; mezi doménami klíče musí být 127.0.0.1 ' +
-      'a localhost. Bez klíče se tlačítko neukáže.'));
+      'Tlačítka v horní liště: červené Chyba, modré Návrh. Každé hlášení založí ticket ' +
+      'v Pendulu v projektu Aladin a odpověď uvidíš v tomtéž okně. Vlastní klíč ptk_… ' +
+      'najdeš v Pendulu u projektu v Tickety → Nasazení na web; mezi doménami klíče musí ' +
+      'být 127.0.0.1 a localhost. Bez klíče se tlačítka neukážou.'));
     const row = el('label', 'mcp-field');
     row.appendChild(el('span', null, 'Klíč'));
     const i = el('input');
     i.type = 'text';
-    i.placeholder = 'vxd_…';
+    i.placeholder = 'ptk_…';
     i.autocomplete = 'off';
     i.spellcheck = false;
     i.value = klic;
@@ -1533,15 +1538,15 @@
     const ulozit = el('button', 'btn ghost', 'Uložit klíč');
     ulozit.onclick = async () => {
       const v = i.value.trim();
-      if (v && !/^vxd_[a-f0-9]{24}$/.test(v)) {
-        io.toast('Klíč vypadá jako vxd_ a 24 znaků 0–9 a a–f.');
+      if (v && !/^(ptk_(\d{1,9}\.)?|vxd_)[a-f0-9]{24}$/.test(v)) {
+        io.toast('Klíč vypadá jako ptk_ a 24 znaků 0–9 a a–f.');
         return;
       }
       await save({verxee_debug_klic: v});
       io.toast(v ? 'Tlačítko na hlášení je zapnuté.' : 'Tlačítko na hlášení je vypnuté.');
     };
-    const portal = el('button', 'btn ghost', 'Otevřít portál');
-    portal.onclick = () => io.open('https://alba-rosa.cz/debug/');
+    const portal = el('button', 'btn ghost', 'Otevřít tickety');
+    portal.onclick = () => io.open('https://pendulum.brnenskaburzoazie.cz/?f=bb-it#/tickety');
     const radek = el('div', 'onb-row');
     radek.append(ulozit, portal);
     wrap.appendChild(radek);

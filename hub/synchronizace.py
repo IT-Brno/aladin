@@ -79,7 +79,7 @@ TAJNA_HODNOTA = re.compile(
     r"|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY"
     r"|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|\bBearer\s+[A-Za-z0-9._~+/-]{16,}"
     r"|\bAIza[0-9A-Za-z_-]{30,}|\bya29\.[0-9A-Za-z_-]{20,}|\bglpat-[A-Za-z0-9_-]{20,}"
-    r"|\bvxd_[a-f0-9]{24}\b|\bxi-api-key\b"
+    r"|\b(?:vxd_|ptk_(?:\d{1,9}\.)?)[a-f0-9]{24}\b|\bxi-api-key\b"
     r"|(?i:[?&#](access_token|refresh_token|id_token|token|api_?key|key|secret|password|passwd|sig|signature|auth)"
     r"=[^&#\s]{8,}))")
 

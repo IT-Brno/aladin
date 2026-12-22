@@ -132,6 +132,11 @@ dělá jednu aplikaci:
   server), vytvoří nové heslo, zruší ověření při ztraceném telefonu, nastaví
   správce, určí, kdo smí nastavovat viditelnost firemních poznámek, zablokuje
   účet nebo odemkne zamčené přihlášení.
+- **Reakce na zprávy** — jako ve WhatsAppu: pravé tlačítko na zprávě, smajlík vedle
+  ní po najetí myší, na telefonu smajlík u odpovědi nebo podržení prstu. Fungují
+  i kolegům ve sdíleném chatu a srovnají se mezi počítačem a serverem. Claude je
+  dostane jako zpětnou vazbu s další zprávou a v nových chatech ví, které odpovědi
+  se ti líbily a které ne (`hub/reakce.py`, data v `~/.claude/hub-reakce.json`)
 - **Sdílené poznámky naklikáním** — tlačítko **+ Nové sdílené poznámky**, u každých
   pak ⋯ → kdo je vidí / odejít / smazat.
 - **Pokračuje, kde jsi skončil** — zavřeš appku (na počítači) nebo se prostor na
@@ -415,6 +420,13 @@ výtahu **doplní poznámku k projektu** (založí ji, když chybí) a jen když
 se objevilo něco, co stojí za zapamatování, zapíše **jeden poznatek, chybu nebo
 úspěch**. Nic nezdvojuje: napřed hledá existující poznámku a každý kus
 konverzace zpracuje jednou.
+
+**Pravidla uživatele** („PDF vždycky černě“) mají přednost: když je člověk změní,
+přepíše se jejich poznámka (typ `feedback`) i řádek v `MEMORY.md`, takže stará
+verze nikde nezůstane. Claude Code po zkrácení konverzace sám načte jen jednořádkový
+rejstřík, proto hook `hooks/session-start.py` vrací při startu i po každém zkrácení
+**celý text pravidel**, nejnovější první (nejvýš 7 000 znaků, zbytek vyjmenuje).
+U konverzace nad 150 MB, která se zkracuje pořád dokola, poradí začít nový chat.
 
 Aby to nebyla otrava ani díra do rozpočtu:
 
@@ -1216,7 +1228,7 @@ curl -fsSL https://raw.githubusercontent.com/IT-Brno/aladin/main/get.sh | bash
 | `memory_autosave_idle` | po kolika minutách ticha se session uloží | `20` |
 | `memory_autosave_model` | model pro ukládání na pozadí | `sonnet` |
 | `uspat_taby_min` | po kolika minutách klidu se tab s Claudem uspí (proces skončí, otevřením nebo zprávou se vrátí `--resume` do téže konverzace); nepracující tab bez úloh na pozadí, ne ten, na který se člověk dívá; u prostoru nad 70 % stropu paměti už po 2 min; `0` = vypnuto. Jde i přes `HUB_USPAT_TABY_MIN` | `5` na serveru, `0` na počítači |
-| `verxee_debug_klic` | tlačítko Nahlásit chybu / Podat návrh ([Verxee Debug](https://alba-rosa.cz/debug/)); veřejný klíč `vxd_…` z portálu → Klíče a domény, mezi doménami `127.0.0.1` a `localhost` (na serveru adresa brány, klíč tam nastaví `claude-hub-admin verxee set`). Hlásí se jménem a e-mailem účtu na serveru, na počítači bez něj účtu claude.ai. Ve výchozím stavu je v hubu klíč, který hlásí do portálu správce; prázdný řetězec tlačítko vypne. Přepíná se v ⚙ → Ostatní | výchozí klíč hubu |
+| `verxee_debug_klic` | tlačítka Chyba / Návrh v horní liště: zakládají tickety v Pendulu, v projektu Aladin. Veřejný klíč `ptk_…` z Pendula → projekt → Tickety → Nasazení na web, mezi doménami `127.0.0.1` a `localhost` (na serveru adresa brány, klíč tam nastaví `claude-hub-admin verxee set`). Hlásí se jménem a e-mailem účtu na serveru, na počítači bez něj účtu claude.ai. Vlastní klíč `vxd_…` hlásí do [Verxee Debug](https://alba-rosa.cz/debug/). Prázdný řetězec tlačítka vypne. Přepíná se v ⚙ → Ostatní | klíč projektu Aladin |
 
 Projekt se do panelu dostane, když ve složce je `.git`, `package.json`, `composer.json`,
 soubor `*.php` nebo Shopify struktura (`sections/`, `templates/`) — podle toho se pozná
@@ -1273,7 +1285,7 @@ mobile/android/           obal pro Android (.apk): WebView + čtečka QR
 .github/workflows/android.yml  sestavení APK v GitHub Actions
 hub/stats.py              počítání statistik z ~/.claude (přírůstkově, s mezipamětí)
 hooks/save-session.py     Stop hook — uloží stav projektů do session-state.md
-hooks/session-start.py    SessionStart hook — kategorie skillů z vaultu + stav minulé session
+hooks/session-start.py    SessionStart hook — pravidla uživatele z paměti (i po zkrácení konverzace), kategorie skillů, stav minulé session
 hooks/memory-autosave.py  Stop + SessionEnd hook — paměť a poznámka k projektu se ukládají samy
 tools/settings_merge.py   přidá hooky (a volitelně bypass) do settings.json, se zálohou
 tools/windows-check.ps1   kontrola na Windows: odkazy, ConPTY, schránka, složka paměti

@@ -292,5 +292,51 @@ class Soukromi(Zaklad):
             self.assertNotIn("tajny-text-zpravy", fh.read())
 
 
+class OtazkaDoSkupiny(Zaklad):
+    """Na otázku do větší skupiny se Aladin smí ozvat i bez oslovení (`sam`)."""
+    G = "120@g.us"
+
+    def setUp(self):
+        super().setUp()
+        self.overit(CLEN, "420777000002")
+        wa.povolit_skupinu("a", self.G, "420777000002")
+
+    def roz(self, text, od="420777000002", **k):
+        return wa.rozhodni("a", {"typ": "skupina", "od": od, "chat": self.G, "skupina": self.G, "text": text, **k})
+
+    def test_sito(self):
+        for t in ("Kdy je zítra ta schůzka?", "nevíte někdo heslo na wifi", "ahoj, kolik stojí tisk A4",
+                  "Lidi, kde máme podklady", "mrkněte na https://x.cz/a kdy to končí?"):
+            self.assertTrue(wa.otazka_do_skupiny({"text": t}), t)
+        for t in ("díky moc", "ok?", "jdu na oběd", "https://x.cz/?a=1 tady to je", "@Petr kdy přijdeš?", "/pomoc co umíš?",
+                  "[reaguje 👍 na co?]", "x" * 1600 + " kdy?"):
+            self.assertFalse(wa.otazka_do_skupiny({"text": t}), t)
+        self.assertFalse(wa.otazka_do_skupiny({"text": "a kdy to bude?", "citovano": {"text": "x"}}))
+
+    def test_rozhodnuti(self):
+        r = self.roz("Kdy je ta schůzka?")
+        self.assertEqual((r["akce"], r.get("sam"), r["jen_zminka"]), ("skupina", True, True))
+        self.assertEqual(self.roz("jdu na oběd")["akce"], "kontext")
+        self.assertFalse(self.roz("Kdy je ta schůzka?", oznacen=True).get("sam"))
+        self.assertEqual(self.roz("Kdy je ta schůzka?", priloha={"druh": "image"})["akce"], "kontext")
+
+    def test_ticho_a_mluv(self):
+        r = self.roz("/ticho")
+        self.assertEqual((r["akce"], r["prikaz"]), ("prikaz", "ticho"))
+        self.assertNotEqual(self.roz("/ticho", od="420777000009").get("prikaz"), "ticho")   # cizí nevypíná
+        wa.nastavit_sama("a", self.G, False)
+        self.assertEqual(self.roz("Kdy je ta schůzka?")["akce"], "kontext")
+        self.assertEqual(self.roz("Kdy je ta schůzka?", oznacen=True)["akce"], "skupina")
+        wa.nastavit_sama("a", self.G, True)
+        self.assertTrue(self.roz("Kdy je ta schůzka?").get("sam"))
+        self.assertFalse(wa.nastavit_sama("a", "jina@g.us", True))
+
+    def test_vlastni_limit(self):
+        n = [self.roz("Kdy je ta schůzka?")["akce"] for _ in range(wa.SAM_HODINA + 3)]
+        self.assertEqual(n.count("skupina"), wa.SAM_HODINA)
+        self.assertEqual(n[-1], "kontext")                                   # mlčky, bez upozornění na limit
+        self.assertEqual(self.roz("Kdy je ta schůzka?", oznacen=True)["akce"], "skupina")   # osloveným neubral
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

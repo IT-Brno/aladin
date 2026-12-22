@@ -43,6 +43,7 @@ USERS = "/home/hub/users"
 ZALOHY = "/var/backups/claude-hub"
 ZALOHA_LOG = "/var/log/claude-hub-zaloha.log"
 KLIC_FILE = "/home/hub/gateway/verxee-debug-klic"
+# Schválně starý portál a jen klíče vxd_…: automatická hlášení nesmí do ticketů v Pendulu.
 KLIC_VYCHOZI = "vxd_acc213c5649c28723f438849"
 API = "https://alba-rosa.cz/debug/api.php?a=nahlasit"
 

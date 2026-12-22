@@ -1,10 +1,11 @@
-/* Tlačítko Nahlásit chybu / Podat návrh (Verxee Debug, https://alba-rosa.cz/debug/).
+/* Tlačítko Chyba / Návrh: zakládá tickety v Pendulu.
  *
- * Červená půlka chyba, modrá návrh; hlášení jdou do portálu, odkud je Claude
- * čte příkazem `chyby`. Skript se načte jen s klíčem `vxd_…` v hub-config
- * (Nastavení → Ostatní, na serveru ho nastavuje správce brány) — bez klíče
- * se z alba-rosa.cz nic nestahuje. Klíč je veřejný; chrání ho seznam
- * povolených domén v portálu (Klíče a domény).
+ * Červená půlka chyba, modrá návrh; ticket vznikne v projektu Aladin, odkud
+ * si ho bere do práce tým. Skript (týž widget jako Verxee Debug) se načte jen
+ * s klíčem v hub-config (Nastavení → Ostatní, na serveru ho nastavuje správce
+ * brány) — bez klíče se odjinud nic nestahuje. Klíč je veřejný; chrání ho
+ * seznam povolených domén (Pendulum → projekt → Tickety → Nasazení na web).
+ * Vlastní klíč `vxd_…` dál hlásí do portálu Verxee Debug.
  *
  *  - `apply(state)` po každém načtení /api/state (hub.js, reload): vloží
  *                   skript, změní klíč nebo jméno, s prázdným klíčem
@@ -14,7 +15,8 @@
 
 (function (global) {
 
-  const SKRIPT = 'https://alba-rosa.cz/debug/debug.js';
+  const SKRIPT = {ptk_: 'https://pendulum.brnenskaburzoazie.cz/tickets.php?js=1',
+                  vxd_: 'https://alba-rosa.cz/debug/debug.js?js=1'};
   let nacteno = false;
 
   // Kdo hlásí: host v cizím prostoru, člověk v prostoru na serveru, nebo na
@@ -104,7 +106,7 @@
       if (host) host.style.display = 'none';
       return;
     }
-    Object.assign(d, {klic, web: 'claude-code-hub'}, kdo(state));
+    Object.assign(d, {klic, web: klic.startsWith('ptk_') ? 'aladin' : 'claude-code-hub'}, kdo(state));
     nactiUcet(state);
     lista(true);
     if (host) host.style.display = '';
@@ -112,7 +114,7 @@
     nacteno = true;
     const s = document.createElement('script');
     // Fresh URL on every start: WEDOS CDN once sent debug.js with a 30-day max-age.
-    s.src = SKRIPT + '?v=' + Date.now();
+    s.src = (SKRIPT[klic.slice(0, 4)] || SKRIPT.ptk_) + '&v=' + Date.now();
     s.async = true;
     s.onload = () => {
       ikony();
@@ -120,7 +122,7 @@
       let n = 0;
       const t = setInterval(() => { if (uprav() || ++n > 40) clearInterval(t); }, 250);
     };
-    s.onerror = () => { nacteno = false; console.warn('Verxee Debug: skript se nenačetl'); };
+    s.onerror = () => { nacteno = false; console.warn('Chyba / Návrh: skript se nenačetl'); };
     document.head.appendChild(s);
   }
 

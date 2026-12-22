@@ -184,5 +184,30 @@ class KlikNaPocitaci(unittest.TestCase):
             pocitac.GRANT.update(puvodni[2])
 
 
+
+class Vzhled(unittest.TestCase):
+    def test_vychozi_ulozeni_a_nesmysly(self):
+        self.assertEqual(tabule.vzhled(), {"platno": "svetle", "tvary": "obrys", "pokyn": ""})
+        self.assertEqual(tabule.navod_text(), tabule.NAVOD)
+        out, kod = tabule.api("tabule-vzhled", {}, {"vzhled": {"platno": "tmave", "tvary": "plne", "pokyn": " málo\n barev " + "x" * 900}})
+        self.assertEqual(kod, 200)
+        self.assertEqual(len(out["vzhled"]["pokyn"]), tabule.MAX_POKYN)
+        self.assertEqual(tabule.api("tabule-vzhled", {}, None)[0], out)
+        z = tabule.zprava("/x.png", LOGIN)
+        for cast in ("Plátno je tmavé", "plné karty", "málo barev"):
+            self.assertIn(cast, z)
+        self.assertEqual(tabule.uloz_vzhled({"platno": "<b>", "tvary": 5, "pokyn": ["x"]}),
+                         {"platno": "svetle", "tvary": "obrys", "pokyn": ""})
+        self.assertEqual(tabule.uloz_vzhled(None)["platno"], "svetle")
+        with self.assertRaises(ValueError):
+            tabule.nacti("vzhled.nastaveni")
+
+    def test_tabulka_v_popisu(self):
+        p = tabule.popis([{"typ": "tabulka", "x": 10, "y": 10, "w": 300, "h": 60, "radky": [["Kdo", "Cíl"], ["Jan", "!doplnit"]]}])
+        self.assertIn("tabulka", p[0])
+        self.assertIn("    | Jan | !doplnit", p)
+        self.assertTrue(tabule.popis([{"typ": "tabulka", "radky": "x"}, {"typ": "tabulka", "radky": [5]}]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

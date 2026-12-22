@@ -210,13 +210,13 @@
             return;
           }
           if (!nastroje) {
-            if (kolik) stav.textContent = `Nalezeno ${s.nalezeno}× v ${kolik} konverzacích. Hledám i ve výpisech nástrojů…`;
+            if (kolik) stav.textContent = `Nalezeno ${s.nalezeno}× v ${kolik} ${kolik === 1 ? 'konverzaci' : 'konverzacích'}. Hledám i ve výpisech nástrojů…`;
             else stav.textContent = 'Hledám i ve výpisech nástrojů…';
             faze(true);
             return;
           }
           stav.textContent = kolik
-            ? `Nalezeno ${s.nalezeno}× v ${kolik} konverzacích.` + (s.castecne ? ' Výsledků je moc nebo hledání trvalo dlouho — zpřesni dotaz.' : '')
+            ? `Nalezeno ${s.nalezeno}× v ${kolik} ${kolik === 1 ? 'konverzaci' : 'konverzacích'}.` + (s.castecne ? ' Výsledků je moc nebo hledání trvalo dlouho — zpřesni dotaz.' : '')
             : (s.castecne ? 'Nic jsem nenašel, ale hledání nestihlo projít vše.' : 'Nic takového jsem nenašel.');
         };
         ptej();

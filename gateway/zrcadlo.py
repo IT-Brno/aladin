@@ -35,6 +35,7 @@ import time
 
 from hub import chats as hub_chats
 from hub import prenos
+from hub import reakce as hub_reakce
 
 from . import config, workspace
 
@@ -265,7 +266,7 @@ def _zpravy_pro(user, data, pocitac, doruceno):
         return [x for x in fronta if x["chat"] in moje]
 
 
-def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=()):
+def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=(), reakce=None):
     """Dávka z počítače. `chaty` = [{id, od, radky, titulek, cwd}], `uvolneno`
     = chaty, které počítač pustil (telefon si o ně řekl). Vrací
     {"chaty": {id: {"stav": "ok"|"od"|"server", "radky": n}}, "uvolnit": [id…]}."""
@@ -317,7 +318,17 @@ def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=()):
                    if e.get("uvolnit") and e.get("drzi") == "pc" and e.get("pocitac") == pocitac]
         _uloz(user, data)
         zpravy = _zpravy_pro(user, data, pocitac, doruceno)
-    return {"ok": True, "chaty": vysledek, "uvolnit": uvolnit, "zpravy": zpravy}
+    out = {"ok": True, "chaty": vysledek, "uvolnit": uvolnit, "zpravy": zpravy}
+    if isinstance(reakce, dict):
+        # Reakce na zprávy (hub/reakce.py) — jen u chatů, které tenhle člověk zrcadlí.
+        try:
+            slozka = _claude_dir(user)
+            hub_reakce.slij(reakce.get("r"), data["chaty"], slozka)
+            od, zmeny = hub_reakce.zmeny_od(int(reakce.get("od") or 0), data["chaty"], slozka)
+            out["reakce"] = {"od": od, "r": zmeny}
+        except (OSError, TypeError, ValueError):
+            pass                       # reakce nesmí zastavit kopírování chatů
+    return out
 
 
 def seznam(user):

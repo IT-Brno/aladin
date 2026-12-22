@@ -310,6 +310,12 @@
           } else {
             io.setTheme(r === 'dark', true);
           }
+          // The save runs in the background; update the local profile now so the
+          // re-rendered Settings highlight the mode that was just picked.
+          if (io.state) {
+            const z = io.state.zarizeni = io.state.zarizeni || {};
+            z[efektivni()] = {...z[efektivni()], rezim: r};
+          }
           return;
         }
         if (efektivni() === 'pc') await io.api('config', {theme: r});

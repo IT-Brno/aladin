@@ -905,12 +905,32 @@ def _bloky_z(path, hotovo):
             zpr = entry.get("message") if entry.get("type") == "assistant" else None
             if isinstance(zpr, dict) and str(zpr.get("model") or "").startswith("claude"):
                 model = str(zpr["model"])       # čím Claude odpovídá — sdílený chat ho ukazuje
-            for blok in rewind.oznac(entry, _bloky_zpravy(entry), os.path.basename(path)[:-6]):
-                # Kde zpráva v přepisu stojí — podle toho se z ní dá rozvětvit (hub/vetev.py).
-                if blok.get("kind") == "me" and isinstance(entry.get("uuid"), str):
-                    blok.setdefault("uuid", entry["uuid"])
-                bloky.append(blok)
+            bloky += _bloky_s_id(path, entry)
     return bloky, model
+
+
+def _bloky_s_id(path, entry):
+    bloky, zprav = [], 0
+    uid = entry.get("uuid")
+    for blok in rewind.oznac(entry, _bloky_zpravy(entry), os.path.basename(path)[:-6]):
+        if blok.get("kind") in ("me", "say") and isinstance(uid, str):
+            # Kde zpráva v přepisu stojí — podle toho se z ní dá rozvětvit (hub/vetev.py).
+            if blok["kind"] == "me":
+                blok.setdefault("uuid", uid)
+            # Čím se zpráva pozná u reakcí (hub/reakce.py); víc textů v jednom řádku se čísluje.
+            blok["rid"] = uid + (f"#{zprav}" if zprav else "")
+            zprav += 1
+        bloky.append(blok)
+    return bloky
+
+
+def bloky_radku(path, radek):
+    """Bloky z jednoho řádku přepisu (bajty) — hub/reakce.py podle nich najde text zprávy."""
+    try:
+        entry = json.loads(radek)
+    except ValueError:
+        return []
+    return _bloky_s_id(path, entry) if isinstance(entry, dict) else []
 
 
 # Veřejný odkaz ukazuje celý chat: čte se po oknech od konce k začátku, a když

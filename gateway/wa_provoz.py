@@ -25,7 +25,7 @@ import threading
 import time
 import unicodedata
 
-from . import config, firmy, rozbor, shared, uloziste, wa_poznamky, wa_priloha, whatsapp, workspace
+from . import config, firmy, rozbor, shared, tikety, uloziste, wa_poznamky, wa_priloha, whatsapp, workspace
 
 HISTORIE_ZPRAV = 12            # kolik posledních zpráv si pamatuje na chat
 HISTORIE_PLATI = 6 * 3600      # po jak dlouhém tichu se historie zahodí
@@ -67,7 +67,9 @@ a reakci k němu přidej jen výjimečně (třeba ❤️ k pochvale). Vždy jedn
   - Zprávy v konverzaci s číslem (#12) můžeš citovat: řádek [[citovat: 12]] a tvoje odpověď se ukáže jako \
 odpověď na zprávu #12. Použij to, jen když odpovídáš na jinou než poslední zprávu, nebo když by bez citace nebylo \
 jasné, na co odpovídáš. Reagovat jde i na ni: [[reakce: 👍 | 12]].
-  - „[reaguje 👍 na …]“ v konverzaci znamená, že někdo dal na zprávu reakci. Na reakce sám neodpovídej.
+  - „[reaguje 👍 na …]“ v konverzaci znamená, že někdo dal na zprávu reakci. Na reakce sám neodpovídej. \
+Řádky „Asistent:“ jsou tvoje vlastní, i reakce „Asistent: [reaguje 👍]“ jsi dal ty, ne člověk.
+  - Čísla zpráv (#12) jsou jen pro značky, lidé je nevidí: do textu odpovědi je nepiš.
 {zdroje}{kontext}"""
 
 BEZ_ZDROJU = ("* Nemáš žádné nástroje ani přístup k datům firmy či lidí, jen konverzaci a vlastní znalosti. "
@@ -114,6 +116,13 @@ KONTEXT_MALA = ("* Tohle je malá skupina (dva lidé a ty), nikdo tě neoslovil.
 KONTEXT_NAVAZUJE = ("* Poslední zpráva přišla hned po tvé odpovědi a nikdo tě v ní neoslovil. Když reaguje na tebe "
                     "nebo na to, cos napsal (výtka, pochvala, díky, oprava, doplňující otázka, prosba, abys psal "
                     "jinak), odpověz krátce. Když si lidé povídají o něčem jiném, napiš jen [[ticho]].")
+KONTEXT_SAM = ("* Nikdo tě neoslovil: je to otázka do větší skupiny a ty se ozveš jen tehdy, když odpověď opravdu "
+               "znáš. Nejdřív ji hledej v konverzaci a v podkladech, které máš. Odpověz, jen když tam konkrétní odpověď je "
+               "(termín, částka, odkaz, kdo to má na starosti, jak se co dělá), nebo jde o obecný fakt, kterým si jsi "
+               "jistý. Krátce, jedna až tři věty, bez oslovování a bez nabízení další pomoci.\n"
+               "* Napiš jen [[ticho]] a nic jiného, když: odpověď neznáš nebo si nejsi jistý, ptají se konkrétního "
+               "člověka na jeho názor, plány nebo co dělá, je to řečnická otázka nebo vtip, domlouvají se mezi sebou, "
+               "nebo už někdo odpověděl. Nikdy nepiš „nevím“ ani se nevyptávej. Mlčet je lepší než rušit.")
 KONTEXT_STYL = ("* Když tě tu někdo požádá, abys psal jinak (kratší, v bodech, bez emoji, formálněji…), potvrď to "
                 "jednou krátkou větou a na konec odpovědi přidej značku [[styl: jak tu psát, pár slov]]. "
                 "Zapamatuju si ji pro tuhle skupinu (nahradí předchozí) a lidé ji neuvidí.")
@@ -121,6 +130,15 @@ KONTEXT_DM = "* Píšeš soukromě s člověkem z firmy: {kdo}."
 KONTEXT_REAKCE = ("* Poslední není zpráva, ale reakce na tvou zprávu, která vypadá jako nesouhlas nebo nejasnost. "
                   "Když z konverzace poznáš, co mohlo být špatně nebo nejasné, napiš krátkou opravu či vysvětlení "
                   "(jedna dvě věty, bez omlouvání se dokola). Když to nic nepotřebuje, napiš jen [[ticho]].")
+
+POKYNY_TICKETY = """* {kdo} přes tebe může nahlásit chybu nebo návrh k těmto aplikacím: {projekty}. Když si \
+výslovně stěžuje, že v některé z nich něco nefunguje, nebo v ní chce něco přidat či změnit, sepiš ticket a jako \
+CELOU odpověď pošli jen řádek [[ticket: zkratka | chyba nebo návrh | krátký název | popis]]. Popis piš česky, do \
+2000 znaků: co dělal, co se stalo a co čekal, nebo co se má změnit, kde a proč; vycházej z konverzace a nic si \
+nedomýšlej. Nepiš do něj hesla, klíče ani obsah cizích podkladů. Server ho ukáže k potvrzení a pak založí. Když ti \
+chybí něco podstatného, nejdřív se jednou krátce zeptej. Když na dotaz umíš rovnou poradit, porať a ticket nabídni \
+jen jednou větou. Nikdy netvrď, že ticket je založený nebo že se na něm pracuje: to píše server.
+"""
 
 POKYNY_NAPOJENI = """* Máš i jeho napojení (nástroje s předponou mcp__ — e-mail, kalendář, úkoly a podobně) a smíš je \
 použít, když o to ve své zprávě výslovně žádá. Čtení rovnou. Cokoli, co něco odešle, změní, smaže nebo zaplatí, \
@@ -135,11 +153,13 @@ KONTEXT_PREHLED = ("* Je to generál firmy a smí se ptát na skupiny, ve který
                    "Starší zprávy, než jsou tam, neznáš.")
 
 NAPOVEDA = """Tohle umím:
-Napiš cokoliv a odpovím. Ve skupině mě označ, nebo napiš Aladine.
+Napiš cokoliv a odpovím. Ve skupině mě označ, nebo napiš Aladine. Na otázku do skupiny se ozvu i sám, když odpověď znám.
 Pošli mi hlasovku, video, obrázek, PDF, Word, Excel, PowerPoint nebo textový soubor — přepíšu ho, přečtu a pracuju s ním (ve skupině mě přitom označ).
 Generál se mě může soukromě ptát, co se psalo ve skupinách.
 /nova – zapomenu dosavadní konverzaci
+/ticho – ve skupině odpovím, jen když mě někdo osloví; /mluv to vrátí
 /stav – ukážu, co o tomhle chatu vím
+/tickety – chyby a návrhy, které jsi přese mě nahlásil; /ticket 12 text k němu něco připíše
 /pomoc – tahle nápověda
 
 Jen pro generála firmy:
@@ -393,6 +413,20 @@ def _navazuje(slug, jid):
     return kdo == "Asistent" and not str(text).startswith("[") and time.time() - cas <= NAVAZUJE_S
 
 
+def _ozval_se_sam(slug, jid, ted=None):
+    """Was Aladin's last group answer unprompted? A follow-up to it is not addressed to him either,
+    so it must stay with the sources everybody may see. With `ted`, saves it."""
+    with _LOCK:
+        data = _skupiny_nacist(slug)
+        g = data.get(str(jid))
+        if g is None:
+            return False
+        if ted is not None and bool(g.get("sam")) != ted:
+            g["sam"] = ted
+            _skupiny_ulozit(slug, data)
+        return bool(g.get("sam"))
+
+
 def _skupina_zapomenout(slug, jid):
     with _LOCK:
         data = _skupiny_nacist(slug)
@@ -549,6 +583,23 @@ def _skupiny_pro(slug, tel, pritomni, jid_ted=""):
     return volne, {t: v for t, v in cizi.items() if v}
 
 
+def _spolecne(slug, jid, tel, neznami=False):
+    """Podklady, které smí vidět úplně každý ve skupině. Když se Aladina nikdo neptal, nesmí
+    do chatu vynést ani to, co má jen ten, kdo otázku napsal (jeho osobní Obsidian a skupiny)."""
+    pritomni = [t for t in _clenove(slug, jid) if t]
+    if neznami or not pritomni or not tel or tel not in pritomni:
+        return {}                       # nevíme přesně, kdo čte: jen konverzace téhle skupiny
+    soubory = None
+    for t in pritomni:
+        u = whatsapp.ucet_podle_cisla(t, slug)
+        jeho = wa_poznamky.povolene(u) if u else {}
+        soubory = dict(jeho) if soubory is None else {k: v for k, v in soubory.items() if jeho.get(k) == v}
+        if not soubory:
+            break
+    volne, _ = _skupiny_pro(slug, "", pritomni, jid)
+    return _pridat_skupiny(dict(soubory or {}), volne)
+
+
 def _pridat_skupiny(soubory, skupiny):
     for nazev, prepis in skupiny:
         klic = f"skupina {nazev}".replace("/", "-")
@@ -696,6 +747,10 @@ def _prikaz(slug, ev, rozh):
             return f"+{tel} je správce: může mě přidávat do skupin a potvrzovat žádosti."
         except (PermissionError, ValueError) as exc:
             return str(exc)
+    if prikaz == "tickety":
+        return tikety.prehled(slug, ev.get("od"))
+    if prikaz == "ticket":
+        return tikety.odpovedet(slug, ev.get("od"), arg)
     if prikaz == "nova":
         _zapomen(slug, klic)
         if skupina:
@@ -710,6 +765,12 @@ def _prikaz(slug, ev, rozh):
             r += f"\nTvůj účet: {user.get('email', '')}" if user else "\nPustil tě správce."
         r += f"\nLimit: {e.get('limit_hodina') or whatsapp.LIMIT_HODINA} zpráv za hodinu."
         return r
+    if prikaz in ("ticho", "mluv"):
+        if not skupina:
+            return "Tenhle příkaz napiš ve skupině."
+        whatsapp.nastavit_sama(slug, arg, prikaz == "mluv")
+        return ("Dobře, ozvu se i sám, když budu znát odpověď." if prikaz == "mluv"
+                else "Dobře, tady odpovím, jen když mě někdo osloví. Zpátky to vrátí /mluv.")
     if prikaz in ("povol", "zakaz"):
         if not rozh.get("kapitan"):
             return "Tohle smí jen generál firmy."
@@ -717,7 +778,8 @@ def _prikaz(slug, ev, rozh):
             if skupina:
                 if prikaz == "povol":
                     whatsapp.povolit_skupinu(slug, arg, ev.get("od"))
-                    return "Skupina je povolená. Odpovídám, když mě někdo označí, napíše Aladine nebo odpoví na mou zprávu."
+                    return ("Skupina je povolená. Odpovídám, když mě někdo označí, napíše Aladine nebo odpoví na mou zprávu, "
+                            "a na otázky do skupiny i sám, když odpověď znám (/ticho to vypne).")
                 whatsapp.zakazat_skupinu(slug, arg)
                 _skupina_zapomenout(slug, arg)
                 return "Skupinu jsem vypnul. Dál v ní mlčím, dokud ji někdo z firmy nepovolí."
@@ -784,7 +846,7 @@ def _pozadat_skupinu(slug, jid, nazev, out):
 
 # ── hlavní vstup ─────────────────────────────────────────────────────────────
 def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehled=False, mala=False,
-            navazuje=False, styl="", reakce=False):
+            navazuje=False, styl="", reakce=False, sam=False, projekty=None):
     zdroje = ""
     if vlastni:
         zdroje += ZDROJE_VLASTNI.format(kdo=kdo)
@@ -792,9 +854,12 @@ def _pokyny(slug, *, skupina, kdo, vlastni, napojeni, cizi, zminka=False, prehle
         zdroje += NAPOJENI_SKUPINA if skupina else POKYNY_NAPOJENI
     if cizi:
         zdroje += ZDROJE_CIZI.format(seznam="".join(f"  cizi{i} = {j}\n" for i, j in enumerate(cizi, 1)))
+    if projekty:
+        zdroje = (zdroje or BEZ_ZDROJU) + POKYNY_TICKETY.format(
+            kdo=kdo, projekty="; ".join(f"{z} ({p})" for z, p in projekty.items()))
     kontext = KONTEXT_SKUPINA if skupina else KONTEXT_DM.format(kdo=kdo)
     if skupina and zminka:
-        kontext += "\n" + (KONTEXT_MALA if mala else KONTEXT_NAVAZUJE if navazuje else KONTEXT_ZMINKA)
+        kontext += "\n" + (KONTEXT_SAM if sam else KONTEXT_MALA if mala else KONTEXT_NAVAZUJE if navazuje else KONTEXT_ZMINKA)
     if skupina:
         kontext += "\n" + KONTEXT_STYL
         if styl:
@@ -893,17 +958,24 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez, pamet=None):
            or str(ev.get("jmeno") or "")[:60] or "člověk, kterého pustil správce")
 
     # Podklady toho, kdo se ptá: jeho Obsidian a skupiny, kde je on (nebo kde jsou všichni přítomní).
-    soubory = dict(wa_poznamky.povolene(clovek)) if clovek else {}
-    volne, cizi_skupiny = _skupiny_pro(slug, tel, pritomni, jid)
-    _pridat_skupiny(soubory, volne)
+    # `sam` = nikdo se Aladina neptal: jen to, co smí vidět všichni, bez napojení a bez ptaní na svolení.
+    sam = bool(rozh.get("sam"))
+    spolecne = sam or bool(skupina and rozh.get("navazuje") and _ozval_se_sam(slug, jid))
+    cizi_skupiny = {}
+    if spolecne:
+        soubory = _spolecne(slug, jid, tel, bool(ev.get("neznami")))
+    else:
+        soubory = dict(wa_poznamky.povolene(clovek)) if clovek else {}
+        volne, cizi_skupiny = _skupiny_pro(slug, tel, pritomni, jid)
+        _pridat_skupiny(soubory, volne)
     napojeni = None
-    if clovek and os.environ.get("HUB_GW_WA_MCP", "1") != "0":
+    if clovek and not spolecne and os.environ.get("HUB_GW_WA_MCP", "1") != "0":
         napojeni = wa_poznamky.napojeni(clovek)
         if not napojeni[0]:
             napojeni = None
     # Podklady ostatních přítomných: hledat v nich smí, poslat až po „ano“ jejich majitele.
     cizi = []
-    if skupina:
+    if skupina and not spolecne:
         videt = {v for v in soubory.values() if isinstance(v, str)}
         for t in sorted(pritomni):
             if t == tel or len(cizi) >= CIZI_MAX:
@@ -916,15 +988,19 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez, pamet=None):
     prehled = ""
     if not skupina and clovek and firmy.role(clovek, slug) == "kapitan":
         prehled = _prehled_skupin(slug)
-    system = _pokyny(slug, skupina=skupina, kdo=kdo, vlastni=bool(clovek or soubory), napojeni=bool(napojeni),
+    # Chyby a návrhy do ticketů (gateway/tikety.py). Jen když se na Aladina obrátil sám.
+    projekty = {} if spolecne or rozh.get("reakce") else tikety.projekty_pro(slug, tel)
+    system = _pokyny(slug, skupina=skupina, kdo="společné pro celou skupinu" if spolecne else kdo,
+                     vlastni=bool(soubory if spolecne else clovek or soubory), napojeni=bool(napojeni),
                      cizi=[j for j, _, _ in cizi], zminka=bool(rozh.get("jen_zminka")), prehled=bool(prehled), mala=bool(rozh.get("mala")),
                      navazuje=bool(rozh.get("navazuje")), styl=_skupina_styl(slug, jid) if skupina else "",
-                     reakce=bool(rozh.get("reakce")))
+                     reakce=bool(rozh.get("reakce")), sam=sam, projekty=projekty)
     ted = time.strftime("%-d. %-m. %Y, %H:%M", time.localtime())
     system += f"\n* Teď je {ted} (středoevropský čas). Čas a datum říkej podle toho."
     pamet = pamet or text
     s_citaci = _s_citaci(ev, text, slug)
-    dotaz = (f"Dotaz od {jmeno} (odpovídej jemu): {s_citaci}" if skupina else s_citaci)
+    dotaz = (f"Zpráva do skupiny od {jmeno}: {s_citaci}" if sam
+             else f"Dotaz od {jmeno} (odpovídej jemu): {s_citaci}" if skupina else s_citaci)
     if prehled:
         dotaz = f"Zprávy ze skupin:\n{prehled}\n\nDotaz: {s_citaci}"
     hist, refs = _ocislovat(_skupina_historie(slug, klic) if skupina else _historie(slug, klic))
@@ -938,12 +1014,24 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez, pamet=None):
         else:
             _zapamatuj(slug, klic, kdo_, t_, mid_)
 
-    if rozh.get("reakce"):
+    if rozh.get("reakce") or sam:
         odpoved = REAKCE.sub("", odpoved or "").strip()   # na reakci se reakcí neodpovídá
     if ((skupina or rozh.get("reakce")) and (TICHO.search(odpoved or "")
                                             or (not odpoved and (rozh.get("jen_zminka") or rozh.get("reakce"))))):
         zapsat(jmeno, s_citaci, mid)                # jen padlo jméno / jen reakce a nic po něm nechtějí: mlčí
         return
+    if skupina:
+        _ozval_se_sam(slug, jid, spolecne)
+    m = tikety.ZNACKA.search(odpoved or "")
+    if m:
+        navrh = tikety.navrhnout(slug, komu, tel, jmeno, *m.groups()) if projekty else None
+        odpoved = tikety.ZNACKA.sub("", odpoved).strip()
+        if navrh:
+            zapsat(jmeno, _s_citaci(ev, pamet, slug), mid)
+            zapsat("Asistent", navrh)
+            odpovez(navrh, citovat=True)
+            return
+        odpoved = odpoved or "Ticket se mi nepovedlo sepsat, zkus to prosím popsat jinak."
     m = POVOLENI.search(odpoved or "")
     if m:
         i, navrh = int(m.group(1)) - 1, m.group(2).strip()[:MAX_ODPOVED]
@@ -1102,6 +1190,22 @@ def udalost(slug, ev):
     if not dm and akce in ("kontext", "skupina", "limit") and text and _svoleni(slug, ev, text, out):
         whatsapp.zaznam("zprava", slug, "", rozhodnuti="svoleni", typ=ev.get("typ"))
         return out
+
+    if akce in ("kontext", "skupina", "clovek") and text:
+        # „zapiš“ / „nech to“ k ticketu, který jsem tomuhle člověku v tomhle chatu sepsal
+        r = tikety.potvrdit(slug, komu, ev.get("od"), text)
+        if r:
+            jmeno = str(ev.get("jmeno") or "někdo") if not dm else "Ty"
+            if dm:
+                klic = f"u{rozh['uid']}" if rozh.get("uid") else "h" + whatsapp.telefon(ev.get("od"))
+                _zapamatuj(slug, klic, jmeno, text, str(ev.get("id") or ""))
+                _zapamatuj(slug, klic, "Asistent", r)
+            else:
+                _skupina_zapsat(slug, jid, ev.get("skupina_nazev"), jmeno, text, ev.get("id"))
+                _skupina_zapsat(slug, jid, ev.get("skupina_nazev"), "Asistent", r)
+            odpovez(r, citovat=True)
+            whatsapp.zaznam("zprava", slug, "", rozhodnuti="ticket", typ=ev.get("typ"))
+            return out
 
     if akce == "kontext":
         _skupina_zapsat(slug, ev.get("skupina"), ev.get("skupina_nazev"), str(ev.get("jmeno") or "někdo"),

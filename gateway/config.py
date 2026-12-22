@@ -81,10 +81,9 @@ CLAUDE_TOKENS_DIR = os.environ.get("HUB_GW_CLAUDE_TOKENS_DIR",
 # a hub ho zapíše do ~/.claude/hub-web.json (hub/web.py).
 WEB_FTP_DIR = os.environ.get("HUB_GW_WEB_DIR", os.path.join(GATEWAY_DIR, "web-ftp"))
 
-# Tlačítko Nahlásit chybu / Podat návrh v prostorech (Verxee Debug,
-# hub/static/verxee.js): veřejný klíč `vxd_…` (claude-hub-admin verxee set).
-# Do prostoru přijde v hub-config.json při jeho startu; bez souboru se
-# tlačítko neukáže.
+# Tlačítko Chyba / Návrh v prostorech (hub/static/verxee.js): veřejný klíč
+# `ptk_…` z Pendula (claude-hub-admin verxee set). Do prostoru přijde
+# v hub-config.json při jeho startu; bez souboru platí výchozí projekt Aladin.
 VERXEE_KLIC_FILE = os.environ.get("HUB_GW_VERXEE_KLIC_FILE",
                                   os.path.join(GATEWAY_DIR, "verxee-debug-klic"))
 

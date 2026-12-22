@@ -189,6 +189,31 @@ def cmd_sdilene(a, args):
         print("  členové: " + (", ".join(m["email"] for m in v["members"]) or "nikdo"))
 
 
+def cmd_tikety(a, args):
+    """Chyby a návrhy z WhatsAppu do ticketů v Pendulu (gateway/tikety.py)."""
+    from . import tikety
+    hod = args.hodnoty
+    if args.action == "projekt":
+        if len(hod) < 2:
+            raise ValueError("tikety projekt ZKRATKA ptk_… [--popis …]")
+        tikety.pridat_projekt(hod[0], hod[1], args.popis)
+    elif args.action == "clovek":
+        if not hod:
+            raise ValueError("tikety clovek +420… [Jméno]")
+        tikety.pridat_cloveka(hod[0], " ".join(hod[1:]))
+    elif args.action == "odebrat":
+        if not hod:
+            raise ValueError("tikety odebrat ZKRATKA | +420…")
+        tikety.odebrat(hod[0])
+    d = tikety.nastaveni()
+    for z, p in d["projekty"].items():
+        print(f'projekt {z}: {p.get("popis") or ""}'.rstrip())
+    print("Zakládat smí členové firmy s číslem v účtu" + (" a navíc:" if d["lide"] else "."))
+    for t, j in d["lide"].items():
+        print(f"  +{t} {j}".rstrip())
+    print(f'Nejvýš {d["na_den"]} ticketů za den.')
+
+
 def cmd_2fa(a, args):
     """Dvoufázové ověření: stav, reset (ztracený telefon i záložní kódy), nebo
     pravidlo serveru (povinné / odklad, gateway/dvafa.py)."""
@@ -627,24 +652,24 @@ def cmd_web(a, args):
 
 
 def cmd_verxee(a, args):
-    """Tlačítko Nahlásit chybu / Podat návrh (Verxee Debug) v prostorech. Klíč je
-    veřejný (skončí ve stránce); v portálu alba-rosa.cz/debug → Klíče a domény
-    musí mít mezi doménami adresu brány."""
+    """Tlačítko Nahlásit chybu / Podat návrh v prostorech: zakládá tickety v Pendulu.
+    Klíč je veřejný (skončí ve stránce); v Pendulu → projekt → Tickety → Nasazení
+    na web musí mít mezi doménami adresu brány."""
     path = config.VERXEE_KLIC_FILE
     if args.action == "status":
         klic = workspace.verxee_klic()
-        print(("Klíč: " + klic) if klic else "Tlačítko je vypnuté (klíč není nastavený).")
+        print(("Klíč: " + klic) if klic else "Klíč není nastavený.")
         return
     if args.action == "remove":
         try:
             os.remove(path)
         except FileNotFoundError:
             pass
-        print("Klíč smazán. Tlačítko zmizí s dalším startem prostoru.")
+        print("Klíč smazán. Od dalšího startu prostoru platí výchozí projekt Aladin.")
         return
     klic = (args.klic or "").strip()
     if not workspace.VERXEE_KLIC.fullmatch(klic):
-        raise ValueError("Klíč vypadá jako vxd_ a 24 znaků 0–9 a a–f.")
+        raise ValueError("Klíč vypadá jako ptk_ a 24 znaků 0–9 a a–f.")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="ascii") as fh:
@@ -1186,9 +1211,9 @@ def build_parser():
     wb.add_argument("--remove", action="store_true", help="web účtu odebrat")
     wb.set_defaults(func=cmd_web)
 
-    vx = sub.add_parser("verxee", help="tlačítko Nahlásit chybu / Podat návrh (klíč vxd_…)")
+    vx = sub.add_parser("verxee", help="tlačítko Nahlásit chybu / Podat návrh (klíč ptk_… z Pendula)")
     vx.add_argument("action", choices=("status", "set", "remove"))
-    vx.add_argument("klic", nargs="?", default="", help="klíč vxd_… z alba-rosa.cz/debug")
+    vx.add_argument("klic", nargs="?", default="", help="klíč ptk_… (Pendulum → projekt → Tickety → Nasazení na web)")
     vx.set_defaults(func=cmd_verxee)
 
     rg = sub.add_parser("registrace", help="veřejná registrace na /registrace (limity, zapnutí)")
@@ -1238,6 +1263,12 @@ def build_parser():
     tf.add_argument("--odklad", type=int, default=0,
                     help="u pravidlo povinne: kolik dní (0–30) ho jde odložit")
     tf.set_defaults(func=cmd_2fa)
+
+    ti = sub.add_parser("tikety", help="chyby a návrhy z WhatsAppu do ticketů v Pendulu: projekty, lidé")
+    ti.add_argument("action", nargs="?", default="status", choices=("status", "projekt", "clovek", "odebrat"))
+    ti.add_argument("hodnoty", nargs="*", default=[])
+    ti.add_argument("--popis", default="")
+    ti.set_defaults(func=cmd_tikety)
 
     zk = sub.add_parser("zamky", help="zablokovaná přihlášení po špatných pokusech: výpis, odemknutí")
     zk.add_argument("action", nargs="?", default="status", choices=("status", "odemknout"))

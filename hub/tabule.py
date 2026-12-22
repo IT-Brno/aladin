@@ -38,9 +38,16 @@ NAVOD = (
     '{"typ":"elipsa","x":…,"y":…,"w":…,"h":…,"text":…}, '
     '{"typ":"sipka","od":[200,75],"do":[360,75],"text":"po přihlášení"}, '
     '{"typ":"cara","body":[[x,y],…]}, {"typ":"text","x":…,"y":…,"text":…}, '
-    '{"typ":"listek","x":…,"y":…,"text":…}; volitelně "barva":"#e11d48". '
+    '{"typ":"listek","x":…,"y":…,"text":…}, {"typ":"sekce","x":…,"y":…,"w":…,"h":…,"text":"1 — Název"}, '
+    '{"typ":"tabulka","x":…,"y":…,"w":600,"radky":[["Kdo","Cíl"],["Jan","!doplnit"]]} (první řádek je hlavička, '
+    '"!" na začátku buňky = čeká na rozhodnutí); volitelně "barva":"#e11d48". '
     '"smazat":true nejdřív smaže tvé předchozí kresby, "popis":"…" řekne, co kreslíš.'
 )
+
+
+# Vzhled tabule platí pro všechny chaty (tlačítko Vzhled na tabuli, Nastavení → Vzhled).
+VZHLED = {"platno": ("svetle", "tmave", "motiv"), "tvary": ("obrys", "plne")}
+MAX_POKYN = 500
 
 
 def slozka():
@@ -76,6 +83,48 @@ def uloz(klic, data):
     return True
 
 
+def _cesta_vzhledu():
+    return os.path.join(slozka(), "vzhled.nastaveni.json")      # tečka: s klíčem chatu se nepotká
+
+
+def _platny_vzhled(d):
+    d = d if isinstance(d, dict) else {}
+    v = {k: d[k] if d.get(k) in moznosti else moznosti[0] for k, moznosti in VZHLED.items()}
+    v["pokyn"] = " ".join(d["pokyn"].split())[:MAX_POKYN] if isinstance(d.get("pokyn"), str) else ""
+    return v
+
+
+def vzhled():
+    try:
+        with open(_cesta_vzhledu(), encoding="utf-8") as fh:
+            return _platny_vzhled(json.load(fh))
+    except (OSError, ValueError):
+        return _platny_vzhled(None)
+
+
+def uloz_vzhled(d):
+    v = _platny_vzhled(d)
+    os.makedirs(slozka(), exist_ok=True)
+    tmp = _cesta_vzhledu() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(v, fh, ensure_ascii=False)
+    os.replace(tmp, _cesta_vzhledu())
+    return v
+
+
+def navod_text():
+    """NAVOD + jak to na téhle tabuli vypadá a jak si uživatel přeje, aby Claude kreslil."""
+    v = vzhled()
+    casti = [NAVOD]
+    if v["platno"] == "tmave":
+        casti.append("Plátno je tmavé, černou a tmavé barvy nepoužívej.")
+    if v["tvary"] == "plne":
+        casti.append("Tvary se kreslí jako plné karty: barvou jen zvýrazni, co je důležité, a související věci dej do sekce.")
+    if v["pokyn"]:
+        casti.append(f"Uživatel chce, abys kreslil takhle: {v['pokyn']}")
+    return " ".join(casti)
+
+
 # ── popis kresby pro Clauda ─────────────────────────────────────────────────
 
 def _cislo(v, vychozi=0.0):
@@ -89,7 +138,7 @@ def _cislo(v, vychozi=0.0):
 def _ram(p):
     """(x1, y1, x2, y2) prvku."""
     typ = p.get("typ")
-    if typ in ("box", "elipsa", "listek"):
+    if typ in ("box", "elipsa", "listek", "tabulka"):
         x, y = _cislo(p.get("x")), _cislo(p.get("y"))
         w = _cislo(p.get("w"), 160 if typ == "listek" else 0)
         h = _cislo(p.get("h"), 110 if typ == "listek" else 0)
@@ -124,7 +173,8 @@ def _uvnitr(bod, ram, okraj=24):
 
 def _jmeno(p, i):
     text = " ".join(str(p.get("text") or "").split())
-    druh = {"box": "obdélník", "elipsa": "elipsa", "listek": "lísteček", "text": "text"}.get(p.get("typ"), "prvek")
+    druh = {"box": "obdélník", "elipsa": "elipsa", "listek": "lísteček", "text": "text",
+            "tabulka": "tabulka"}.get(p.get("typ"), "prvek")
     return f"{druh} „{text[:60]}“" if text else f"{druh} #{i + 1}"
 
 
@@ -151,12 +201,15 @@ def popis(prvky, sirka=1200, vyska=800):
     """Prvky z tabule → řádky popisu, které Claude přečte bez obrázku."""
     prvky = [p for p in (prvky or [])[:MAX_PRVKU] if isinstance(p, dict) and not p.get("odClauda")]
     sirka, vyska = max(1.0, _cislo(sirka, 1200)), max(1.0, _cislo(vyska, 800))
-    tvary = [(i, p, _ram(p)) for i, p in enumerate(prvky) if p.get("typ") in ("box", "elipsa", "listek", "text")]
+    tvary = [(i, p, _ram(p)) for i, p in enumerate(prvky) 
+             if p.get("typ") in ("box", "elipsa", "listek", "text", "tabulka")]
     radky = []
     for i, p, ram in tvary:
         r = [round(v) for v in ram]
         radky.append(f"- {_jmeno(p, i)} {_kde(ram, sirka, vyska)} (x {r[0]}–{r[2]}, y {r[1]}–{r[3]})"
                      + (f", barva {p['barva']}" if p.get("barva") and str(p["barva"]).lower() not in ("#1b1b1f", "#fde68a") else ""))
+        if p.get("typ") == "tabulka" and isinstance(p.get("radky"), list):
+            radky.extend("    | " + " | ".join(str(b)[:60] for b in r) for r in p["radky"][:60] if isinstance(r, list))
     tahu = 0
     for i, p in enumerate(prvky):
         typ = p.get("typ")
@@ -185,7 +238,7 @@ def zprava(cesta_png, prvky, poznamka="", sirka=1200, vyska=800, navod=True):
         radky.append(f"Co je na tabuli ({round(_cislo(sirka))}×{round(_cislo(vyska))} px):")
         radky.extend(popsano)
     if navod:
-        radky.append(NAVOD)
+        radky.append(navod_text())
     return "\n".join(radky)
 
 
@@ -308,6 +361,8 @@ def api(name, query, payload, tag="", prepis=lambda: ""):
             if payload.get("data") is not None:
                 return {"ok": uloz(klic, payload.get("data"))}, 200
             return {"data": nacti(klic)}, 200
+        if name == "tabule-vzhled":
+            return {"vzhled": uloz_vzhled(payload["vzhled"]) if "vzhled" in payload else vzhled()}, 200
         if name == "tabule-poslat":
             cesta = uloz_png(payload.get("png"))
             return {"path": cesta, "text": zprava(cesta, payload.get("prvky"), payload.get("poznamka"),
