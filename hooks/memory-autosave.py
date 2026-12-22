@@ -295,7 +295,7 @@ def closed_tabs(tags):
 # ── výtah z přepisu ──────────────────────────────────────────────────────────
 REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 TAG_BLOCK_RE = re.compile(
-    r"<(local-command-stdout|local-command-stderr|task-notification|"
+    r"<(local-command-stdout|local-command-stderr|task-notification|bash-input|bash-stdout|bash-stderr|"
     r"command-message)>.*?</\1>", re.S)
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # Soubory v kontextu (hub/kontext_soubory.py): blok cest, ze kterých Claude čte.

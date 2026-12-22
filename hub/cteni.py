@@ -37,6 +37,7 @@ import threading
 import time
 
 from . import chats
+from . import citace
 from . import core
 from . import rewind
 
@@ -100,6 +101,40 @@ _POZNAMKA_HARNESS = re.compile(r"^\s*\[harness:[^\n]*\]\s*")
 # zprávu od člověka, jen obalenou značkou — bez ní by ve čtení nebyl vidět.
 _VYPIS = re.compile(r"<local-command-(stdout|stderr)>(.*?)</local-command-\1>", re.S)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+
+
+# Příkaz pro terminál (`! příkaz`). Claude Code ho zapíše, až doběhne, jako dvě zprávy
+# „od člověka“: <bash-input> a <bash-stdout>/<bash-stderr> (2.1.356 dává obojí do stdout).
+_BASH_VSTUP = re.compile(r"\s*<bash-input>(.*?)</bash-input>", re.S)
+_BASH_VYSTUP = re.compile(r"<bash-(stdout|stderr)>(.*?)</bash-\1>", re.S)
+# sudo se v chatu nemá kde zeptat na heslo — holá anglická hláška nikomu nepomůže.
+_BEZ_VYPISU = "(Bash completed with no output)"
+_CHCE_HESLO = re.compile(r"sudo: .*(a terminal is required|a password is required|no tty present)", re.I)
+
+
+def _bash(text):
+    """Bloky z `! příkazu`: co člověk pustil (`me` s `prikaz`) a co to vypsalo
+    (`out` s `prikaz`). None = zpráva žádný takový příkaz nenese."""
+    vstup = _BASH_VSTUP.match(text)
+    if vstup:
+        prikaz = vstup.group(1).strip()
+        text = "! " + prikaz
+        return [{"kind": "me", "text": _zkrat(text, MAX_TEXT), "images": [],
+                 # Ve frontě (queue-operation) stojí příkaz bez vykřičníku — klíč musí sedět.
+                 "key": _klic(prikaz), "prikaz": _zkrat(prikaz, MAX_TEXT)}]
+    casti = _BASH_VYSTUP.findall(text) if text.lstrip().startswith("<bash-std") else []
+    if not casti:
+        return None
+    out = []
+    for druh, obsah in casti:
+        obsah = _ANSI.sub("", obsah).strip("\n")
+        if obsah.strip() in ("", _BEZ_VYPISU):
+            continue
+        blok = {"kind": "out", "prikaz": True, "text": _zkrat(obsah, MAX_RESULT), "err": druh == "stderr"}
+        if _CHCE_HESLO.search(obsah):
+            blok["heslo"] = True
+        out.append(blok)
+    return out or [{"kind": "out", "prikaz": True, "text": "", "err": False}]
 
 
 # Přepnutí modelu a effortu (i automatické z bubliny) — do čtení jako tichý
@@ -179,6 +214,10 @@ def _zprava_cloveka(obsah):
     obrazku = max(len(cesty), len(vlozene), casti, len(_IMAGE_TAG.findall(text)))
     if obrazku:
         blok["obrazku"] = obrazku
+    # Odpověď na konkrétní zprávu (hub/citace.py): citace je zvlášť, ne v textu.
+    text, citovano = citace.rozeber(text)
+    if citovano:
+        blok["text"], blok["citace"] = _zkrat(text, MAX_TEXT), citovano
     # Zpráva z rozšíření do prohlížeče (hub/rozsireni.py): blok o stránce je pro
     # Clauda; v bublině jen to, co člověk napsal, a stránka jako příloha.
     stranka = _STRANKA.search(text)
@@ -727,6 +766,11 @@ def _bloky_zpravy(entry):
                 out.extend(_oznameni(obsah))
             if "<local-command-" in obsah:
                 out.extend(_vypisy(obsah))
+            bash = _bash(obsah)
+            if bash is not None:
+                for blok in bash:
+                    blok["ts"] = str(entry.get("timestamp") or "")
+                return out + bash
             od = _zprava_od_session(obsah)
             if od:
                 return out + [od]

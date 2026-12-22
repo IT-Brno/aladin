@@ -26,6 +26,7 @@ import re
 import threading
 import time
 
+from . import citace
 from . import core, cteni
 
 SOUBOR = os.path.join(core.CLAUDE_DIR, "hub-fronta.json")
@@ -460,10 +461,24 @@ def _lze_za_behu(s, cesta, text):
     return all(obraz.rfind(m) < beh for m in _DIALOG)
 
 
+def _v_prikazu(s):
+    """V poli Claude Code zůstal rozepsaný `! příkaz` (pod polem svítí „! for shell
+    mode“). Zpráva napsaná za něj by se spustila v terminálu místo doručení."""
+    try:
+        obraz = _ANSI.sub("", bytes(s.buffer[-6000:]).decode("utf-8", "replace")).lower()
+    except Exception:
+        return False
+    rezim = max(obraz.rfind("! for shell mode"), obraz.rfind("! for bash mode"))
+    return rezim >= 0 and rezim > max(obraz.rfind("shift+tab to cycle"), obraz.rfind("to interrupt"))
+
+
 def _napis(s, text):
     """Text a Enter zvlášť, s pauzou: slepené by je Claude Code vzal jako vložení."""
+    if _v_prikazu(s):
+        s.pty.write(b"\x15\x7f" * 8)                 # smazat příkaz a opustit režim; v prázdném poli nic nedělá
+        time.sleep(0.2)
     vlozit = "\n" in text or text.startswith("?")
-    data = ("\x1b[200~" + text + "\x1b[201~") if vlozit else text
+    data = citace.napis(text) or (("\x1b[200~" + text + "\x1b[201~") if vlozit else text)
     s.posledni = time.time()
     s.pty.write(data.encode("utf-8"))
     time.sleep(0.2)

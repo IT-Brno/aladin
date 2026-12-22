@@ -5474,6 +5474,8 @@ function zapniCteni(tab) {
                                        sdileny: () => { const r = relaceTabu(tab); return r ? {ja: r.majitel, majitel: r.majitel} : null; },
                                        // Tlačítko rychlé odpovědi pod odpovědí Clauda.
                                        odpovez: (text) => !!(tab.composer && tab.composer.run(text + '\r')),
+                                       // Odpověď na konkrétní zprávu: citace nad pole na psaní (citace.js).
+                                       odpovedet: (c) => !!(tab.composer && tab.composer.odpovedet && tab.composer.odpovedet(c)),
                                        // Panel Průběh vpravo (renderPrehled).
                                        prehled: () => { if (ACTIVE === tab) showActionbar(tab); }});
     // Co na serveru po restartu nebo reloadu ještě čeká, se ukáže znovu — i pozastavení.

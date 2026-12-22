@@ -17,6 +17,7 @@ import stat
 import threading
 import time
 
+from . import citace
 from . import core
 
 HEAD = 128 * 1024
@@ -25,8 +26,9 @@ _CACHE = {}                      # cesta -> (velikost, mtime, info)
 _LOCK = threading.Lock()
 # Mezipaměť přežije restart hubu: bez ní první načtení seznamu po startu četlo
 # začátek a konec každého přepisu (stovky souborů, přes vteřinu čekání).
-_DISK_VERSION = 5                # 3: náhled poslední zprávy (`posledni`); 4: bez shrnutí po zkrácení kontextu;
-                                 # 5: název a náhled bez bloku zmínky agenta a bez <pasted_content>
+_DISK_VERSION = 6                # 3: náhled poslední zprávy (`posledni`); 4: bez shrnutí po zkrácení kontextu;
+                                 # 5: název a náhled bez bloku zmínky agenta a bez <pasted_content>;
+                                 # 6: bez citace (odpověď na zprávu) a bez `! příkazů`
 _disk_loaded = False
 _disk_saved = [0.0]              # kdy naposled — rozepsaný chat se mění pořád
 # Značky, které Claude Code vkládá do uživatelských zpráv a člověk je nepsal.
@@ -76,8 +78,10 @@ def prompt_text(entry):
             or entry.get("isCompactSummary"):
         return ""
     content = _obsah(entry)
-    if not content:
+    # `! příkaz` a jeho výpis (terminál v chatu) nejsou zpráva Claudovi.
+    if not content or content.lstrip().startswith(("<bash-input>", "<bash-stdout>", "<bash-stderr>")):
         return ""
+    content = citace.rozeber(content)[0]
     command = re.search(r"<command-name>(.*?)</command-name>", content, re.S)
     if command:
         args = re.search(r"<command-args>(.*?)</command-args>", content, re.S)

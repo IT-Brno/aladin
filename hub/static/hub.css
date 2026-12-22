@@ -2841,6 +2841,38 @@ select option { background-color: var(--bg-card); color: var(--fg-bright); }
   border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
 .cteni-vypis.chyba .cteni-vypis-ico { color: var(--red); }
 
+/* `! příkaz`: bublina s příkazem a pod ní, co vypsal. */
+.cteni-prikaz { font-family: ui-monospace, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cteni-prikaz-znak { color: var(--accent); font-weight: 700; margin-right: 8px; user-select: none; }
+.cteni-vystup { display: block; padding: 8px 12px; }
+.cteni-vystup-text { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
+.cteni-vystup.prazdny { font-family: inherit; }
+.cteni-vystup-rada { align-self: flex-start; max-width: 85%; font-size: 13px; line-height: 1.5; color: var(--fg); }
+
+/* Odpověď na konkrétní zprávu (citace.js): nad polem na psaní a v bublině. */
+.citace {
+  display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; text-align: left; font: inherit;
+  padding: 6px 10px; border: 0; border-left: 3px solid var(--accent); border-radius: 8px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg);
+}
+.citace-telo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.citace-kdo { font-size: 12px; font-weight: 600; color: var(--accent); }
+.citace-text {
+  font-size: 12.5px; line-height: 1.4; color: var(--dim); white-space: pre-line; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.citace.v-bubline { margin-bottom: 6px; cursor: pointer; }
+.citace.v-bubline .citace-text { -webkit-line-clamp: 3; }
+.citace.v-bubline:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.citace-pruh { padding: 2px 0 7px; }
+.citace-pruh:has(+ .cteni-write) { padding: 8px 14px 0; }        /* sdílený chat: zarovnat s polem */
+.citace-pruh[hidden] { display: none; }
+.citace-zavrit {
+  flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; cursor: pointer;
+  background: none; color: var(--dim); font: inherit; font-size: 18px; line-height: 1;
+}
+.citace-zavrit:hover { background: var(--card-hover); color: var(--fg-bright); }
+
 /* Agenti na pozadí — proužek na konci konverzace, klepnutím k jejich kartě. */
 .cteni-pozadi {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 8px;

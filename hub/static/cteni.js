@@ -285,12 +285,17 @@
   const DUL_BARVY = ['#e0843c', '#f85149', '#3fb950', '#4c97f0', '#a371f7', '#d29922', '#e5609c'];
   const DUL_JMENA = {'#e0843c': 'oranžová', '#f85149': 'červená', '#3fb950': 'zelená', '#4c97f0': 'modrá',
                      '#a371f7': 'fialová', '#d29922': 'žlutá', '#e5609c': 'růžová'};
-  function paleta(kotva, aktualni, vyber, odeber, kopie, reakce) {
+  function paleta(kotva, aktualni, vyber, odeber, kopie, reakce, odpovedet) {
     document.querySelectorAll('.dul-paleta').forEach((n) => n.remove());
     if (global.HubReakce) global.HubReakce.zavri();
     const box = el('div', 'dul-paleta');
     // Reakce na zprávu (reakce.js) — nahoře, jako ve WhatsAppu.
     if (reakce) { box.classList.add('s-reakcemi'); box.appendChild(reakce(() => zavri())); }
+    if (odpovedet) {
+      const o = el('button', 'dul-kopie', 'Odpovědět');
+      o.onclick = (ev) => { ev.stopPropagation(); zavri(); odpovedet(); };
+      box.appendChild(o);
+    }
     // Kopírování (jen u zpráv ve Čtení): celá zpráva, a když je co, i označený kousek.
     if (kopie && kopie.zprava) {
       const z = el('button', 'dul-kopie', 'Kopírovat zprávu');
@@ -1102,7 +1107,7 @@
                                   odpovez = null, stahovani = null, znovu = null, jeOnline = null,
                                   pozastaveno = null, pozastavit = null, serverZnovu = null, serverIhned = null,
                                   serverSeznam = null, serverUprav = null, serverSmaz = null,
-                                  rozvetvit = null, odchozi = null, zahod = null, naZivo = null, reakce = null} = {}) {
+                                  odpovedet = null, rozvetvit = null, odchozi = null, zahod = null, naZivo = null, reakce = null} = {}) {
     const st = stahovani || vychoziStahovani();
     /* Odkaz v Markdownu je <a> bez href (vault.js) — sám nikam nevede,
        otevřít ho musí hub. V okně appky by holý odkaz stejně nic neudělal. */
@@ -1480,6 +1485,19 @@
           tl.addEventListener('pointerdown', (e) => e.preventDefault());
           tl.onclick = () => { zkopiruj(text); skryj(); };
           lista.appendChild(tl);
+          if (odpovedet) {
+            const od = el('button', 'cteni-vyber-tl', 'Odpovědět na výběr');
+            od.addEventListener('mousedown', (e) => e.preventDefault());
+            od.addEventListener('pointerdown', (e) => e.preventDefault());
+            od.onclick = () => {
+              const uzel = window.getSelection().anchorNode;
+              const row = uzel && (uzel.closest ? uzel : uzel.parentElement);
+              odpovedet({autor: autorZpravy(row), text});
+              window.getSelection().removeAllRanges();
+              skryj();
+            };
+            lista.appendChild(od);
+          }
         }
         if (lista.parentNode !== root) root.appendChild(lista);
         const zapis = root.querySelector('.cteni-write');
@@ -1491,7 +1509,7 @@
     }
     pripojListuVyberu();
     // Pravý klik / podržení zprávy: vybereš barvu nebo zprávu zkopíruješ.
-    function dulMenu(ev, k, text, rk) {
+    function dulMenu(ev, k, text, rk, row) {
       ev.preventDefault();
       ev.stopPropagation();
       dulNacti();
@@ -1500,7 +1518,8 @@
       paleta({x: ev.clientX, y: ev.clientY}, d && d.barva, (b) => dulPridej(k, text, b),
              d ? () => dulOdeber(k) : null,
              copy ? {zprava: () => zkopiruj(text), vyber: oznaceno ? () => zkopiruj(oznaceno) : null} : null,
-             rk ? (hotovo) => rk.chat.rada(rk.rid, hotovo) : null);
+             rk ? (hotovo) => rk.chat.rada(rk.rid, hotovo) : null,
+             odpovedet && row ? () => odpovedet({autor: autorZpravy(row), text: oznaceno || text}) : null);
     }
     /* Stejná věta napsaná dvakrát jsou dvě zprávy, každá s vlastní poznámkou:
        první má starý klíč (uložené poznámky se nerozbijí), další #2, #3… */
@@ -1515,7 +1534,7 @@
       row.addEventListener('contextmenu', (ev) => {
         // Odkazy a vybraný text nech prohlížeči — menu až na prázdné místo zprávy.
         if (ev.target.closest('a, img') || String(window.getSelection()).trim()) return;
-        dulMenu(ev, k, text, row._rk);
+        dulMenu(ev, k, text, row._rk, row);
       });
       row.classList.add('ma-poznamku');
       dulRadky.set(k, row);
@@ -1529,6 +1548,21 @@
       row.classList.add('dul-blik');
       setTimeout(() => row.classList.remove('dul-blik'), 1800);
       return true;
+    }
+
+    /* Odpověď na konkrétní zprávu (citace.js): kdo ji napsal a kde v konverzaci je. */
+    function autorZpravy(uzel) {
+      const row = uzel && uzel.closest ? uzel.closest('.cteni-me, .cteni-say') : null;
+      if (!row || !row.classList.contains('cteni-me')) return 'Aladin';
+      const kdo = row.querySelector('.cteni-kdo');
+      return (kdo && kdo.textContent) || 'Moje zpráva';
+    }
+    function skocNaCitovanou(c) {
+      const cast = (t) => String(t || '').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+      const hledane = cast(c.text).slice(0, 60);
+      const zpravy = hledane ? Array.from(mount.querySelectorAll('.cteni-say, .cteni-bubble > .cteni-text')) : [];
+      const cil = zpravy.reverse().find((z) => cast(z.textContent).includes(hledane));
+      if (!dulSkoc(cil && (cil.closest('.cteni-me') || cil)) && notice) notice('Původní zpráva je výš v historii a teď tu není načtená.');
     }
 
     let zadaniZ = null;               // zadání, které čeká na svůj řádek
@@ -1887,6 +1921,11 @@
     }
 
     function bublina(b, cls, stitek) {
+      // Zpráva z fronty nebo z minula nese citaci ještě v textu (z přepisu chodí zvlášť).
+      if (!b.citace && b.text && global.HubCitace) {
+        const r = global.HubCitace.rozeber(b.text);
+        if (r.citace) b = Object.assign({}, b, r);
+      }
       const row = el('div', 'cteni-me' + (cls ? ' ' + cls : ''));
       let kdo = '';
       const sd = typeof sdileny === 'function' ? sdileny() : sdileny;
@@ -1928,9 +1967,16 @@
         if (ag && ag.barva) chip.style.setProperty('--accent', ag.barva);
         bubble.appendChild(chip);
       }
+      if (b.citace && global.HubCitace) bubble.appendChild(global.HubCitace.bublina(b.citace, skocNaCitovanou));
       const hovor = b.text ? hovorKarta(b.text) : null;
       if (hovor) { row.classList.add('cteni-hovor-row'); bubble.appendChild(hovor); }
-      else if (b.text) bubble.appendChild(textSOdkazy(b.text));
+      else if (/^!\s*\S/.test(b.prikaz ? '!' + b.prikaz : b.text || '')) {
+        // `! příkaz` pro terminál: pustí se rovnou v počítači, Claude ho nespouští.
+        row.classList.add('cteni-prikaz-row');
+        const pr_ = el('code', 'cteni-prikaz');
+        pr_.append(el('span', 'cteni-prikaz-znak', '!'), String(b.prikaz || b.text.replace(/^!\s*/, '')));
+        bubble.appendChild(pr_);
+      } else if (b.text) bubble.appendChild(textSOdkazy(b.text));
       // Soubory v kontextu (kontext.js, hub/kontext_soubory.py): Claude dostal jen cesty, tady čipy.
       if (b.kontext && b.kontext.length && window.HubKontext) bubble.appendChild(window.HubKontext.cipyBubliny(b.kontext));
       // Stránka z rozšíření Aladin v prohlížeči (hub/rozsireni.py): příloha, ne text pro Clauda.
@@ -2011,6 +2057,9 @@
       // Slash příkaz (/usage, /model…) Claude Code často do přepisu nezapíše
       // vůbec, nebo až po zavření svého okna — čekat na potvrzení nemá smysl.
       prikaz: 'Příkaz poslán Claudovi',
+      // `! příkaz`: do přepisu ho Claude Code zapíše i s výpisem, až když doběhne.
+      terminal: 'Příkaz běží…',
+      zastaven: 'Příkaz nedoběhl (zastavený)',
       // Bublina zprávu drží, dokud se spojení nevrátí — pak odejde sama.
       spojeni: 'Čeká na spojení se serverem — odejde sama',
     };
@@ -2019,6 +2068,8 @@
     const PRIKAZ_MS = 8000;
     // Tak dlouho se start čeká bez poznámky; pak nejspíš visí na dotazu.
     const START_DLOUHO_MS = 45000;
+    // `! příkaz` se nikdy neposílá znovu sám — podruhé spuštěný by mohl uškodit.
+    const jeTerminal = (m) => /^!/.test(m.text || '');
     const jePrikaz = (m) => /^\/[a-z][\w:-]*(\s|$)/i.test(m.text || '');
     /* Odchozí zprávy, které drží jen tohle okno (server je nepřevzal: Claude se
        rozjíždí, spojení spadlo, příkaz z bubliny) — uložené v prohlížeči, ať je
@@ -2030,15 +2081,28 @@
       if (!odchozi) return;
       try {
         odchozi.uloz(mistni.filter((m) => !m.server && ODCHOZI_STAVY.has(m.stav) && m.text)
-          .map((m) => ({text: m.text})));
+          .map((m) => ({text: m.plny || m.text})));
       } catch (_) { /* úložiště nedostupné */ }
     }
     function nastavMistni(m, stav) {
       if (stav === 'odesila' && jePrikaz(m)) stav = 'prikaz';
+      if (jeTerminal(m) && (stav === 'odesila' || stav === 'nedoslo' || stav === 'fronta')) stav = 'terminal';
       m.stav = stav;
       m.row.className = 'cteni-me cteni-ceka mistni ' + stav;
-      m.row.querySelector('.cteni-stitek').textContent = stitek(stav);
+      m.row.querySelector('.cteni-stitek').textContent = stav === 'terminal' && pr.pracuje
+        ? 'Příkaz se spustí, až Claude dokončí práci' : stitek(stav);
       clearTimeout(m.timer);
+      if (stav === 'terminal') {
+        // Zastavený příkaz Claude Code do přepisu nezapíše. Když se dvakrát za sebou
+        // nepracuje a příkaz v přepisu pořád není, už nedoběhne.
+        let klid = 0;
+        const hlidej = () => {
+          if (!m.row.isConnected || m.stav !== 'terminal') return;
+          klid = pr.pracuje ? 0 : klid + 1;
+          if (klid >= 3) nastavMistni(m, 'zastaven'); else m.timer = setTimeout(hlidej, 2000);
+        };
+        m.timer = setTimeout(hlidej, 2000);
+      }
       if (stav === 'odesila') m.timer = setTimeout(() => nastavMistni(m, pr.pracuje ? 'fronta' : 'nedoslo'), NEDOSLO_MS);
       if (stav === 'nedoslo' && !m.server) m.timer = setTimeout(() => zkusZnovu(m), RETRY_MS);
       ukazPomoc(m);
@@ -2071,7 +2135,7 @@
         return;
       }
       m.pokusy = (m.pokusy || 0) + 1;
-      if (znovu && znovu(m.text)) nastavMistni(m, 'odesila');
+      if (znovu && znovu(m.plny || m.text)) nastavMistni(m, 'odesila');
       else m.timer = setTimeout(() => zkusZnovu(m), RETRY_MS);
     }
     /* Pod zprávou, která nedošla: co se děje a dvě tlačítka — poslat hned znovu
@@ -2154,7 +2218,7 @@
     /* Zpráva, kterou drží jen tohle okno a Claude ji nepřevzal (nedošla, čeká
        na start, na spojení): smazat jde vždycky — přestane se zkoušet znovu
        a z pole Claude Code se smaže, pokud v něm visí. */
-    const MISTNI_SMAZAT = new Set(['nedoslo', 'start', 'spojeni']);
+    const MISTNI_SMAZAT = new Set(['nedoslo', 'start', 'spojeni', 'zastaven']);
     function ukazAkce(m) {
       let box = m.row.querySelector('.cteni-akce');
       const mistniLze = !m.server && MISTNI_SMAZAT.has(m.stav);
@@ -2188,11 +2252,15 @@
       box.querySelector('.cteni-akce-uprav').hidden = m.stav === 'nedoslo';
     }
     function zmenText(m, text, odjinud) {
-      m.text = String(text || '').trim();
+      const r = global.HubCitace ? global.HubCitace.rozeber(text) : {text, citace: null};
+      m.text = String(r.text || '').trim();
+      m.citace = r.citace;
+      m.plny = r.citace ? text : '';
       m.norm = norm(m.text);
       const bubble = m.row.querySelector('.cteni-bubble');
       if (bubble) {
         for (const ch of Array.from(bubble.children)) if (!ch.classList.contains('cteni-imgs')) ch.remove();
+        if (m.citace) bubble.appendChild(global.HubCitace.bublina(m.citace, skocNaCitovanou));
         bubble.appendChild(textSOdkazy(m.text));
       }
       if (m.edit) {                               // jiné okno předběhlo; rozepsaný text se zahodí
@@ -2230,7 +2298,7 @@
         }
         const box = el('div', 'cteni-editor');
         const ta = el('textarea', 'cteni-editor-pole');
-        ta.value = z.text;
+        ta.value = global.HubCitace ? global.HubCitace.rozeber(z.text).text : z.text;      // citaci upravovat netřeba
         ta.maxLength = MAX_UPRAVA;
         ta.rows = Math.min(12, Math.max(3, z.text.split('\n').length + 1));
         const tl = el('div', 'cteni-pomoc');
@@ -2276,7 +2344,7 @@
       m.zamek = true;
       btn.disabled = true;
       try {
-        const r = await serverUprav(m.fid, text);
+        const r = await serverUprav(m.fid, text + (m.citace ? global.HubCitace.blok(m.citace) : ''));
         if (r && r.ok) { zmenText(m, r.text, false); zavriEditor(m); }
         else if (r && r.stav === 'ceka') hlaska(r.duvod || 'Úprava se nepovedla.');   // chyba vstupu — editor zůstane
         else vysledekNeslo(m, r);
@@ -2310,13 +2378,14 @@
     }
     async function smazMistni(m) {
       if (m.zamek) return;
+      if (m.stav === 'zastaven') { potvrdMistni(m); return; }      // už nic neběží ani nečeká
       m.zamek = true;
       try {
         const dlg = global.HubDialog;
         const otazka = 'Smazat zprávu, kterou Claude nepřevzal? Už se nebude posílat znovu.';
         const ano = dlg ? await dlg.confirm(otazka, {ok: 'Smazat', title: 'Smazat zprávu'}) : global.confirm(otazka);
         if (!ano || !mistni.includes(m)) return;
-        if (zahod && !zahod(m.text)) {
+        if (zahod && !zahod(m.plny || m.text)) {
           hlaska('Zpráva se právě posílá Claudovi — smazat ji už nejde.');
           return;
         }
@@ -2338,8 +2407,10 @@
       try { ulozene = (odchozi && odchozi.nacti()) || []; } catch (_) { ulozene = []; }
       for (const z of ulozene) {
         const text = String((z && z.text) || '').trim();
-        if (!text || mistni.some((m) => m.text === text)) continue;
-        const m = {norm: norm(text), text, row: bublina({text}, '', ' '), fid: '', server: false};
+        if (!text || mistni.some((m) => (m.plny || m.text) === text)) continue;
+        const r = global.HubCitace ? global.HubCitace.rozeber(text) : {text, citace: null};
+        const m = {norm: norm(r.text), text: r.text, row: bublina(r, '', ' '), fid: '', server: false,
+                   citace: r.citace, plny: r.citace ? text : ''};
         mistni.push(m);
         fronta.appendChild(m.row);
         nastavMistni(m, 'nedoslo');
@@ -2363,7 +2434,12 @@
         nastavMistni(byla, stav === 'server' ? 'server' : 'odesila');
         return;
       }
+      if (!z.citace && global.HubCitace) {
+        const r = global.HubCitace.rozeber(z.text);
+        if (r.citace) z = Object.assign({}, z, r, {plny: z.text});
+      }
       const m = {norm: norm(z.text), text: String(z.text || '').trim(), row: bublina(z, '', ' '),
+                 citace: z.citace || null, plny: (z.citace && z.plny) || '',
                  fid: z.fid || '', server: stav === 'server', obrazky: (z.images || []).slice()};
       mistni.push(m);
       fronta.appendChild(m.row);
@@ -2808,7 +2884,8 @@
           cekajici.some((c) => c.key === b.key) && mistni.some((m) => sedi(m, b));
         if (!b.mid) {
           if (zFrontyDalsi) zFrontyDalsi = false;
-          else if (cekajici.length && !dvojice) ztracene(b.key);
+          // `! příkaz` se do přepisu zapíše, až doběhne — co zatím čeká ve frontě, ztracené není.
+          else if (cekajici.length && !dvojice && !b.prikaz) ztracene(b.key);
         }
         if (b.key && !dvojice) zFronty(b.key);           // z fronty rovnou do konverzace
         potvrd(b);
@@ -2816,7 +2893,7 @@
         if (b.tichy) return;
         /* Připomínka od hubu (restart.py) není zpráva člověka — jeden tichý
            řádek, podrobnosti po klepnutí. */
-        if (!/^\[hub\] /.test(b.text || '') && b.text) {
+        if (!/^\[hub\] /.test(b.text || '') && b.text && !b.prikaz) {
           pr.zadani.push({text: b.text.trim().split('\n')[0].slice(0, 140)});
           pr.kroky = [];
           tah = {soubory: [], obrazky: [], karta: null};
@@ -2846,6 +2923,12 @@
         return;
       }
       if (b.kind === 'queued') {
+        // `! příkaz` je ve frontě bez vykřičníku; bublinu odsud už má.
+        const prikaz = mistni.find((m) => jeTerminal(m) && m.norm.replace(/^!\s*/, '') === norm(b.text));
+        if (prikaz) {
+          prikaz.row.querySelector('.cteni-stitek').textContent = 'Příkaz se spustí, až Claude dokončí práci';
+          return;
+        }
         potvrd(b);
         /* The same text again (a recurring task fires every few minutes while
            Claude is still busy) — one bubble with "×N", not a wall of copies. */
@@ -2881,6 +2964,18 @@
         return;
       }
       if (b.kind === 'out') {
+        if (b.prikaz) {
+          // Co vypsal `! příkaz` — jako v terminálu; dlouhý výpis roluje uvnitř.
+          const v = el('div', 'cteni-vypis cteni-vystup' + (b.err ? ' chyba' : ''));
+          v.append(el('pre', 'cteni-vystup-text', b.text || 'Hotovo, příkaz nic nevypsal.'));
+          if (!b.text) v.classList.add('prazdny');
+          mount.appendChild(v);
+          if (b.heslo) {
+            mount.appendChild(el('div', 'cteni-vystup-rada',
+              'Příkaz chce heslo správce a v chatu ho není kam zadat. Pusť ho v aplikaci Terminál, bez vykřičníku na začátku.'));
+          }
+          return;
+        }
         // Výpis slash příkazu (/login, /logout…) — odpověď Claude Code, ne Clauda.
         const box = el('div', 'cteni-vypis' + (b.err ? ' chyba' : ''));
         box.append(el('span', 'cteni-vypis-ico', b.err ? '⚠' : '›'), el('span', '', b.text));
@@ -2936,6 +3031,16 @@
             t.onclick = (ev) => { ev.stopPropagation(); klik(t); };
             ak.appendChild(t);
           };
+          if (odpovedet) {
+            tlac('i-reply', 'Odpovědět na tuhle zprávu', () => {
+              // Označený kousek téhle odpovědi má přednost před celou.
+              const sel = window.getSelection();
+              const kus = sel && !sel.isCollapsed && box.contains(sel.anchorNode) && box.contains(sel.focusNode)
+                ? String(sel).trim() : '';
+              if (!odpovedet({autor: 'Aladin', text: kus || b.text}) && notice) notice('Teď to nejde — pole na psaní není připravené.');
+            });
+            ak.lastChild.onmousedown = (ev) => ev.preventDefault();       // klik nesmí zrušit výběr
+          }
           if (copy) tlac('i-copy', 'Kopírovat odpověď', () => { copy(b.text); if (notice) notice('Odpověď zkopírována.'); });
           // Přečíst nahlas (hlas.js); ukáže se jen s vybraným hlasem.
           if (global.HubHlas) global.HubHlas.tlacitko(ak, b.text, notice);
@@ -3357,7 +3462,7 @@
     const rk = reakceHubu(io, () => ({id: tab.id}));
     const proud = flow(mount, io.imageUrl, {
       reakce: rk,
-      openLink: io.openLink, notice: io.notice, copy: io.copy, odpovez: io.odpovez,
+      openLink: io.openLink, notice: io.notice, copy: io.copy, odpovez: io.odpovez, odpovedet: io.odpovedet || null,
       naPozadi: io.naPozadi || null,
       sdileny: io.sdileny || null,
       znovu: io.znovu || null, zahod: io.zahod || null, jeOnline: io.jeOnline || null, serverZnovu: io.serverZnovu || null, serverIhned: io.serverIhned || null,
@@ -3423,7 +3528,7 @@
       const box = el('div', 'cteni-flow');
       obal.appendChild(box);
       scroll.insertBefore(obal, mount);
-      const starsi = flow(box, io.imageUrl, {
+      const starsi = flow(box, io.imageUrl, {odpovedet: io.odpovedet || null, 
         historie: true, reakce: rk, openLink: io.openLink, notice: io.notice, copy: io.copy,
         sdileny: io.sdileny || null,
         rozvetvit: io.rozvetvit ? (uuid) => io.rozvetvit({id: tab.id}, uuid) : null,
@@ -3839,7 +3944,9 @@
       notice: io.notice, ja: () => mujKlic, majitel: () => share.majitel,
       posli: (rid, e) => io.gw('/reakce', {id: share.id, rid, e}),
     }) : null;
-    const proud = flow(q('.cteni-flow'), obrazek, {reakce: rk, openLink: io.openLink, notice: io.notice, copy: io.copy,
+    const proud = flow(q('.cteni-flow'), obrazek, {
+      odpovedet: (c) => { if (!psat || !citace) return false; citace.nastav(c); window.getSelection().removeAllRanges(); pole.blur(); pole.focus(); return true; },
+      reakce: rk, openLink: io.openLink, notice: io.notice, copy: io.copy,
                                                          sdileny: sdilenoInfo, stahovani});
     scroll.addEventListener('scroll', () => {
       uDna = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < U_DNA;
@@ -3939,15 +4046,19 @@
       if (psat && files && files.length) { ev.preventDefault(); pridejSoubory(files); }
     });
     if (global.HubHlas) global.HubHlas.mic(q('.cteni-mic'), pole, {notice: io.notice});
+    const citace = global.HubCitace ? global.HubCitace.pruh(q('.cteni-write')) : null;   // odpověď na zprávu
 
     async function odeslat() {
       if (!psat) return;
       if (prilohy.some((a) => !a.path)) return io.notice('Počkej, příloha se ještě nahrává.');
       const puvodni = pole.value.trim();
       const cesty = prilohy.map((a) => a.path);
-      const text = cesty.length ? (puvodni ? puvodni + ' ' : 'Příloha: ') + cesty.join(' ') : puvodni;
-      if (!text) return;
+      const holy = cesty.length ? (puvodni ? puvodni + ' ' : 'Příloha: ') + cesty.join(' ') : puvodni;
+      if (!holy) return;
+      const cit = citace ? citace.get() : null;
+      const text = holy + (cit ? global.HubCitace.blok(cit) : '');
       const zaloha = prilohy.slice();
+      if (cit) citace.nastav(null);
       pole.value = '';
       pole.style.height = 'auto';
       uDna = true;
@@ -3955,7 +4066,7 @@
       if (document.body.classList.contains('is-touch')) pole.blur();   // telefon: klávesnice zajede
       prilohy.length = 0;
       kresliPrilohy();
-      const vrat = () => { pole.value = puvodni; prilohy.push(...zaloha); kresliPrilohy(); };
+      const vrat = () => { pole.value = puvodni; prilohy.push(...zaloha); kresliPrilohy(); if (cit) citace.nastav(cit); };
       try {
         const r = await io.gw('/poslat', {id: share.id, text});
         if (r && r.offline) {

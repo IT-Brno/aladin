@@ -51,6 +51,8 @@
      („❯ No, exit"). Rozhoduje se proto podle dvojice: řádek se šipkou a pod
      ním nápověda k režimu nebo zkratkám. */
   const PROMPT = /^\s*[│|]?\s*[❯>›]\s*$|^\s*[│|]?\s*[❯>›]\s+\S/;
+  // Pod polem, když je v něm rozepsaný `! příkaz` pro terminál.
+  const REZIM_PRIKAZU = /^\s*! for (shell|bash) mode\b/i;
   const HINT = /(shift\+tab to cycle|for shortcuts|bypass permissions on|accept edits on|plan mode on|auto-accept edits|manual mode on)/i;
 
   // Dotazy, které Claude Code kreslí místo vstupního pole. Bublina jim musí
@@ -860,6 +862,9 @@
       global.HubKontext.pripoj(tab, {box: root.querySelector('.composer-box'), pred: attBox, input,
         prekresli: () => { if (shown) { dirty = true; fitOver(); } syncHeight(); }});
     }
+    /* Odpověď na konkrétní zprávu (citace.js): citace nad polem, odejde s příští zprávou. */
+    const citace = global.HubCitace && AG.full ? global.HubCitace.pruh(attBox, {
+      zmena: () => { if (shown) { dirty = true; fitOver(); } syncHeight(); }}) : null;
     const modelBtn = root.querySelector('[data-act=model]');
     const modelChip = modelBtn.querySelector('.val');
     const modeBtn = root.querySelector('[data-act=mode]');
@@ -1008,7 +1013,7 @@
       clearTimeout(nazorTimer);
       if (!auto || !io.autoModel) return;
       const text = input.value.trim();
-      if (text.length < 25 || text.startsWith('/') || nazory.has(text)) return;
+      if (text.length < 25 || /^[\/!]/.test(text) || nazory.has(text)) return;
       nazorTimer = setTimeout(() => {
         if (input.value.trim() !== text || nazory.has(text)) return;
         nazory.set(text, null);                    // ptá se — neptat znovu
@@ -1038,7 +1043,7 @@
     /* Před odesláním: přepnout model a effort, když je potřeba — jen pro
        zprávu, kterou napsal člověk, a jen když Claude nepracuje. */
     function autoPredOdeslanim(text) {
-      if (!auto || !AG.full || !text.trim() || text.trim().startsWith('/')) return;
+      if (!auto || !AG.full || !text.trim() || /^\s*[\/!]/.test(text)) return;
       if (!klidProAuto()) return;
       // Tab se ještě rozjíždí: zpráva počká na prompt (submit → cekaZprava),
       // `/model` poslaný teď by se ztratil ve startu. Přepne se u další zprávy.
@@ -1097,7 +1102,8 @@
        z přihlášení se neukazuje: je to jednorázové heslo. */
     function ohlas(body, opts, stav) {
       if (!io.odeslano || codePrompt) return;
-      io.odeslano({text: opts.text !== undefined ? opts.text : body, fid: opts.fid || '',
+      io.odeslano({text: jePrikazTerminalu(body) ? body : opts.text !== undefined ? opts.text : body, fid: opts.fid || '',
+                   citace: opts.citace || null, plny: opts.citace ? body : '',
                    images: (opts.atts || []).filter((p) => IMG_EXT.test(p))}, stav);
     }
 
@@ -1130,8 +1136,31 @@
       if (io.odeslano && !konec()) io.odeslano(null, 'odesila');
     }
 
+    /* `! příkaz` pustí Claude Code v terminálu sám. Pole přitom místo šipky ukazuje
+       vykřičník a pod ním „! for shell mode“ — dokud to svítí, příkaz neodešel. */
+    const jePrikazTerminalu = (body) => /^\s*!/.test(body);
+    const vRezimuPrikazu = () => visibleBottom(term, PROBE_ROWS).some((l) => REZIM_PRIKAZU.test(l));
+    /* Zkopírovaný příkaz mívá před vykřičníkem mezeru nebo prázdný řádek a na konci
+       odřádkování. Claude Code by ho pak nevzal jako příkaz, ale jako zprávu. */
+    const upravPrikaz = (body) => (jePrikazTerminalu(body) ? '! ' + body.trim().replace(/^!\s*/, '') : body);
+
+    /* Přerušit (Zastavit, Esc). Zastavený `! příkaz` Claude Code vrátí do svého pole —
+       tam není vidět a další zpráva by se za něj přilepila, takže se smaže. */
+    let prerusAt = 0;
+    async function prerus() {
+      prerusAt = Date.now();
+      toPty('\x1b');
+      if (!AG.full) return;
+      for (const za of [350, 500, 900]) {
+        await spi(za);
+        if (konec() || pumpuje) return;
+        if (vRezimuPrikazu()) { toPty('\x15\x7f'.repeat(8)); return; }
+      }
+    }
+
     // Delší vložený text Claude Code v poli nahradí štítkem „[Pasted text #1 …]".
     function vPoli(zacatek, vlozit) {
+      if (jePrikazTerminalu(zacatek)) return vRezimuPrikazu();
       const dole = visibleBottom(term, PROBE_ROWS);
       return dole.some((l) => PROMPT.test(l) &&
         (l.includes(zacatek) || (vlozit && /\[Pasted text/i.test(l))));
@@ -1233,14 +1262,19 @@
       // otazník neznamená znak, ale nápovědu se zkratkami — samotné „?"
       // by se tak nikdy neodeslalo. Vložení ho předá doslova.
       const vlozit = body.includes('\n') || body.startsWith('?');
-      const data = vlozit ? '\x1b[200~' + body + '\x1b[201~' : body;
+      const data = (AG.full && global.HubCitace && global.HubCitace.napis(body))
+        || (vlozit ? '\x1b[200~' + body + '\x1b[201~' : body);
       const zacatek = body.split('\n')[0].trim().slice(0, 24);
+      /* V poli visí dřívější `! příkaz` (ztratil se Enter): cokoli se napíše za něj,
+         by se spustilo v terminálu. Nejdřív se proto pole vyprázdní. */
+      if (AG.full && vRezimuPrikazu()) { toPty('\x15\x7f'.repeat(8)); await spi(250); }
       for (let pokus = 0; pokus < 20 && !konec(); pokus++) {
         if (!toPty(data)) {                       // text neodešel vůbec
           await naSpojeni();
           continue;
         }
         await spi(180);
+        const enterAt = Date.now();
         let enter = toPty('\r');
         if (!AG.full || !zacatek) return;           // cizí TUI neumíme přečíst
         /* /model a /effort Claude Code zpracuje hned — pole se vyprázdní za
@@ -1257,6 +1291,11 @@
         for (const za of [1200, 1800, 2500, 4000, 6000, 9000]) {
           await spi(za);
           if (konec()) return;
+          if (prerusAt >= enterAt && jePrikazTerminalu(body)) {
+            // Zastaveno: příkaz se vrátil do pole. Další Enter by ho spustil podruhé.
+            if (vRezimuPrikazu()) toPty('\x15\x7f'.repeat(8));
+            return;
+          }
           if (!online()) {
             await naSpojeni();
             await spi(800);                        // dohrání obrazovky po návratu
@@ -1306,7 +1345,8 @@
       const vlozit = body.includes('\n') || body.startsWith('?');
       if (AG.full && zacatek && !konec() && vPoli(zacatek, vlozit) && !dialogDole()) {
         const radku = vlozit && body.length > 800 ? 1 : body.split('\n').length;
-        toPty('\x05\x15' + '\x7f\x15'.repeat(Math.min(radku - 1, 200)));
+        if (jePrikazTerminalu(body)) toPty('\x15\x7f'.repeat(8));      // smazat i režim příkazu
+        else toPty('\x05\x15' + '\x7f\x15'.repeat(Math.min(radku - 1, 200)));
       }
       return true;
     }
@@ -1316,8 +1356,8 @@
     }
 
     function submit(text, opts = {}) {
-      const body = text.replace(/\r/g, '');
-      if (!body.trim()) return;
+      const body = AG.full && !codePrompt ? upravPrikaz(text.replace(/\r/g, '')) : text.replace(/\r/g, '');
+      if (!body.trim() || body.trim() === '!') return;
       if (io.pozastaveno && io.pozastaveno()) {
         // Kdo píše a odesílá, chce odeslat: pozastavení se z pole zruší samo
         // (dřív zůstalo viset, i když žádná nedoručená zpráva nebyla, a
@@ -1380,7 +1420,8 @@
       if (!codePrompt) {
         // Dvakrát po sobě to samé je v seznamu jen k horšímu.
         // Blok cest ze souborů v kontextu (kontext.js) do historie zadání nepatří.
-        const hist = global.HubKontext ? global.HubKontext.bezBloku(body) : body;
+        const bezCitace = global.HubCitace ? global.HubCitace.rozeber(body).text : body;
+        const hist = global.HubKontext ? global.HubKontext.bezBloku(bezCitace) : bezCitace;
         if (history[history.length - 1] !== hist) history.push(hist);
         if (history.length > HIST_MAX) history.splice(0, history.length - HIST_MAX);
         saveHistory();
@@ -1420,6 +1461,10 @@
          zprávou jako krátký blok cest (obsah si přečte sám). Ne k příkazům a odpovědím. */
       const kx = sKontextem && !codePrompt && !tab.ceka && !askingNow && !dialogDole() && !/^\s*[\/!]/.test(body)
         ? global.HubKontext.blok(tab) : {text: '', cesty: []};
+      /* Citace ke zprávě Claudovi. K příkazu ani k odpovědi na dotaz nepatří — počká. */
+      const cit = citace && !codePrompt && !tab.ceka && !askingNow && !dialogDole() && !/^\s*[\/!]/.test(body)
+        ? citace.get() : null;
+      const citBlok = cit ? global.HubCitace.blok(cit) : '';
       /* Zmínka @Jméno (postavy.js): zpráva dostane pokyny agenta jen pro sebe.
          Pokyny skládá server, tak se počká na něj; v bublině zůstane jen text. */
       const zm = global.HubPostavy && !codePrompt && !tab.ceka && !askingNow && !dialogDole()
@@ -1434,18 +1479,21 @@
         konceptAktivni = true;
         ulozKoncept(true);
         // Firemní chat: pokyny agenta bez cest k osobní paměti a podkladům (hub/postavy.py, prenosny).
-        global.HubPostavy.zminka(zm.agent, holy + kx.text, {prenosny: /^firma/.test(tab.vault || '')}).then((plny) => {
-          submit(plny, {text: zm.zbytek, atts: prilohy});
+        if (cit) citace.nastav(null);
+        global.HubPostavy.zminka(zm.agent, holy + citBlok + kx.text, {prenosny: /^firma/.test(tab.vault || '')}).then((plny) => {
+          submit(plny, {text: zm.zbytek, atts: prilohy, citace: cit});
           if (kx.cesty.length) global.HubKontext.ohlaseno(tab, kx.cesty);
         }, (e) => {
           if (!input.value.trim()) { input.value = '@' + zm.agent.nazev + ' ' + zm.zbytek; autogrow(); }
+          if (cit && !citace.get()) citace.nastav(cit);
           if (io.notice) io.notice('Agenta se nepodařilo přivolat: ' + (e && e.message ? e.message : e));
         });
         return;
       }
       autoPredOdeslanim(input.value);
       document.dispatchEvent(new CustomEvent('hub-odeslano', {detail: {tab: tab.id, text: input.value.trim()}}));
-      submit(body + kx.text, {text: input.value.trim(), atts: atts.slice()});
+      submit(body + citBlok + kx.text, {text: input.value.trim(), atts: atts.slice(), citace: cit});
+      if (cit) citace.nastav(null);
       if (kx.cesty.length) global.HubKontext.ohlaseno(tab, kx.cesty);
       input.value = '';
       atts.length = 0;
@@ -2841,7 +2889,7 @@
       if (ev.key === 'Escape') {
         // Esc patří Claudeovi (přeruší práci), text v bublině zůstává.
         ev.preventDefault();
-        toPty('\x1b');
+        prerus();
         return;
       }
       if (ev.key === 'Tab' && ev.shiftKey) {
@@ -3089,7 +3137,7 @@
     root.querySelector('[data-act=history]').onclick = historyMenu;
     root.querySelector('[data-act=file]').onclick = () => picker.click();
     modeBtn.onclick = (ev) => { syncLevel(); modeMenu(ev); };
-    root.querySelector('[data-act=esc]').onclick = () => { toPty('\x1b'); if (!document.body.classList.contains('is-touch')) input.focus(); };
+    root.querySelector('[data-act=esc]').onclick = () => { prerus(); if (!document.body.classList.contains('is-touch')) input.focus(); };
     picker.onchange = () => {
       if (picker.files && picker.files.length) attach(picker.files);
       picker.value = '';
@@ -3225,6 +3273,18 @@
         return true;
       },
       focus: () => { if (shown) input.focus(); },
+      /* „Odpovědět“ u zprávy (cteni.js): {autor, text} nad pole a psát. */
+      odpovedet: (c) => {
+        if (!citace || !shown) return false;
+        citace.nastav(c);
+        /* Označený text v konverzaci si jinak nechá kurzor: pole vypadá aktivní,
+           ale první písmena se ztratí. */
+        window.getSelection().removeAllRanges();
+        input.blur();
+        input.focus({preventScroll: true});
+        input.setSelectionRange(input.value.length, input.value.length);
+        return true;
+      },
       /* První zpráva z pole na úvodní stránce (hub.js, welcomeSend): text,
          přílohy a případně režim vybraný ještě před otevřením chatu. Režim se
          přepíná Shift+Tabem v běžícím Claude Code, takže se napřed počká, až
