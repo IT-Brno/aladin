@@ -377,6 +377,33 @@ def presun(stary, novy):
     return novy
 
 
+def oprav_mista():
+    """Chaty, které si pamatují adresu, na které už účet není: pro tu se nemá token,
+    takže by se k ní nikdy nezavolalo a `presun` by se nespustil. Zeptá se jí bez
+    tokenu; přepíše jen na server, kde appka účet má."""
+    from . import misto
+    znam = {s for s in [_base()] + [e["server"] for e in _saved()] if s}
+    for stary in misto.servery() - znam:
+        if not stary.startswith("https://"):
+            continue
+        req = urllib.request.Request(stary + "/gw/prostor/volani", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "claude-code-hub"})
+        try:
+            urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()).close()
+        except urllib.error.HTTPError as exc:
+            if exc.code != 410:
+                continue
+            try:
+                novy = normalize(json.loads(exc.read().decode("utf-8")).get("presun") or "")
+            except (OSError, ValueError, AttributeError):
+                continue
+            if novy in znam:
+                misto.presun_serveru(stary, novy)
+                core.log(f"místa chatů z {_host(stary)} přepsána na {_host(novy)}")
+        except (OSError, ValueError):
+            continue
+
+
 def _call(path, token="", payload=None, method=None, base=None, timeout=TIMEOUT, _znovu=True):
     """Zavolá bránu. Vrací (data, chyba, druh) — chyba je hotová věta pro člověka."""
     base = base or _base()

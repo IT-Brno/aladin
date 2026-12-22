@@ -100,6 +100,12 @@ def uloz_chat(chat, m):
             core.log(f"místo chatu se nepodařilo uložit: {exc}", "warn")
 
 
+def servery():
+    """Adresy serverů, na které míří uložená místa chatů."""
+    return {str(v.get("server") or "").rstrip("/") for v in _nacti_chaty().values()
+            if isinstance(v, dict) and v.get("kde") == "server" and v.get("server")}
+
+
 def presun_serveru(stary, novy):
     """Server na nové adrese: místa chatů i otevřených tabů se přepíšou."""
     with _LOCK:

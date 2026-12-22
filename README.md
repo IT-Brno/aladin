@@ -132,8 +132,8 @@ dělá jednu aplikaci:
   server), vytvoří nové heslo, zruší ověření při ztraceném telefonu, nastaví
   správce, určí, kdo smí nastavovat viditelnost firemních poznámek, zablokuje
   účet nebo odemkne zamčené přihlášení.
-- **Reakce na zprávy** — jako ve WhatsAppu: pravé tlačítko na zprávě, smajlík vedle
-  ní po najetí myší, na telefonu smajlík u odpovědi nebo podržení prstu. Fungují
+- **Reakce na zprávy** — jako ve WhatsAppu: pravé tlačítko na zprávě, smajlík v řádku
+  pod odpovědí (u tvých zpráv vedle bubliny po najetí), na telefonu i podržení prstu. Fungují
   i kolegům ve sdíleném chatu a srovnají se mezi počítačem a serverem. Claude je
   dostane jako zpětnou vazbu s další zprávou a v nových chatech ví, které odpovědi
   se ti líbily a které ne (`hub/reakce.py`, data v `~/.claude/hub-reakce.json`)

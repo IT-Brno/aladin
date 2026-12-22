@@ -1226,7 +1226,7 @@
         let galerie = box.querySelector(':scope > .cteni-obrazky');
         if (!galerie) {
           galerie = el('div', 'cteni-obrazky');
-          const kdy = box.querySelector(':scope > .cteni-kdy, :scope > .cteni-cas');
+          const kdy = box.querySelector(':scope > .cteni-odp-akce, :scope > .cteni-kdy, :scope > .cteni-cas');
           box.insertBefore(galerie, kdy || null);
         }
         galerie.appendChild(prvek);
@@ -2923,48 +2923,35 @@
         }
         pripojPoznamku(box, b.text);
         const kdy = casZpravy(b.ts);
-        if (kdy) box.appendChild(kdy);
-        // Lišta pod odpovědí jako na claude.ai: kopírovat (zobrazuje ji motiv Claude).
-        if (copy && b.text) {
+        /* Jediný řádek pod odpovědí: kopírovat, přečíst, reagovat, znovu a čas. Po stranách
+           textu nic nevyskakuje (Jura, 22. 12. 2026). */
+        if (b.text) {
           const ak = el('div', 'cteni-odp-akce');
-          const kop = el('button', 'cteni-odp-btn');
-          kop.type = 'button';
-          kop.title = 'Kopírovat odpověď';
-          kop.innerHTML = '<svg class="ico"><use href="#i-copy"/></svg>';
-          kop.onclick = () => { copy(b.text); if (notice) notice('Odpověď zkopírována.'); };
-          ak.appendChild(kop);
-          // Palec nahoru / dolů je zkratka na reakci 👍 / 👎 (reakce.js, hub/reakce.py).
-          const palce = reakce && b.rid ? [['👍', 'i-thumb-up', 'Dobrá odpověď'], ['👎', 'i-thumb-down', 'Špatná odpověď']] : [];
-          for (const [emoji, ico, titul] of palce) {
-            const t = el('button', 'cteni-odp-btn palec');
+          const tlac = (ico, titul, klik) => {
+            const t = el('button', 'cteni-odp-btn');
             t.type = 'button';
             t.title = titul;
-            t.dataset.emoji = emoji;
+            t.setAttribute('aria-label', titul);
             t.innerHTML = '<svg class="ico"><use href="#' + ico + '"/></svg>';
-            t.onclick = () => reakce.nastav(b.rid, reakce.moje(b.rid) === emoji ? '' : emoji);
+            t.onclick = (ev) => { ev.stopPropagation(); klik(t); };
             ak.appendChild(t);
-          }
+          };
+          if (copy) tlac('i-copy', 'Kopírovat odpověď', () => { copy(b.text); if (notice) notice('Odpověď zkopírována.'); });
+          // Přečíst nahlas (hlas.js); ukáže se jen s vybraným hlasem.
+          if (global.HubHlas) global.HubHlas.tlacitko(ak, b.text, notice);
+          if (reakce && b.rid) tlac('i-smile', 'Reagovat', (t) => reakce.vyber(b.rid, t));
           /* Znovu: pošle Claudovi totéž zadání ještě jednou (Claude Code odpověď přegenerovat neumí). */
           const zadani = pr.zadani.length ? pr.zadani[pr.zadani.length - 1].text : '';
           if (odpovez && zadani) {
-            const znovuB = el('button', 'cteni-odp-btn');
-            znovuB.type = 'button';
-            znovuB.title = 'Zkusit znovu — pošle Claudovi totéž zadání';
-            znovuB.innerHTML = '<svg class="ico"><use href="#i-refresh"/></svg>';
-            znovuB.onclick = () => { if (!odpovez(zadani) && notice) notice('Teď to nejde odeslat — napiš to dole.'); };
-            ak.appendChild(znovuB);
+            tlac('i-refresh', 'Zkusit znovu — pošle Claudovi totéž zadání',
+                 () => { if (!odpovez(zadani) && notice) notice('Teď to nejde odeslat — napiš to dole.'); });
           }
+          if (kdy) ak.appendChild(kdy);
           box.appendChild(ak);
-        }
-        if (reakce) {
-          reakce.pripoj(box, b, {zmena: (moje) => {
-            for (const x of box.querySelectorAll('.palec')) x.classList.toggle('on', x.dataset.emoji === moje);
-          }});
-        }
-        // Přečíst nahlas (hlas.js) — tlačítko v rohu bubliny. Nová odpověď
-        // v tabu, na který se člověk dívá, se se zapnutým předčítáním čte sama.
+        } else if (kdy) box.appendChild(kdy);
+        if (reakce) reakce.pripoj(box, b);
+        // Nová odpověď v tabu, na který se člověk dívá, se se zapnutým předčítáním čte sama.
         if (global.HubHlas && b.text) {
-          global.HubHlas.tlacitko(box, b.text, notice);
           if (zive && zive()) global.HubHlas.speak(b.text, null, notice);
         }
         return;

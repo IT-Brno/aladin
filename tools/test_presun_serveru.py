@@ -79,6 +79,21 @@ class Presun(unittest.TestCase):
         self.assertEqual(core.CONFIG["gw_server"], "https://jiny.cz")
         self.assertEqual(core.CONFIG["gw_servers"], [{"server": NOVY, "token": "tok-a"}])
 
+    def test_mista_chatu_po_prejmenovani_se_opravi_pri_startu(self):
+        core.CONFIG.update({"gw_server": NOVY})              # účet už je na nové, chaty ne
+        with mock.patch.object(account.urllib.request, "urlopen", self.urlopen):
+            account.oprav_mista()
+        self.assertEqual(self.volano, [(STARY + "/gw/prostor/volani", None)])   # token se neposílá
+        self.assertEqual(misto.pro_chat("11111111-1111-4111-8111-111111111111")["server"], NOVY)
+        with open(os.path.join(misto.DIR, "t-1.json")) as fh:
+            self.assertEqual(json.load(fh)["server"], NOVY)
+
+    def test_na_neznamy_server_se_nepresouva(self):
+        core.CONFIG.update({"gw_server": "https://jiny.cz", "gw_servers": []})
+        with mock.patch.object(account.urllib.request, "urlopen", self.urlopen):
+            account.oprav_mista()
+        self.assertEqual(misto.pro_chat("11111111-1111-4111-8111-111111111111")["server"], STARY)
+
     def test_jen_na_https_a_jen_jednou(self):
         self.assertEqual(account.presun(STARY, "http://zly.cz"), "")
         self.assertEqual(core.CONFIG["gw_server"], STARY)

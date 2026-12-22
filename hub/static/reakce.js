@@ -132,6 +132,8 @@
       document.body.appendChild(knoflik);
       document.addEventListener('scroll', () => { if (!knoflik.hidden) schovej(); }, true);
     }
+    // Odpověď má smajlík v řádku pod textem (cteni.js), vedle ní nic nevyskakuje.
+    if (zprava.querySelector(':scope > .cteni-odp-akce')) { pust(); return; }
     drz();
     if (cil && cil.zprava === zprava && !knoflik.hidden) return;
     if (otevrena) return;                          // lišta patří zprávě, ze které vyběhla
@@ -234,7 +236,7 @@
         bublina._rk = uzel._rk = {chat: api, rid, vpravo};
         if (!uzly.has(rid)) uzly.set(rid, []);
         uzly.get(rid).push(z);
-        if (!vpravo) {
+        if (!vpravo && !uzel.querySelector(':scope > .cteni-odp-akce')) {
           const maly = smajlik('rk-dotyk', 'Reagovat');
           maly.onclick = (ev) => { ev.stopPropagation(); otevri({r: maly.getBoundingClientRect(), vpravo: true}, api, rid); };
           uzel.appendChild(maly);
@@ -249,6 +251,7 @@
         podrzeni(bublina, api, rid);
         if (stav.has(rid) || zmena) kresli(rid);
       },
+      vyber: (rid, kotva) => otevri({r: kotva.getBoundingClientRect(), vpravo: false}, api, rid),
       rada: (rid, hotovo) => rada(api.moje(rid), (e) => { hotovo(); api.nastav(rid, e); }),
     };
     return api;

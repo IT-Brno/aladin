@@ -3694,6 +3694,7 @@ def start():
     if prohlizec.povoleno(bool(core.CONFIG.get("server_mode"))):
         threading.Thread(target=prohlizec.hlidej_necinnost, args=(core.log,), daemon=True).start()
     threading.Thread(target=chats.warm_up, daemon=True).start()
+    threading.Thread(target=account.oprav_mista, name="mista-chatu", daemon=True).start()
     threading.Thread(target=hlidej_prepisy, args=(HUB,), name="prepisy", daemon=True).start()
     threading.Thread(target=HUB.hlidej_nazvy, name="nazvy-tabu", daemon=True).start()
     # Naplánované úlohy: v nastavený čas nový tab s Claudem a zadáním (hub/naplanovane.py).

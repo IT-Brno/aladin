@@ -4955,7 +4955,22 @@ html[data-vpohyb="off"] .hriste { display: none !important; }
 /* Položky panelu a pole na úvodu, které patří jen k motivu Claude (motiv.css je ukáže). */
 .nav-claude { display: none; }
 .welcome-prompt { display: none; }
-.cteni-odp-akce { display: none; }
+/* Řádek pod odpovědí. Tlačítka a čas se ukážou po najetí, na dotyku jsou vidět stále;
+   opacity je na dětech, ať hrající přehrávání zůstane vidět i bez myši. */
+.cteni-odp-akce { display: flex; align-items: center; gap: 2px; margin-top: 4px; min-height: 28px; }
+.cteni-say > .cteni-odp-akce { opacity: 1; }
+.cteni-odp-akce > * { opacity: 0; transition: opacity .12s; }
+.cteni-say:hover > .cteni-odp-akce > *, .cteni-odp-akce:focus-within > *, .cteni-odp-akce > .hlas-cti.hraje { opacity: 1; }
+.is-touch .cteni-odp-akce > * { opacity: .75; }
+.cteni-odp-btn, .cteni-odp-akce > .hlas-cti {
+  position: static; width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px; background: none;
+  color: var(--dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.cteni-odp-akce > .hlas-cti[hidden] { display: none; }
+.cteni-odp-btn:hover, .cteni-odp-akce > .hlas-cti:hover { background: var(--card-hover); color: var(--fg-bright); }
+.cteni-odp-btn .ico, .cteni-odp-akce > .hlas-cti .ico { width: 15px; height: 15px; }
+.cteni-odp-akce > .cteni-kdy { margin: 0 0 0 8px; }
+.cteni-say + .cteni-say { margin-top: 12px; }
 
 /* Připnutí chatu: hvězdička u řádku v panelu, vidět pod myší nebo když je chat připnutý. */
 .chat-item { position: relative; }
