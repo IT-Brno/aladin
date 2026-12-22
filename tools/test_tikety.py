@@ -211,6 +211,31 @@ class Tikety(tp.ProvozZaklad):
                 json.dump({"verxee_debug_klic": ""}, fh)
             self.assertEqual(core.load_config()["verxee_debug_klic"], "")       # vypnuté zůstane vypnuté
 
+    def test_most_pres_skutecny_server(self):
+        """Celá cesta mostu přes HTTP: samotné funkce prošly, i když v server.py chyběl import."""
+        import http.client
+        from gateway import server
+        gw = server.Gateway(("127.0.0.1", 0), mock.Mock(), None)
+        threading.Thread(target=gw.serve_forever, daemon=True).start()
+        self.addCleanup(gw.server_close)
+        self.addCleanup(gw.shutdown)
+
+        def most(**form):
+            c = http.client.HTTPConnection("127.0.0.1", gw.server_address[1], timeout=10)
+            c.request("POST", "/gw/whatsapp/bridge", urllib.parse.urlencode(form),
+                      {"X-WA-Token": wp.token(), "Content-Type": "application/x-www-form-urlencoded"})
+            r = c.getresponse()
+            telo = r.read()
+            c.close()
+            return r.status, telo
+        with mock.patch.object(T, "zpravy", return_value=[{"id": "z1"}]), \
+                mock.patch.object(T, "odeslano") as odeslano:
+            stav, telo = most(op="seznam")
+            self.assertEqual(stav, 200, telo)
+            self.assertEqual(json.loads(telo)["zpravy"], [{"id": "z1"}])
+            self.assertEqual(most(op="odeslano", id="z1")[0], 200)
+            odeslano.assert_called_once_with("z1")
+
     def test_hlidac_do_ticketu_nikdy(self):
         with open(zdravi.__file__, encoding="utf-8") as fh:
             kod = fh.read()

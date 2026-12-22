@@ -35,7 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hub import __version__, qr
 
 from . import webauthn
-from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, wa_provoz, wa_poznamky
+from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, tikety, wa_provoz, wa_poznamky
 from . import dvafa, google_login, obnova
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                slozky, totp, workspace)
