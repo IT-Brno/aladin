@@ -5,8 +5,10 @@ takže test nepotřebuje přihlášení ani síť.
     python3 tools/test_wa_provoz.py
 """
 import os
+import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,7 +45,7 @@ class ProvozZaklad(base.Zaklad):
         self.odpoved = "Odpověď."
         wp._zeptat_se = lambda slug, system, hist, text, soubory=None, napojeni=None, uid=None, **kw: (self.dotazy.append((system, hist, text)) or self.odpoved)
         wp._nazev_firmy = lambda slug: "Firma A"
-        wp._HISTORIE.clear()
+        shutil.rmtree(os.path.dirname(wp._soukrome_cesta("a")), ignore_errors=True)
         wp._STAV.clear()
         wp._LIMIT_OZNAMENO.clear()
         self.overit(KAPITAN, TEL_K)
@@ -172,6 +174,33 @@ class Provoz(ProvozZaklad):
         self.assertEqual(len(self.dotazy), n)                    # Claude se neptal
         out = wp.udalost("a", sk(TEL_C, "smaž to") | {"odpoved_botovi": True})
         self.assertEqual(out["smazat"], [])                       # bez citované zprávy bota nic
+
+    def test_soukrome_prezije_restart_a_pauzu(self):
+        wp._zapamatuj("a", "u1", "Ty", "kup Shelly", "m1")
+        data = wp._soukrome_nacist("a")
+        data["u1"]["cas"] -= 3 * 86400                      # tři dny ticha
+        wp._soukrome_ulozit("a", data)
+        self.assertEqual(wp._historie("a", "u1"), [("Ty", "kup Shelly", "m1")])   # čte se z disku
+        self.assertEqual(os.stat(wp._soukrome_cesta("a")).st_mode & 0o777, 0o600)
+        data["u1"]["cas"] = time.time() - wp.HISTORIE_PLATI - 1
+        wp._soukrome_ulozit("a", data)
+        self.assertEqual(wp._historie("a", "u1"), [])
+
+    def test_soukrome_meze_a_smazani(self):
+        for i in range(wp.HISTORIE_ZPRAV + 5):
+            wp._zapamatuj("a", "u1", "Ty", f"{i} " + "x" * 2000)
+        h = wp._historie("a", "u1")
+        self.assertTrue(h[-1][1].startswith(f"{wp.HISTORIE_ZPRAV + 4} "))
+        self.assertLessEqual(sum(len(t) for _, t in h), wp.HISTORIE_ZNAKU)
+        wp.zapomen_soukrome(uid="1")
+        self.assertEqual(wp._historie("a", "u1"), [])
+        wp._zapamatuj("a", "u2", "Ty", "ahoj")
+        wp.zapomen_soukrome(slug="a")
+        self.assertEqual(wp._historie("a", "u2"), [])
+
+    def test_formatovani_pro_whatsapp(self):
+        self.assertEqual(wp._whatsapp_format("## Kup **toto**\n**Shelly 2PM** a *tlačítko*\n```\n**kód**\n```"),
+                         "*Kup toto*\n*Shelly 2PM* a *tlačítko*\n```\n**kód**\n```")
 
     def test_nova_zapomene_historii(self):
         wp.udalost("a", dm(TEL_C, "ahoj"))

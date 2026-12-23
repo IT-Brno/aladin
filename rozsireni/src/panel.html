@@ -20,6 +20,7 @@
 
 <div class="seznam-chatu" id="seznam-chatu" hidden></div>
 <div class="servery-menu" id="servery-menu" hidden></div>
+<div class="servery-menu nabidka" id="nabidka" hidden role="menu"></div>
 
 <!-- Přihlášení -->
 <section class="karta" id="prihlaseni" hidden>
@@ -88,13 +89,16 @@
   <div class="bublina" id="bublina">
     <textarea id="text" rows="2" placeholder="Napiš Aladinovi… (Enter odešle, Shift+Enter nový řádek)"></textarea>
     <div class="radek">
-      <button class="chip" id="priloha" type="button" title="Přiložit soubor nebo obrázek (jde i vložit Ctrl+V nebo přetáhnout)">📎</button>
+      <button class="kulate" id="plus" type="button" title="Soubory a screenshot" aria-label="Soubory a screenshot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <input type="file" id="soubor" multiple hidden>
-      <button class="chip" id="screenshot" type="button" title="Přiložit screenshot viditelné části stránky">📷 Screenshot</button>
-      <button class="ucet" id="ucet" type="button" title="Přepnout server"></button>
-      <button class="poslat" id="poslat" type="button" title="Odeslat">↑</button>
+      <button class="chip volba" id="moznosti" type="button" title="Režim, model, effort, příkazy, server"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9M16 5.5v5M8 13.5v5"/></svg><span class="nazev">Možnosti</span><span id="rezim-text" hidden></span></button>
+      <button class="chip volba fotka" id="screenshot-chip" type="button" hidden title="Zrušit screenshot">Screenshot ×</button>
+      <span class="mezera"></span>
+      <button class="kulate" id="zastavit" type="button" hidden title="Zastavit práci (Esc)" aria-label="Zastavit práci"><svg class="i plny" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h8v8H8z"/></svg></button>
+      <button class="poslat" id="poslat" type="button" title="Odeslat" aria-label="Odeslat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </div>
   </div>
+  <button class="ucet" id="ucet" type="button" title="Přepnout server"></button>
   <p class="chyba" id="chyba" hidden></p>
 </footer>
 

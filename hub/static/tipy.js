@@ -108,7 +108,7 @@
     switch (a.typ) {
       case 'agent-navrh': agenti({co: 'editor', id: '', navrh: a.navrh}); break;
       case 'agenti': agenti(); break;
-      case 'agenti-popisem': agenti({co: 'popisem', id: ''}); break;
+      case 'agenti-popisem': agenti({co: 'editor', id: ''}); break;
       case 'agent': agenti({co: 'detail', id: a.id}); break;
       case 'novy-chat': if (global.newChatHere) global.newChatHere(); break;
       case 'projekty': if (global.showProjekty) global.showProjekty(true); break;

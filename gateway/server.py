@@ -4194,7 +4194,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
     _PROSTOR_NASTROJE = frozenset({"session_seznam", "sdilet_cteni", "sdilet_poslat",
                                    # rozšíření Aladin do prohlížeče (hub/rozsireni.py)
                                    "stranka_poslat", "stranka_cteni", "stranka_chaty",
-                                   "stranka_zaznam"})
+                                   "stranka_zaznam", "stranka_nastaveni"})
 
     def _prostor_volani(self, method):
         """Claude na počítači (tools/server_mcp.py přes hub) sahá do sessions v prostoru

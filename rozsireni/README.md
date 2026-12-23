@@ -5,6 +5,12 @@ v tvém prostoru na serveru (Obsidian, napojení, skilly — všechno jako v Ala
 a ke každé zprávě dostane stránku, na které jsi: adresu, název, označený text
 a text stránky. Na kliknutí i screenshot.
 
+Bublina pro psaní je jako v appce: **+** (soubor, screenshot, přikládání stránky), **Možnosti**
+(režim, model, effort, `/compact`, `/context`, `/status`, server, nastavení) a zastavení práce.
+Režim **Bez ptaní** se nejdřív potvrzuje; pak se Aladin v chatu otevřeném v panelu neptá ani na
+klikání a psaní na stránkách (za jiné chaty se ptá dál; banky, platební brány a pole na heslo zůstávají zakázané). Potřebuje server s nástrojem
+`stranka_nastaveni`.
+
 - **Přihlášení** jako appka na počítači: napíšeš adresu svého serveru (např.
   `aladin.firma.cz`), otevře se stránka Aladina, přihlásíš se (i s 2FA nebo passkey)
   a klikneš na „Povolit“. Rozšíření dostane token zařízení. Serverů jde uložit víc

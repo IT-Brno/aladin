@@ -250,13 +250,14 @@ def smaz(uid):
     return {"ok": True}
 
 
-def prepni(uid, zapnuto):
+def prepni(uid, zapnuto, pozastaveno=False):
     with _LOCK:
         ulohy = _nacti()
         u = next((x for x in ulohy if x["id"] == uid), None)
         if not u:
             raise Chyba("Taková úloha není.")
         u["zapnuto"] = bool(zapnuto)
+        u["pozastaveno"] = bool(pozastaveno)     # vypnula ho pauza agenta, ne člověk
         if zapnuto:
             u["od"] = int(time.time())       # po zapnutí se nedohání, co propadlo vypnuté
         _uloz(ulohy)
@@ -341,7 +342,7 @@ def spust(uid, hub=None, rucne=True):
             from . import postavy
             a = postavy.najdi(u["postava"]) or {}
             a_slozka, a_model, _ = postavy.spusteni(u["postava"])
-            a_rezim, a_effort = a.get("rezim") or "", a.get("effort") or ""
+            a_rezim, a_effort = postavy.rezim(a), a.get("effort") or ""
             a_navic = [x for x in _ if not x.startswith(("--permission-mode=", "--effort="))]
         slozka = u.get("slozka") or a_slozka or core.HOME
         if not os.path.isdir(slozka):

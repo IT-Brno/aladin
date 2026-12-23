@@ -2410,8 +2410,8 @@ function renderChats() {
     if (ag) {
       const av = item.querySelector('.chat-av');
       av.classList.add('chat-av-agent');
-      av.textContent = ag.ikona || '🤖';
-      av.style.setProperty('--druh', ag.barva || 'var(--accent)');
+      av.innerHTML = HubPostavy.tvar(ag);
+      av.style.setProperty('--ps', ag.barva || 'var(--accent)');
       av.title = 'Agent ' + ag.nazev;
     }
     // Chat, ve kterém zrovna jsem: stejné podsvícení jako pod myší (jako na claude.ai).
@@ -6065,6 +6065,7 @@ function postavyIO() {
     api, toast, confirm: askConfirm, escapeHtml, kdy, showMenu,
     chaty: () => CHATS,
     otevritChat: (c) => openChat(c),
+    stav: (c) => { const t = TABS.find((x) => tabPatriChatu(x, c)); return t ? {ceka: !!t.ceka, pracuje: !!t.pracuje} : {}; },
     projekty: () => (STATE && STATE.projects) || [],
     novyChat: novyChatSAgentem,
     // Název firmy, když je okno ve firemním prostoru (chat s agentem se pak otevře ve firmě).
@@ -6087,7 +6088,7 @@ window.hubAgenti = showAgenti;
 /* Nový chat s agentem: složka a model od agenta (server, Hub.open), první zpráva
    jako z úvodního pole. Bez textu jen otevřený chat, ať člověk napíše sám. */
 function novyChatSAgentem(a, text, prilohy, rezim) {
-  const title = (a.ikona ? a.ikona + ' ' : '') + a.nazev;
+  const title = a.nazev;
   // Ve firmě chat firmy (její složka a trezor); agent tam jde bez osobní paměti a podkladů (Hub.open).
   const f = prostorFirma();
   const tab = f
@@ -7431,13 +7432,6 @@ async function hlidejLimit() {
 function toast(text) {
   const el = $('toast');
   el.textContent = text;
-  // Bublina se často zvětší v témže tiknutí, ve kterém hláška vzniká — vložená
-  // cesta se zalomí na další řádek. ResizeObserver, který --composer-h píše, se
-  // ozve až další snímek, takže by se hláška stihla posadit na starou, nižší
-  // hranu, tedy přes bublinu. Změří se proto tady, těsně před zobrazením.
-  const box = document.querySelector('.pane.active .composer');
-  document.documentElement.style.setProperty(
-    '--composer-h', (box ? box.offsetHeight : 0) + 'px');
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 6000);

@@ -135,10 +135,19 @@ def op_list(args):
     return {"count": len(rows), "text": format_rows(rows, limit)}
 
 
+def _ukaz_kurzor(row):
+    """Člověk vidí, kde Aladin zrovna pracuje; jeho myši se to nedotkne."""
+    box = row.get("box")
+    if box:
+        from . import kurzor
+        kurzor.ukaz(box[0] + box[2] // 2, box[1] + box[3] // 2)
+
+
 def op_click(args):
     rows, _ = collect(args.get("app") or "")
     row = pick(rows, args.get("name") or "", args.get("role") or "", args.get("index"))
     node = row["node"]
+    _ukaz_kurzor(row)
     try:
         ok = node.do_action(0)
     except Exception as exc:
@@ -166,6 +175,7 @@ def op_type(args):
     rows = [r for r in rows if r["role"] in FIELDS] if args.get("index") is None else rows
     row = pick(rows, args.get("name") or "", args.get("role") or "", args.get("index"))
     node = row["node"]
+    _ukaz_kurzor(row)
     try:
         editable = node.get_editable_text_iface()
         ok = bool(editable and editable.set_text_contents(text))

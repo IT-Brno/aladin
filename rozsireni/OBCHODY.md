@@ -15,7 +15,10 @@ vedle každé webové stránky:
   a text stránky. Na kliknutí i screenshot viditelné části.
 • Chaty z panelu najdeš i v Aladinovi na počítači a v telefonu, a naopak.
 • Aladin se do prohlížeče umí podívat i sám (karty, text a kód stránky, screenshot)
-  a se tvým souhlasem klikat a psát — před každou akcí se zeptá.
+  a se tvým souhlasem klikat a psát — před každou akcí se zeptá. Jen když si v „Možnostech“
+  sám zapneš režim „Bez ptaní“ (a potvrdíš varování), kliká a píše v chatu, který máš
+  v panelu, bez dalšího potvrzování.
+• V panelu vybereš model, úsilí a režim, spustíš příkazy a práci zastavíš — jako v appce.
 • Volitelně „Aladin vidí živě, co dělám“: po zapnutí v panelu Aladin průběžně vidí,
   co na stránce děláš (kliky, psaní, posun), a může ti radit krok za krokem. Výchozí
   stav je vypnuto; hesla, karty a kódy se nikdy neposílají.

@@ -21,7 +21,7 @@ Pravidla, na kterých to stojí:
 * **Číslo není heslo**: ověřuje se jednorázovým kódem z hubu.
 
 Registr leží mimo trezory (FIRMY_DIR/.whatsapp.json), podle id účtů, a mění ho
-jen tenhle modul. Soukromé zprávy se nikam neukládají a záznam (whatsapp.jsonl) je bez obsahu. Zprávy z povolených skupin
+jen tenhle modul. Soukromé konverzace drží wa_provoz (souvislost, smaže je /nova) a záznam (whatsapp.jsonl) je bez obsahu. Zprávy z povolených skupin
 drží wa_provoz (kvůli dotazům na to, co se v nich psalo), nejdéle 30 dní.
 """
 import contextlib
@@ -173,6 +173,8 @@ def odpojit_cislo(user, slug):
         data["skupiny"].pop(slug, None)
         data["blokace"].pop(slug, None)
         _save(data)
+    from . import wa_provoz
+    wa_provoz.zapomen_soukrome(slug=slug)
     zaznam("odpojeno", slug, user.get("email", ""))
 
 
@@ -703,7 +705,9 @@ def pridal_bota(slug, jid, tel_pridavatele):
 
 # ── úklid ────────────────────────────────────────────────────────────────────
 def forget_user(uid):
-    """Smazaný účet: pryč jeho číslo i skupiny, které povolil."""
+    """Smazaný účet: pryč jeho číslo, soukromé konverzace i skupiny, které povolil."""
+    from . import wa_provoz
+    wa_provoz.zapomen_soukrome(uid=uid)
     if not os.path.exists(_registr()):
         return
     with _locked():

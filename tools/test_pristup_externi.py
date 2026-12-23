@@ -71,7 +71,7 @@ class PristupExterni(unittest.TestCase):
         import json
         d = pristup.http_denied
         # Owner's custom agents and scheduled tasks: read and mention yes, changes no.
-        for akce in ("uloz", "smaz", "plan-uloz", "plan-spust", "pamet-uloz", "podklad-pridat", "import"):
+        for akce in ("uloz", "smaz", "plan-uloz", "plan-spust", "pamet-uloz", "podklad-pridat", "import", "pozastav"):
             self.assertTrue(d("pomocnik", "POST", "/api/agenti", "", json.dumps({"akce": akce}).encode()), akce)
             self.assertIsNone(d("plny", "POST", "/api/agenti", "", json.dumps({"akce": akce}).encode()), akce)
         for akce in ("", "zminka", "export", "pamet", "navrh"):

@@ -14,6 +14,8 @@ Nástroje:
   stranka_poslat  — zpráva (+ stránka) do chatu; bez `chat` založí nový
   stranka_cteni   — co je v chatu nového (bloky jako ve čtení v okně)
   stranka_chaty   — nedávné chaty, ať jde v panelu pokračovat v jiném
+  stranka_nastaveni — model, effort a režim oprávnění chatu (jako „Možnosti“
+                    v appce), zastavení práce
   stranka_zaznam  — nahrávání práce: dávka událostí (kliky, psaní, karty) se
                     připíše do ~/.claude/hub-zaznam-prace/RRRR-MM-DD.jsonl;
                     Claude z toho dělá výtah (`prohlizec_zaznam`)
@@ -25,7 +27,7 @@ import re
 import threading
 import time
 
-from . import chats, core, cteni, fronta
+from . import agents, chats, core, cteni, fronta
 
 MAX_ZPRAVA = 6000            # vlastní text člověka
 MAX_STRANKA = 400_000        # text stránky do souboru (znaků)
@@ -51,6 +53,116 @@ ZAZNAM_DEN_MAX = 8 * 1024 * 1024     # víc za den se neukládá (ochrana disku)
 
 class ChybaRozsireni(Exception):
     pass
+
+
+# Stejné volby jako „Možnosti“ v appce (hub/static/composer.js).
+MODELY = ("opus", "sonnet", "haiku", "fable")
+EFFORTY = ("low", "medium", "high", "xhigh", "max")
+# režim v panelu → (--permission-mode pro nový chat, co pak svítí pod polem bez mezer)
+REZIMY = {"normal": ("default", "manualmodeon"), "accept": ("acceptEdits", "accepteditson"),
+          "plan": ("plan", "planmodeon"), "auto": ("auto", "automodeon"),
+          "bypass": ("bypassPermissions", "bypasspermissionson")}
+
+
+def _volby(args):
+    """{model?, effort?, rezim?} z požadavku — jen známé hodnoty."""
+    povolene = {"model": MODELY, "effort": EFFORTY, "rezim": tuple(REZIMY)}
+    out = {}
+    for klic, mozne in povolene.items():
+        v = str(args.get(klic) or "")
+        if v and v not in mozne:
+            raise ChybaRozsireni("Neznámá volba: " + klic)
+        if v:
+            out[klic] = v
+    return out
+
+
+def _obraz(session, kolik=6000):
+    """Konec terminálu bez barev, malými písmeny."""
+    return fronta._ANSI.sub("", bytes(session.buffer[-kolik:]).decode("utf-8", "replace")).lower()
+
+
+def rezim_tabu(session):
+    """Který režim Claude Code hlásí dole: ten, jehož nápis je na obrazovce nejníž.
+    "" = nedá se poznat (patičku odsunul dlouhý výpis) — to není „ptá se“."""
+    obraz = "".join(_obraz(session, 65536).split())
+    nalezy = [(obraz.rfind(znak), rezim) for rezim, (_, znak) in REZIMY.items()]
+    pozice, rezim = max(nalezy)
+    zkratky = obraz.rfind("?forshortcuts")
+    if pozice < 0 and zkratky < 0:
+        return ""
+    # „? for shortcuts“ bez nápisu režimu = normální
+    return rezim if pozice > zkratky else "normal"
+
+
+def _visi_dialog(session):
+    """Claude se na něco ptá — klávesy by dostal dialog, ne přepínač režimu."""
+    obraz = _obraz(session)
+    dole = max(obraz.rfind("shift+tab"), obraz.rfind("to interrupt"), obraz.rfind("for shortcuts"))
+    return any(obraz.rfind(m) > dole for m in fronta._DIALOG)
+
+
+def _prepni_rezim(session, cil):
+    """Shift+Tab dokola, dokud dole nesvítí chtěný režim (jinak se přepnout nedá)."""
+    for _ in range(7):
+        if rezim_tabu(session) == cil:
+            return
+        if _visi_dialog(session):
+            raise ChybaRozsireni("Aladin se zrovna na něco ptá. Nejdřív mu odpověz, pak přepni režim.")
+        session.pty.write(b"\x1b[Z")
+        time.sleep(0.35)
+    if rezim_tabu(session) != cil:
+        raise ChybaRozsireni("Tenhle chat režim bez ptaní neumí (začal dřív, než byl povolený). Založ nový chat."
+                             if cil == "bypass" else "Režim se přepnout nepodařilo, zkus to za chvíli.")
+
+
+def _probud(session):
+    """Uspaný tab by klávesy zahodil — nejdřív ho pustit a počkat na pole."""
+    if not getattr(session, "uspany", False):
+        return
+    session.probud()
+    konec = time.time() + 40
+    while time.time() < konec and not getattr(session, "exited", False):
+        if fronta._rozjeto(session):
+            return
+        time.sleep(0.3)
+    raise ChybaRozsireni("Chat se teprve probouzí. Zkus to za chvíli znovu.")
+
+
+def nastaveni(args):
+    """{chat?, model?, effort?, rezim?, potvrzeno?, stop?} → {bezi, model, effort, rezim, bypass}.
+    Bez běžícího chatu se volby jen ověří — panel je pošle s první zprávou."""
+    chat = str(args.get("chat") or "")
+    if chat and not cteni.je_id(chat):
+        raise ChybaRozsireni("Neplatné číslo chatu.")
+    volby = _volby(args)
+    if volby.get("rezim") == "bypass" and not core.bypass_accepted():
+        if args.get("potvrzeno") is not True:
+            return {"potvrdit": True}
+        core.accept_bypass()
+    session = _tab(chat) if chat else None
+    if session is not None:
+        if any(volby.values()):
+            _probud(session)
+        if args.get("stop") is True:
+            session.pty.write(b"\x1b")
+        if volby.get("rezim"):
+            _prepni_rezim(session, volby["rezim"])
+        prikazy = [f"/{k} {volby[k]}" for k in ("model", "effort") if volby.get(k)]
+        if prikazy:
+            if _visi_dialog(session):
+                raise ChybaRozsireni("Aladin se zrovna na něco ptá. Nejdřív mu odpověz, pak to přepni.")
+            from . import automodel
+            automodel.keep_default(False)       # výchozí pro jiné chaty se nemění
+            for prikaz in prikazy:
+                fronta._napis(session, prikaz)
+                time.sleep(0.6)
+    out = {"bezi": session is not None, "bypass": core.bypass_accepted()}
+    if session is not None:
+        out["rezim"] = rezim_tabu(session)
+        model = core.tab_model(session) or {}
+        out["model"] = model.get("label") or model.get("model") or ""
+    return out
 
 
 def _cisty(text, limit):
@@ -217,10 +329,20 @@ def _tab(chat):
     return fronta._session(chat)
 
 
-def _otevri(chat="", title=""):
-    """Tab s Claude Code: pokračování `chat`, nebo nový chat v domově."""
+def _otevri(chat="", title="", volby=None):
+    """Tab s Claude Code: pokračování `chat`, nebo nový chat v domově.
+    `volby` (model, effort, režim) platí pro start tabu."""
     from . import server
     title = _jednoradkovy(title, 80) or "Stránka z prohlížeče"
+    volby = volby or {}
+    if volby.get("rezim") == "bypass" and not agents.bypass_arg(agents.resolve("claude")):
+        raise ChybaRozsireni("Tenhle prostor režim bez ptaní neumí. Vyber jiný režim.")
+    navic = []
+    if volby.get("rezim"):
+        navic.append("--permission-mode=" + REZIMY[volby["rezim"]][0])
+    if volby.get("effort"):
+        navic.append("--effort=" + volby["effort"])
+    kw = {"agent": "claude", "model": volby.get("model", ""), "navic": navic or None}
     if chat:
         path = cteni.path_for(chat)
         if not path:
@@ -229,8 +351,8 @@ def _otevri(chat="", title=""):
         cwd = prenos._cwd_z_prepisu(path)
         if not cwd or not os.path.isdir(cwd):
             cwd = core.HOME
-        return server.HUB.open("project", cwd, title, 120, 32, agent="claude", resume=chat)
-    return server.HUB.open("project", core.HOME, title, 120, 32, agent="claude")
+        return server.HUB.open("project", cwd, title, 120, 32, resume=chat, **kw)
+    return server.HUB.open("project", core.HOME, title, 120, 32, **kw)
 
 
 def _uloz_prilohy(seznam):
@@ -272,9 +394,14 @@ def poslat(args):
     if chat and not cteni.je_id(chat):
         raise ChybaRozsireni("Neplatné číslo chatu.")
     stranka = args.get("stranka") if isinstance(args.get("stranka"), dict) else {}
+    volby = _volby(args)
+    if volby.get("rezim") == "bypass" and not core.bypass_accepted():
+        raise ChybaRozsireni("Režim bez ptaní nejdřív potvrď v nabídce panelu.")
     obrazek = _uloz_obrazek(args.get("obrazek")) if args.get("obrazek") else ""
     prilohy = _uloz_prilohy(args.get("prilohy"))
     text = zprava(args.get("text") or ("Příloha" if prilohy else ""), stranka, obrazek)
+    if str(args.get("text") or "").lstrip().startswith("/") and not prilohy:
+        text = str(args["text"]).strip()[:MAX_ZPRAVA]      # příkaz (/compact…) jde bez stránky
     if prilohy:
         text = (text + "\n\nPřílohy od člověka (soubory v prostoru):\n"
                 + "\n".join(f"- {n}: {c}" for n, c in prilohy))[:fronta.MAX_ZPRAVA]
@@ -284,7 +411,7 @@ def poslat(args):
         raise ChybaRozsireni(st.get("text") or "Správce teď práci zastavil.")
     session = _tab(chat) if chat else None
     if session is None:
-        session = _otevri(chat, stranka.get("title") or args.get("title") or "")
+        session = _otevri(chat, stranka.get("title") or args.get("title") or "", volby)
         chat = fronta.chat_tabu(session)
         core.log(f"rozšíření: chat {chat[:8]} otevřen ({session.title})")
     if not chat:

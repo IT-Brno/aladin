@@ -1963,8 +1963,9 @@
       if (b.agent) {
         // Ikona a barva agenta, když ho Aladin zná (postavy.js); smazaný zůstane jen se jménem.
         const ag = window.HubPostavy && (HubPostavy.seznam() || []).find((x) => x.nazev === b.agent);
-        const chip = el('div', 'cteni-agent', (ag && ag.ikona ? ag.ikona + ' ' : '') + '@' + b.agent);
+        const chip = el('div', 'cteni-agent', '@' + b.agent);
         if (ag && ag.barva) chip.style.setProperty('--accent', ag.barva);
+        if (ag && HubPostavy.avatar) chip.prepend(HubPostavy.avatar(ag, 'drobny'));
         bubble.appendChild(chip);
       }
       if (b.citace && global.HubCitace) bubble.appendChild(global.HubCitace.bublina(b.citace, skocNaCitovanou));

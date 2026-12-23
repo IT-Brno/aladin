@@ -651,6 +651,8 @@ def t_zrusit_ukol(a):
 
 # ── prohlížeč uživatele (gateway/prohlizece.py, rozšíření Aladin) ───────────────
 def v_prohlizeci(op, args, target, wait=60):
+    # Který chat se ptá: panel bez ptaní kliká jen za chat, který má otevřený.
+    args = {**args, "_chat": os.environ.get("HUB_SESSION_ID") or os.environ.get("HUB_AGENT_RESUME") or ""}
     data = gateway("prohlizec", {"op": op, "args": args}, target or "", wait=wait)
     return data.get("result") or {}, data.get("prohlizec") or "prohlížeč"
 

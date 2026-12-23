@@ -101,7 +101,7 @@ POMOCNIK_DENY_ACTIONS = {"project": {"remove"}, "firma": {"discard"}}
 # vlastníka (hub/postavy.py, hub/naplanovane.py) — čtení a zmínka agenta v chatu jdou.
 POMOCNIK_DENY_AKCE = {"agenti": {
     "uloz", "smaz", "duplikuj", "verze", "import", "sablona", "pamet-uloz",
-    "podklad-pridat", "podklad-smaz", "plan-uloz", "plan-smaz", "plan-prepni", "plan-spust"}}
+    "podklad-pridat", "podklad-smaz", "plan-uloz", "plan-smaz", "plan-prepni", "plan-spust", "pozastav"}}
 
 _log_lock = threading.Lock()
 

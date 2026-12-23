@@ -146,6 +146,57 @@ class Chaty(Zaklad):
         self.assertNotIn("pamet.md", P.pokyn(a["id"], prenosny=True))
         self.assertEqual(P.pokyn("000000000000"), "")
 
+    def test_samostatnost(self):
+        a = self.novy(samostatnost="pta")
+        self.assertIn("--permission-mode=default", P.spusteni(a["id"])[2])
+        b = P.uloz({**a, "samostatnost": "sam"})
+        self.assertIn("--permission-mode=auto", P.spusteni(b["id"])[2])
+        self.assertIn("ČEKÁ NA TEBE:", P.pokyn(a["id"]))
+        for uroven in P.SAMOSTATNOST:                      # peníze a hesla nikdy sám
+            self.assertIn("platby, hesla", P.pokyn(P.uloz({**a, "samostatnost": uroven})["id"]))
+        self.assertEqual(P.rezim({**b, "rezim": "acceptEdits"}), "acceptEdits")      # výslovný režim má přednost
+        with self.assertRaises(P.Chyba):
+            self.novy(samostatnost="vsechno")
+
+    def test_starsi_agent_beze_zmeny(self):
+        a = self.novy()
+        self.assertNotIn("Co smíš sám", P.pokyn(a["id"]))
+        self.assertFalse([x for x in P.spusteni(a["id"])[2] if x.startswith("--permission-mode")])
+
+    def test_pozastaveni(self):
+        a, b = self.novy(), self.novy(nazev="Jiný")
+        for x in (a, a, b):
+            N.uloz({"zadani": "Práce", "postava": x["id"], "kdy": {"typ": "denne", "cas": "08:00"}})
+        P.pozastav(a["id"], False)
+        self.assertEqual({u["zapnuto"] for u in N.seznam() if u["postava"] == a["id"]}, {False})
+        self.assertEqual({u["zapnuto"] for u in N.seznam() if u["postava"] == b["id"]}, {True})
+        P.pozastav(a["id"], True)
+        self.assertTrue(all(u["zapnuto"] for u in N.seznam()))
+
+    def test_pauza_nezapne_co_vypnul_clovek(self):
+        a = self.novy()
+        plany = [N.uloz({"zadani": "Práce", "postava": a["id"], "kdy": {"typ": "denne", "cas": "08:00"}}) for _ in range(2)]
+        N.prepni(plany[0]["id"], False)
+        P.pozastav(a["id"], False)
+        P.pozastav(a["id"], True)
+        stav = {u["id"]: u["zapnuto"] for u in N.seznam()}
+        self.assertEqual((stav[plany[0]["id"]], stav[plany[1]["id"]]), (False, True))
+
+    def test_import_nevypne_ptani(self):
+        e = P.export(self.novy()["id"])
+        for rezim in ("bypassPermissions", "auto", "acceptEdits"):
+            self.assertEqual(P.importuj({**e, "rezim": rezim})["rezim"], "")
+
+    def test_cizi_agent_bez_volnosti(self):
+        e = P.export(self.novy(samostatnost="sam", tvar=3)["id"])
+        a = P.importuj(e)
+        self.assertEqual((a["samostatnost"], a["tvar"]), ("bezne", 3))
+
+    def test_kurzor_se_jmenem_agenta(self):
+        a = self.novy(barva="#0891b2")
+        self.assertEqual(P.prostredi(a["id"]), {"ALADIN_KURZOR_JMENO": "Překladatel", "ALADIN_KURZOR_BARVA": "#0891b2"})
+        self.assertEqual(P.prostredi(""), {})
+
     def test_bez_pameti(self):
         a = self.novy(pamet=False)
         self.assertNotIn("pamet.md", P.pokyn(a["id"]))

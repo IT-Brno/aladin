@@ -132,26 +132,47 @@ button { font: inherit; color: inherit; }
   border-radius: 999px; padding: 1px 9px; font-size: 12px; cursor: pointer;
 }
 .chip-x { background: none; border: none; cursor: pointer; color: var(--dim); font-size: 14px; padding: 0 4px; }
-.bublina { border: 1px solid var(--border); border-radius: 14px; background: var(--card); padding: 8px; }
-.bublina textarea { width: 100%; border: none; resize: none; padding: 2px 4px; max-height: 40vh; background: transparent; }
+.bublina { border: 1px solid var(--border); border-radius: 24px; background: var(--card); padding: 10px 10px 8px 12px; box-shadow: 0 4px 18px rgba(0,0,0,.14); }
+.bublina:focus-within { border-color: color-mix(in srgb, var(--kontrast) 40%, var(--border)); }
+.bublina textarea { width: 100%; border: none; resize: none; padding: 2px 4px 8px; max-height: 40vh; background: transparent; line-height: 1.45; }
 .bublina textarea:focus { outline: none; }
-.radek { display: flex; align-items: center; gap: 6px; }
+.radek { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.radek .mezera { flex: 1; min-width: 0; }
+.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.i.plny { fill: currentColor; }
+.kulate, .poslat { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; flex: none; padding: 0; }
+.kulate { border: 1px solid var(--border); background: none; }
+.kulate:hover { background: var(--bg2); }
 .chip {
   background: none; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
   font-size: 12.5px; cursor: pointer;
 }
 .chip.on { background: var(--kontrast); color: var(--kontrast-na); border-color: var(--kontrast); }
+.chip.volba { display: inline-flex; align-items: center; gap: 5px; height: 30px; white-space: nowrap; min-width: 0; }
+.chip.volba::after { content: "▾"; font-size: 10px; opacity: .7; }
+.chip.volba.fotka::after { content: none; }
+.chip.volba:hover:not(.on) { background: var(--bg2); }
 .ucet {
-  flex: 1; min-width: 0; font-size: 12px; color: var(--dim); text-align: right; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; background: none; border: none; cursor: pointer; padding: 4px 6px; border-radius: 8px;
+  display: block; max-width: 100%; margin: 4px auto 0; font-size: 11.5px; color: var(--dim); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; background: none; border: none; cursor: pointer; padding: 1px 6px; border-radius: 8px;
 }
 .ucet::after { content: " ▾"; }
 .ucet:hover { color: var(--fg); background: var(--bg2); }
-.poslat {
-  width: 30px; height: 30px; border-radius: 8px; border: none; cursor: pointer; flex: none;
-  background: var(--kontrast); color: var(--kontrast-na); font-size: 16px; font-weight: 700;
-}
+.poslat { border: none; background: var(--kontrast); color: var(--kontrast-na); }
 .poslat:disabled { opacity: .4; cursor: default; }
+.chip.volba span { overflow: hidden; text-overflow: ellipsis; }
+#rezim-text::before { content: "· "; }
+@media (max-width: 379px) {
+  #moznosti.volba:has(#rezim-text:not([hidden])) .nazev { display: none; }
+  .radek { gap: 4px; }
+  #rezim-text::before { content: none; }
+}
+.nabidka { max-height: min(65vh, 520px); }
+.nabidka .nadpis { margin: 6px 10px 2px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
+.nabidka .vysvetleni { margin: 4px 10px 10px; font-size: 13px; }
+.nabidka .souhlas-tl { padding: 0 6px 6px; }
+.servery-menu.nabidka button .t { white-space: normal; }
+.servery-menu.nabidka small { display: block; font-size: 11.5px; }
 .chyba { color: var(--red); font-size: 12.5px; margin: 6px 2px 0; }
 
 .most { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 11.5px; padding: 2px 14px 4px; }
@@ -174,7 +195,7 @@ button { font: inherit; color: inherit; }
 .mezititulek { font-size: 13px; color: var(--dim); font-weight: 600; margin: 18px 0 8px; }
 .server.aktivni { border-color: var(--kontrast); }
 .servery-menu {
-  position: fixed; left: 10px; right: 10px; bottom: 112px; z-index: 6; max-height: 50vh; overflow: auto;
+  position: fixed; left: 10px; right: 10px; bottom: 118px; z-index: 6; max-height: 50vh; overflow: auto;
   background: var(--card); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 4px;
 }

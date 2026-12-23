@@ -46,6 +46,20 @@ STYLY = {
     "ucitel": "Vysvětluj krok za krokem jako trpělivý učitel; u pojmů řekni, co znamenají.",
     "kriticky": "Buď kritický oponent: hledej slabá místa, rizika a protiargumenty, nic nepřikrášluj.",
 }
+# Co agent smí bez ptaní (krok „Co smí sám“): režim oprávnění Claude Code + pravidla do
+# pokynu. "" = starší agent, chová se jen podle `rezim` jako dřív.
+SAMOSTATNOST = {
+    "pta": ("default", "Než cokoli změníš, odešleš, smažeš nebo spustíš, řekni, co chceš udělat, a počkej na souhlas. "
+                       "Číst a hledat můžeš bez ptaní."),
+    "bezne": ("auto", "Běžnou práci (čtení, hledání, psaní textů, úpravy souborů, které vytváříš) dělej bez ptaní. "
+                      "Než něco odešleš lidem, zveřejníš, objednáš nebo smažeš, vyžádej si souhlas."),
+    "sam": ("auto", "Pracuj samostatně a na postup se neptej. Odesílat a zveřejňovat smíš jen to, co patří k tvému úkolu."),
+}
+PEVNA_PRAVIDLA = ("Ať je tvoje samostatnost jakákoli: platby, hesla a přístupy a mazání cizích dat vždycky nech na uživateli "
+                  "a nejdřív se zeptej. Tohle platí i při práci podle plánu, kdy u počítače nikdo není: co potřebuje souhlas, "
+                  "nedělej, jen to připrav, a závěrečnou zprávu začni přesně slovy „ČEKÁ NA TEBE:“ a řekni, co má uživatel "
+                  "potvrdit. Když nic potvrdit nepotřebuješ, tahle slova nepiš.")
+MAX_TVAR = 6                            # podoby postaviček (postavy.js, TVARY)
 _ID = re.compile(r"^[a-f0-9]{12}$")
 _LOCK = threading.RLock()
 
@@ -178,6 +192,13 @@ def _cisty(data, stary=None):
         raise Chyba("Neplatné úsilí (effort).")
     if rezim not in REZIMY:
         raise Chyba("Neplatný režim oprávnění.")
+    samostatnost = str(data.get("samostatnost") or "")
+    if samostatnost and samostatnost not in SAMOSTATNOST:
+        raise Chyba("Neplatná samostatnost.")
+    try:
+        tvar = int(data.get("tvar"))
+    except (TypeError, ValueError):
+        tvar = -1
     slozka = str(data.get("slozka") or "").strip()
     if slozka:
         slozka = os.path.expanduser(slozka)
@@ -195,6 +216,7 @@ def _cisty(data, stary=None):
     a.update({"nazev": nazev, "popis": str(data.get("popis") or "").strip()[:300], "ikona": ikona,
               "barva": barva, "pokyny": pokyny, "styl": styl, "startery": startery, "model": model,
               "effort": effort, "rezim": rezim, "slozka": slozka, "napojeni": napojeni,
+              "samostatnost": samostatnost, "tvar": tvar if 0 <= tvar < MAX_TVAR else sum(map(ord, nazev)) % MAX_TVAR,
               "pamet": data.get("pamet", True) is not False, "upraveno": int(time.time())})
     return a
 
@@ -299,7 +321,8 @@ def pouzit(aid):
 
 
 # ── export a import (sdílení souborem) ──────────────────────────────────────
-EXPORT_POLE = ("nazev", "popis", "ikona", "barva", "pokyny", "styl", "startery", "model", "effort", "rezim")
+EXPORT_POLE = ("nazev", "popis", "ikona", "barva", "pokyny", "styl", "startery", "model", "effort", "rezim",
+               "samostatnost", "tvar")
 
 
 def export(aid):
@@ -330,7 +353,12 @@ def importuj(data):
     from . import naplanovane
     if not isinstance(data, dict) or not data.get("aladin_agent"):
         raise Chyba("Tohle není soubor s agentem z Aladina.")
-    a = uloz({k: data.get(k) for k in EXPORT_POLE})
+    pole = {k: data.get(k) for k in EXPORT_POLE}
+    if pole.get("rezim") != "default":
+        pole["rezim"] = ""      # ani technický režim, který by ptaní vypnul
+    a = uloz({**pole,
+              # Cizí agent si víc volnosti sám nepřinese, tu mu dá až člověk.
+              "samostatnost": "bezne" if data.get("samostatnost") == "sam" else data.get("samostatnost")})
     for p in (data.get("plany") or [])[:20]:
         if isinstance(p, dict) and p.get("zadani"):
             # Importované plány začínají vypnuté: cizí agent nemá nic spouštět sám od sebe.
@@ -343,7 +371,7 @@ def ze_sablony(klic):
     s = next((x for x in SABLONY if x["sablona"] == klic), None)
     if not s:
         raise Chyba("Taková šablona není.")
-    a = uloz({k: v for k, v in s.items() if k not in ("sablona", "plan")})
+    a = uloz({"samostatnost": "bezne", **{k: v for k, v in s.items() if k not in ("sablona", "plan")}})
     if s.get("plan"):
         naplanovane.uloz({**s["plan"], "postava": a["id"], "zapnuto": False, "slozka": ""})
     return a
@@ -451,6 +479,8 @@ def pokyn(aid, prenosny=False):
         casti.append("Pokyny od uživatele:\n" + a["pokyny"])
     if STYLY.get(a.get("styl") or ""):
         casti.append("Styl: " + STYLY[a["styl"]])
+    if a.get("samostatnost") in SAMOSTATNOST:
+        casti.append("Co smíš sám: " + SAMOSTATNOST[a["samostatnost"]][1] + " " + PEVNA_PRAVIDLA)
     if prenosny:
         return "\n\n".join(casti)
     d = slozka_agenta(a["id"])
@@ -488,6 +518,37 @@ def zminka(aid, text, prenosny=False):
             f"{pokyn(aid, prenosny=prenosny)}")
 
 
+def rezim(a):
+    """Režim oprávnění agenta: výslovně vybraný, jinak podle samostatnosti."""
+    if a.get("rezim") in REZIMY and a.get("rezim"):
+        return a["rezim"]
+    return SAMOSTATNOST.get(a.get("samostatnost") or "", ("",))[0]
+
+
+def pozastav(aid, zapnuto):
+    """Pozastavený agent sám nepracuje (všechny jeho plány stojí), napsat mu jde dál."""
+    from . import naplanovane
+    if not najdi(aid):
+        raise Chyba("Takový agent není.")
+    plany = [u for u in naplanovane.seznam() if u.get("postava") == aid]
+    if not zapnuto:
+        for u in plany:
+            if u.get("zapnuto", True):
+                naplanovane.prepni(u["id"], False, pozastaveno=True)
+    else:
+        # Jen ty, které zastavila pauza; co člověk vypnul sám, zůstane vypnuté.
+        for u in plany:
+            if u.get("pozastaveno"):
+                naplanovane.prepni(u["id"], True)
+    return {"ok": True}
+
+
+def prostredi(aid):
+    """Proměnné chatu agenta: pod svým jménem a barvou má i kurzor na obrazovce (hub/kurzor.py)."""
+    a = najdi(aid)
+    return {"ALADIN_KURZOR_JMENO": a["nazev"], "ALADIN_KURZOR_BARVA": a.get("barva") or BARVY[0]} if a else {}
+
+
 def spusteni(aid, prenosny=False):
     """(složka, model, přepínače navíc) pro chat agenta — nový i pokračování.
     Přepínače ve tvaru `--x=hodnota`: variadic přepínače Claude Code by jinak
@@ -503,8 +564,8 @@ def spusteni(aid, prenosny=False):
             navic.append("--add-dir=" + d)
         except OSError:
             pass
-    if a.get("rezim") in REZIMY and a.get("rezim"):
-        navic.append("--permission-mode=" + a["rezim"])
+    if rezim(a):
+        navic.append("--permission-mode=" + rezim(a))
     if a.get("effort") in EFFORTY and a.get("effort"):
         navic.append("--effort=" + a["effort"])
     if isinstance(a.get("napojeni"), list):

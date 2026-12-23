@@ -57,11 +57,13 @@ const S = {
   prohlizecId: '',
   // runtime
   od: 0, bloky: [], fronta: [], pracuje: false, timer: 0, posledniOdeslani: 0,
+  volba: {},         // model, effort, režim pro nový chat ({model?, effort?, rezim?})
+  zive: {},          // co hlásí běžící chat ({rezim, model, bypass})
   screenshot: false, prilohy: [], bezStranky: false, cilTab: null, odesila: false, prihlasovani: null,
 };
 
 async function nacti() {
-  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'sleduj', 'prohlizecId', 'akce', 'nahravam', 'nahravamOd']);
+  const d = await B.storage.local.get(['ucty', 'aktivni', 'chaty', 'autoStranka', 'nahlizet', 'sleduj', 'prohlizecId', 'akce', 'nahravam', 'nahravamOd', 'volba']);
   S.ucty = d.ucty || {};
   S.aktivni = d.aktivni && S.ucty[d.aktivni] ? d.aktivni : (Object.keys(S.ucty)[0] || '');
   S.chaty = d.chaty || {};
@@ -71,6 +73,8 @@ async function nacti() {
   S.nahravam = d.nahravam === true;      // nahrávání práce taky
   S.nahravamOd = Number(d.nahravamOd) || 0;
   S.akce = ['ptat', 'vzdy', 'nikdy'].includes(d.akce) ? d.akce : 'ptat';
+  S.volba = d.volba || {};
+  S.rezimPro = d.rezimPro || '';      // chat, for which the mode was picked ('' = a new one)
   S.prohlizecId = d.prohlizecId || '';
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(S.prohlizecId)) {
     const b = new Uint8Array(12);
@@ -81,7 +85,8 @@ async function nacti() {
 }
 function uloz() {
   return B.storage.local.set({ucty: S.ucty, aktivni: S.aktivni, chaty: S.chaty, autoStranka: S.autoStranka,
-                              nahlizet: S.nahlizet, sleduj: S.sleduj, akce: S.akce});
+                              nahlizet: S.nahlizet, sleduj: S.sleduj, akce: S.akce,
+                              volba: S.volba, rezimPro: S.rezimPro});
 }
 const ucet = () => S.ucty[S.aktivni] || null;
 const chatId = () => S.chaty[S.aktivni] || '';
@@ -293,6 +298,14 @@ async function snimek(t) {
   return url || '';
 }
 
+async function prikaz(k) {
+  if (S.odesila) return;
+  const koncept = $('text').value, prilohy = S.prilohy;
+  $('text').value = k; S.prilohy = [];
+  await odeslat();
+  $('text').value = koncept; S.prilohy = prilohy; vykresliPrilohy();
+}
+
 // ── sending ─────────────────────────────────────────────────────────────────
 async function odeslat() {
   const pole = $('text');
@@ -305,6 +318,9 @@ async function odeslat() {
     const args = {text, id: 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)};
     const chat = chatId();
     if (chat) args.chat = chat;
+    Object.assign(args, S.volba);          // used when the server has to start the chat
+    // An existing chat (an agent's, say) keeps its own mode unless one was picked for it here.
+    if (chat && S.rezimPro !== chat) delete args.rezim;
     const t = await cilovyTab();
     if (t && S.autoStranka && !S.bezStranky) {
       const s = await stranka(t);
@@ -318,13 +334,15 @@ async function odeslat() {
     const r = await nastroj('stranka_poslat', args);
     if (r.chat && r.chat !== chat) {
       S.chaty[S.aktivni] = r.chat;
+      if (args.rezim) S.rezimPro = r.chat;
       S.od = 0; S.bloky = [];
       await uloz();
+      setTimeout(obnovNastaveni, 4000);
     }
     if (r.title) $('chat-nazev').textContent = r.title;
     pole.value = '';
     S.screenshot = false; S.bezStranky = false; S.prilohy = []; vykresliPrilohy();
-    $('screenshot').classList.remove('on');
+    fotit(false);
     S.posledniOdeslani = Date.now();
     vykresli();
     planuj(300);
@@ -520,6 +538,7 @@ function vykresli() {
   for (const f of S.fronta) if (!videne.has(zprava(f.text || '').vlastni)) uzly.push(bublinaMe(f.text || '', true));
   box.replaceChildren(...uzly);
   $('prace').hidden = !(S.pracuje || S.fronta.length);
+  $('zastavit').hidden = !S.pracuje;
   $('prace-text').textContent = S.fronta.length && !S.pracuje ? 'Aladin se chystá…' : 'Aladin pracuje…';
   if (dole) box.scrollTop = box.scrollHeight;
 }
@@ -553,16 +572,20 @@ async function seznamChatu() {
 
 async function prepniChat(id, title) {
   S.chaty[S.aktivni] = id;
+  S.zive = {};
   S.od = 0; S.bloky = []; S.fronta = []; S.pracuje = false;
   $('chat-nazev').textContent = title || 'Chat';
   await uloz();
   vykresli();
   await cist();
   planuj(1500);
+  obnovNastaveni();
 }
 
 async function novyChat() {
   delete S.chaty[S.aktivni];
+  S.zive = {};
+  ukazRezim();
   S.od = 0; S.bloky = []; S.fronta = []; S.pracuje = false;
   $('chat-nazev').textContent = 'Nový chat';
   await uloz();
@@ -690,13 +713,15 @@ function zobraz(kam) {
   if (kam === 'chat') {
     const u = ucet();
     $('ucet').textContent = nazevServeru(S.aktivni) + (u && u.email ? ' · ' + u.email : '');
+    S.zive = {};
     if (!chatId()) $('chat-nazev').textContent = 'Nový chat';
     S.od = 0; S.bloky = []; S.fronta = [];
     vykresli();
     obnovChip();
     mostOznam();
     ukazNahravani();
-    if (chatId()) { cist(); planuj(1500); }
+    ukazRezim();
+    if (chatId()) { cist(); planuj(1500); obnovNastaveni(); }
     prevzitCekajici();
   }
 }
@@ -724,7 +749,6 @@ function propoj() {
     t.style.height = 'auto';
     t.style.height = Math.min(t.scrollHeight, innerHeight * 0.4) + 'px';
   });
-  $('priloha').onclick = () => $('soubor').click();
   $('soubor').onchange = (ev) => { pridejSoubory(ev.target.files); ev.target.value = ''; };
   $('text').addEventListener('paste', (ev) => {
     const f = [...((ev.clipboardData && ev.clipboardData.files) || [])];
@@ -735,7 +759,11 @@ function propoj() {
     ev.preventDefault();
     if (jmeno === 'drop') pridejSoubory(ev.dataTransfer.files);
   });
-  $('screenshot').onclick = () => { S.screenshot = !S.screenshot; $('screenshot').classList.toggle('on', S.screenshot); };
+  $('plus').onclick = (ev) => { ev.stopPropagation(); nabidka('plus'); };
+  $('moznosti').onclick = (ev) => { ev.stopPropagation(); nabidka('moznosti'); };
+  $('screenshot-chip').onclick = () => fotit(false);
+  $('zastavit').onclick = () => nastav({stop: true});
+  document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') zavriNabidku(); });
   $('stranka-vypnout').onclick = () => { S.bezStranky = !S.bezStranky; obnovChip(); };
   $('stranka-povolit').onclick = povolitPristup;
   $('chat-volba').onclick = seznamChatu;
@@ -772,6 +800,7 @@ function propoj() {
     if (!panel.hidden && !panel.contains(ev.target) && !$('chat-volba').contains(ev.target)) panel.hidden = true;
     const menu = $('servery-menu');
     if (!menu.hidden && !menu.contains(ev.target)) menu.hidden = true;
+    if (!$('nabidka').contains(ev.target)) zavriNabidku();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && obrazovka === 'chat') { obnovChip(); planuj(100); }
@@ -780,6 +809,134 @@ function propoj() {
   if (B.tabs.onUpdated) B.tabs.onUpdated.addListener((_id, zmena) => { if (zmena.title || zmena.url || zmena.status === 'complete') obnovChip(); });
   if (B.windows && B.windows.onFocusChanged) B.windows.onFocusChanged.addListener(() => obnovChip());
   B.storage.onChanged.addListener((zmeny) => { if (zmeny.ceka && zmeny.ceka.newValue && obrazovka === 'chat') prevzitCekajici(); });
+}
+
+// ── options, like „Možnosti“ in the app ─────────────────────────────────────
+const REZIMY = [['normal', 'Ptát se před změnami', 'Ptá se'], ['accept', 'Upravovat soubory samo', 'Upravuje'],
+                ['plan', 'Nejdřív plán', 'Plán'], ['auto', 'Dělat samo, nebezpečné blokovat', 'Sám'],
+                ['bypass', 'Bez ptaní (bypass)', 'Bez ptaní']];
+const MODELY = [['opus', 'Opus', 'Nejchytřejší, na těžké úkoly'], ['sonnet', 'Sonnet', 'Na běžnou práci'],
+                ['haiku', 'Haiku', 'Nejrychlejší, na drobnosti'], ['fable', 'Fable', 'Nejschopnější, spotřebuje nejvíc']];
+const EFFORTY = [['low', 'Nízký'], ['medium', 'Střední'], ['high', 'Vysoký'], ['xhigh', 'Extra vysoký'], ['max', 'Maximum']];
+const PRIKAZY = [['/compact', 'Zhustit konverzaci'], ['/context', 'Kolik je plno'], ['/status', 'Stav projektů']];
+
+// A running chat shows only what it really runs in ('' = cannot tell), a new one the choice.
+const rezimTed = () => {
+  if (chatId() && S.zive.bezi) return S.zive.rezim || '';
+  return (!chatId() || S.rezimPro === chatId() ? S.volba.rezim : '') || '';
+};
+const bezPtani = () => S.volba.rezim === 'bypass' && rezimTed() === 'bypass';
+function ukazRezim() {
+  const r = REZIMY.find(([k]) => k === rezimTed());
+  $('rezim-text').textContent = r ? r[2] : '';   // the chosen mode stays visible on the button
+  $('rezim-text').hidden = !r;
+  $('moznosti').classList.toggle('on', !!r && r[0] === 'bypass');
+}
+function fotit(zap) {
+  S.screenshot = zap;
+  $('screenshot-chip').hidden = !zap;
+}
+function zavriNabidku() { $('nabidka').hidden = true; $('nabidka').dataset.co = ''; }
+
+async function obnovNastaveni() {
+  if (!chatId() || !ucet()) return;
+  const chat = chatId();
+  try {
+    const r = await nastroj('stranka_nastaveni', {chat});
+    if (chat === chatId()) { S.zive = r; ukazRezim(); }
+  } catch (err) { if (err instanceof Odhlaseno) odhlasenoZnovu(err); }
+}
+
+async function nastav(zmena) {
+  chyba('');
+  try {
+    let r = await nastroj('stranka_nastaveni', Object.assign({chat: chatId()}, zmena));
+    if (r.potvrdit) {
+      if (!await potvrd()) return false;
+      r = await nastroj('stranka_nastaveni', Object.assign({chat: chatId(), potvrzeno: true}, zmena));
+    }
+    S.zive = r;
+    return true;
+  } catch (err) {
+    if (err instanceof Odhlaseno) odhlasenoZnovu(err);
+    else chyba(/z počítače|Neznámý nástroj/i.test(err.message) ? 'Tohle umí až novější verze serveru. Aktualizuj Aladina.' : err.message);
+    return false;
+  }
+}
+
+async function vyber(klic, hodnota) {
+  zavriNabidku();
+  const zapina = klic === 'rezim' && hodnota === 'bypass' && !bezPtani();
+  if (zapina && !await potvrd()) return;
+  if (!await nastav(Object.assign({[klic]: hodnota}, zapina ? {potvrzeno: true} : {}))) return;
+  S.volba[klic] = hodnota;
+  if (klic === 'rezim') S.rezimPro = chatId();
+  await uloz();
+  ukazRezim();
+  if (bezPtani()) for (const z of SOUHLASY.slice()) if (z.chat && z.chat === chatId()) vyres(z, 'ano');
+}
+
+/* The app asks the same before switching bypass on; here it also covers clicks on pages. */
+function potvrd() {
+  return new Promise((ok) => {
+    const box = $('nabidka');
+    box.replaceChildren(el('p', 'nadpis', 'Zapnout režim bez ptaní?'),
+      el('p', 'vysvetleni', 'Aladin bude bez potvrzování spouštět programy, měnit soubory a klikat i psát na stránkách, na kterých jsi. '
+        + 'Může tím něco smazat, odeslat nebo objednat. Banky, platební brány a hesla zůstávají vypnuté.'));
+    const radek = el('div', 'souhlas-tl');
+    for (const [text, trida, co] of [['Zapnout', 'btn', true], ['Zrušit', 'btn ghost', false]]) {
+      const b = el('button', trida, text);
+      b.type = 'button';
+      b.onclick = (ev) => { ev.stopPropagation(); zavriNabidku(); ok(co); };
+      radek.appendChild(b);
+    }
+    box.appendChild(radek);
+    box.hidden = false;
+    box.dataset.co = 'potvrdit';
+  });
+}
+
+function nabidka(co) {
+  const box = $('nabidka');
+  if (!box.hidden && box.dataset.co === co) return zavriNabidku();
+  $('servery-menu').hidden = true;
+  const uzly = [];
+  const nadpis = (t) => uzly.push(el('p', 'nadpis', t));
+  const polozka = (text, popis, vybrano, run) => {
+    const b = el('button');
+    b.type = 'button';
+    b.appendChild(el('span', 'fajfka', vybrano ? '✓' : ''));
+    const t = el('span', 't', text);
+    if (popis) t.appendChild(el('small', '', popis));
+    b.appendChild(t);
+    b.onclick = (ev) => { ev.stopPropagation(); run(); };
+    uzly.push(b);
+  };
+  if (co === 'plus') {
+    polozka('Přiložit soubor nebo obrázek', '', false, () => { zavriNabidku(); $('soubor').click(); });
+    polozka('Screenshot stránky', 'Přiloží se k další zprávě', S.screenshot, () => { zavriNabidku(); fotit(!S.screenshot); });
+    polozka('Přikládat stránku', 'Adresa a text stránky ke zprávě', S.autoStranka && !S.bezStranky, async () => {
+      const zap = !(S.autoStranka && !S.bezStranky);
+      S.autoStranka = zap; S.bezStranky = !zap; await uloz(); obnovChip(); zavriNabidku();
+    });
+  } else {
+    nadpis('Režim');
+    for (const [k, t] of REZIMY) polozka(t, '', k === rezimTed(), () => vyber('rezim', k));
+    nadpis('Model' + (chatId() && S.zive.model ? ' · teď ' + S.zive.model : ''));
+    for (const [k, t, p] of MODELY) polozka(t, p, k === S.volba.model, () => vyber('model', k));
+    nadpis('Effort');
+    for (const [k, t] of EFFORTY) polozka(t, '', k === S.volba.effort, () => vyber('effort', k));
+    nadpis('Příkazy');
+    for (const [k, t] of PRIKAZY) polozka(k, t, false, () => { zavriNabidku(); prikaz(k); });
+    nadpis('Ostatní');
+    polozka('Otevřít chat v Aladinovi', '', false, () => { zavriNabidku(); otevritVAladinovi(); });
+    polozka('Přepnout server', nazevServeru(S.aktivni), false, () => { zavriNabidku(); menuServeru(); });
+    polozka('Nastavení', 'Účty, sledování, klikání na stránkách', false, () => { zavriNabidku(); zobraz('ucty'); });
+  }
+  box.replaceChildren(...uzly);
+  box.hidden = false;
+  box.scrollTop = 0;
+  box.dataset.co = co;
 }
 
 // ── Aladin looks into the browser himself ───────────────────────────────────
@@ -1138,7 +1295,7 @@ async function akce(op, args) {
     try { url = new URL(String(args.url || '')); } catch (_) { throw new Error('Neplatná adresa.'); }
     if (!/^https?:$/.test(url.protocol)) throw new Error('Otevřít jde jen adresu http nebo https.');
     if (citlive(url.href)) throw new Error('Bankovní a platební stránky Aladin neotevírá.');
-    await souhlas('otevřít ' + url.href + (args.nova_karta ? ' v nové kartě' : ''), url.host);
+    await souhlas('otevřít ' + url.href + (args.nova_karta ? ' v nové kartě' : ''), url.host, args._chat);
     let t;
     if (args.nova_karta) t = await B.tabs.create({url: url.href, active: true});
     else {
@@ -1153,7 +1310,7 @@ async function akce(op, args) {
   if (!(await maPristup())) throw new Error('Rozšíření zatím nemá povolený přístup ke stránkám — uživatel musí v panelu kliknout na „Povolit“.');
   if (op !== 'posun') {
     const {popis} = await vStrance(t, op, args, true);
-    await souhlas(popis, new URL(t.url).host);
+    await souhlas(popis, new URL(t.url).host, args._chat);
   }
   const v = await vStrance(t, op, args, false);
   const po = op === 'posun' ? t : await dockej(t.id, 8000);
@@ -1162,10 +1319,19 @@ async function akce(op, args) {
 
 // ── consent for actions ─────────────────────────────────────────────────────
 const SOUHLASY = [];
-function souhlas(co, kde) {
-  if (S.akce === 'vzdy' || Date.now() < S.akceDo) return Promise.resolve();
+// Bypass covers only the chat shown in this panel, and only while it really runs in it.
+async function zaChatBezPtani(chat) {
+  if (S.volba.rezim !== 'bypass' || !chat || chat !== chatId()) return false;
+  try {
+    const r = await nastroj('stranka_nastaveni', {chat});
+    return r.rezim === 'bypass' && chat === chatId();
+  } catch (_) { return false; }     // cannot tell → ask
+}
+
+async function souhlas(co, kde, chat) {
+  if (S.akce === 'vzdy' || Date.now() < S.akceDo || await zaChatBezPtani(chat)) return;
   return new Promise((ok, ne) => {
-    const zaznam = {co, kde, ok, ne};
+    const zaznam = {co, kde, chat, ok, ne};
     zaznam.casovac = setTimeout(() => vyres(zaznam, 'cas'), 110000);
     SOUHLASY.push(zaznam);
     vykresliSouhlas();

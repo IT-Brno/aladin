@@ -558,7 +558,7 @@
           agentSel.appendChild(Object.assign(el('option', null, 'Zatím nemáš žádného agenta'), {value: ''}));
         }
         for (const a of list) {
-          agentSel.appendChild(Object.assign(el('option', null, ((a.ikona ? a.ikona + ' ' : '') + a.nazev)), {value: a.id}));
+          agentSel.appendChild(Object.assign(el('option', null, a.nazev), {value: a.id}));
         }
         if (v && v.agent) agentSel.value = v.agent;
       };

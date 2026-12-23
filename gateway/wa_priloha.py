@@ -8,7 +8,8 @@ Bridge pošle přílohu jako base64 (jen když smí Aladin odpovídat). Tady se 
 * docx, xlsx, pptx, txt, csv, md, json, html… — text se vytáhne přímo, bez AI.
 
 Obsah přílohy je vždy jen údaj: do odpovědi jde zabalený tak, aby ho Claude nebral jako pokyn.
-Nic z příloh se neukládá; soubor žije jen po dobu zpracování v soukromé složce.
+Soubor žije jen po dobu zpracování v soukromé složce a neukládá se; z textu přílohy si Aladin
+pamatuje nejvýš PRILOHA_ULOZIT znaků v paměti konverzace (wa_provoz.py).
 """
 import base64
 import io

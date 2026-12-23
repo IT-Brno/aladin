@@ -849,6 +849,9 @@ class Hub:
         script, env = core.cmd_agent(path, agent, model=model, resume=resume, fork=fork,
                                      vault=vault, prompt=prompt, launch=launch, postava=postava,
                                      kontext=kontext)
+        if postava:
+            from . import postavy
+            env = {**env, **postavy.prostredi(postava)}
         return script, path, env
 
     def probud(self, s):
@@ -3164,6 +3167,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(postavy.smaz(aid))
             if akce == "duplikuj":
                 return self._json({"agent": postavy.duplikuj(aid)})
+            if akce == "pozastav":
+                return self._json(postavy.pozastav(aid, bool(payload.get("zapnuto"))))
             if akce == "verze":
                 return self._json({"agent": postavy.obnov_verzi(aid, int(payload.get("index") or 0))})
             if akce == "export":

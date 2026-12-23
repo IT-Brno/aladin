@@ -10,8 +10,9 @@ Fáze 1: Claude odpovídá BEZ nástrojů, bez trezoru a bez napojení (jen z hl
 jak soukromě, tak ve skupinách. Nástroje v prostoru člověka přijdou až ve
 fázi 3 (NAVRH-WhatsApp.md).
 
-Texty zpráv žijí jen v paměti procesu (krátká historie pro souvislost) a po
-restartu zmizí; na disk se nikdy nezapisují.
+Soukromé konverzace se kvůli souvislosti drží na disku (soukromý soubor 0600
+za firmu), ať je Aladin nezapomene po pauze ani po restartu brány. Smaže je
+příkaz /nova, odpojení čísla, smazání účtu nebo měsíc ticha.
 """
 import contextlib
 import json
@@ -27,8 +28,9 @@ import unicodedata
 
 from . import config, firmy, rozbor, shared, tikety, uloziste, wa_poznamky, wa_priloha, whatsapp, workspace
 
-HISTORIE_ZPRAV = 12            # kolik posledních zpráv si pamatuje na chat
-HISTORIE_PLATI = 6 * 3600      # po jak dlouhém tichu se historie zahodí
+HISTORIE_ZPRAV = 80            # kolik posledních zpráv si pamatuje na soukromý chat
+HISTORIE_PLATI = 30 * 86400    # po jak dlouhém tichu se historie zahodí
+HISTORIE_ZNAKU = 60_000        # strop textu soukromé konverzace, který jde Claudovi
 SKUPINA_ZPRAV = 3000           # kolik zpráv se drží na povolenou skupinu
 SKUPINA_PLATI = 90 * 86400     # a jak dlouho
 SKUPINA_DO_ODPOVEDI = 3000     # kolik z nich vidí odpověď ve skupině (nejvýš do SKUPINA_ZNAKU)
@@ -43,7 +45,6 @@ CIZI_MAX = 8                   # z kolika dalších lidí v chatu se hledá v po
 CEKA_PLATI = 24 * 3600         # jak dlouho čeká odpověď z cizích podkladů na „ano“ majitele
 STAV_PLATI = 90                # po kolika vteřinách bez zprávy z bridge je číslo "nepřipojeno"
 _LOCK = threading.Lock()
-_HISTORIE = {}                 # (slug, klíč) -> {"cas": t, "zpravy": [(kdo, text)]}
 _STAV = {}                     # slug -> {"cas", "pripojeno", "qr", "jid"}
 _CEKA = {}                     # (slug, skupina, tel majitele) -> {"text", "cas", "ptal_se"}; jen paměť
 _LIMIT_OZNAMENO = {}           # (slug, klíč) -> čas posledního upozornění na limit
@@ -315,27 +316,74 @@ def seznam_pro_bridge():
             for slug, e in whatsapp._load()["cisla"].items()]
 
 
-# ── historie (jen paměť) ─────────────────────────────────────────────────────
+# ── soukromé konverzace (na disku, práva 0600) ────────────────────────────────
+def _soukrome_cesta(slug):
+    return os.path.join(config.FIRMY_DIR, "whatsapp-soukrome", os.path.basename(slug) + ".json")
+
+
+def _soukrome_nacist(slug):
+    """{klíč: {"cas", "zpravy"}} without the chats that have been silent for too long."""
+    try:
+        with open(_soukrome_cesta(slug), encoding="utf-8") as fh:
+            data = json.load(fh)
+        od = time.time() - HISTORIE_PLATI
+        return {k: v for k, v in data.items() if v["cas"] >= od}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _soukrome_ulozit(slug, data):
+    cesta = _soukrome_cesta(slug)
+    os.makedirs(os.path.dirname(cesta), mode=0o700, exist_ok=True)
+    fd = os.open(cesta + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False)
+    os.replace(cesta + ".tmp", cesta)
+
+
 def _historie(slug, klic):
-    nyni = time.time()
     with _LOCK:
-        for k in [k for k, v in _HISTORIE.items() if nyni - v["cas"] > HISTORIE_PLATI]:
-            _HISTORIE.pop(k, None)
-        return list(_HISTORIE.get((slug, klic), {}).get("zpravy", []))
+        zpravy = _soukrome_nacist(slug).get(klic, {}).get("zpravy", [])
+    out, znaku = [], 0
+    for z in reversed(zpravy):
+        znaku += len(z[0]) + len(z[1]) + 4
+        if out and znaku > HISTORIE_ZNAKU:
+            break
+        out.append(tuple(z))
+    return out[::-1]
 
 
 def _zapamatuj(slug, klic, kdo, text, mid=""):
     """`mid` = id zprávy ve WhatsAppu (jde pak citovat a reagovat na ni)."""
     with _LOCK:
-        h = _HISTORIE.setdefault((slug, klic), {"cas": 0, "zpravy": []})
+        data = _soukrome_nacist(slug)
+        h = data.setdefault(klic, {"cas": 0, "zpravy": []})
         h["cas"] = time.time()
-        h["zpravy"].append((kdo, str(text)[:PRILOHA_ULOZIT + 1000]) + ((str(mid)[:80],) if mid else ()))
+        h["zpravy"].append([kdo, str(text)[:PRILOHA_ULOZIT + 1000]] + ([str(mid)[:80]] if mid else []))
         del h["zpravy"][:-HISTORIE_ZPRAV]
+        _soukrome_ulozit(slug, data)
 
 
 def _zapomen(slug, klic):
     with _LOCK:
-        _HISTORIE.pop((slug, klic), None)
+        data = _soukrome_nacist(slug)
+        if data.pop(klic, None) is not None:
+            _soukrome_ulozit(slug, data)
+
+
+def zapomen_soukrome(slug=None, uid=None):
+    """Drop private conversations of a disconnected company number, or of a deleted account everywhere."""
+    with _LOCK:
+        if slug:
+            with contextlib.suppress(OSError):
+                os.unlink(_soukrome_cesta(slug))
+            return
+        slozka = os.path.dirname(_soukrome_cesta("x"))
+        for jmeno in os.listdir(slozka) if os.path.isdir(slozka) else []:
+            if jmeno.endswith(".json"):
+                data = _soukrome_nacist(jmeno[:-5])
+                if data.pop(f"u{uid}", None) is not None:
+                    _soukrome_ulozit(jmeno[:-5], data)
 
 
 # ── zprávy povolených skupin (na disku, práva 0600) ───────────────────────────
@@ -939,6 +987,15 @@ def _s_prilohou(slug, ev, text, odpovez):
     return dotaz, pamet
 
 
+def _whatsapp_format(text):
+    """Markdown → WhatsApp: **bold** and headings become *bold*, code blocks stay as they are."""
+    casti = str(text).split("```")
+    for i in range(0, len(casti), 2):
+        t = re.sub(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", lambda m: "*" + m.group(1).replace("*", "") + "*", casti[i], flags=re.M)
+        casti[i] = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"*\1*", t)
+    return "```".join(casti)
+
+
 def _odpovedet(slug, ev, rozh, text, out, odpovez, pamet=None):
     """Odpověď Aladina. Co smí použít, se řídí tím, kdo se ptá a kdo v chatu čte."""
     skupina = rozh["akce"] == "skupina"
@@ -1057,6 +1114,7 @@ def _odpovedet(slug, ev, rozh, text, out, odpovez, pamet=None):
     if odpoved:
         odpoved, reakce, citace = _akce(TICHO.sub("", odpoved).strip(), refs, mid)
     citace = citace or rozh.get("citovat_id") or ""
+    odpoved = _whatsapp_format(odpoved) if odpoved else odpoved
     odpoved, ankety = _ankety(odpoved) if odpoved else ("", [])
     for r in reakce:
         out.setdefault("reakce", []).append({"komu": komu, "id": r["id"], "emoji": r["emoji"]})

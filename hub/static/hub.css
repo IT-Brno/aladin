@@ -674,12 +674,11 @@ body { display: flex; flex-direction: column; }
    jako poznámky z paměti. Červené ohraničení tu bylo na všechno, takže i
    „Přiloženo…" vypadalo jako chyba.
 
-   Spodní hrana se odvíjí od bubliny (--composer-h píše composer.js): dřív
-   hláška ležela přes ni a schovávala právě to pole, do kterého se píše. */
+   Vpravo nahoře pod lištou jako oznámení systému: nikdy nezakryje pole, do
+   kterého se píše. */
 .toast {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(var(--composer-h, 0px) + 14px);
-  z-index: 60; max-width: 70vw;
+  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 60px);
+  z-index: 60; max-width: min(420px, 70vw);
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -2134,7 +2133,7 @@ select option { background-color: var(--bg-card); color: var(--fg-bright); }
   .set-input, .srv-input, .mcp-field input { font-size: 16px; }
 
   /* Hláška přes celou šířku: na 70 vw se dlouhá věta lámala do sloupce. */
-  .toast { left: 10px; right: 10px; transform: none; max-width: none; }
+  .toast { left: 10px; right: 10px; max-width: none; }
 
   /* Okna (nastavení, Obsidian, statistiky) jedou na celou plochu. V rámečku
      uprostřed zbyl na obsah pruh, ve kterém se nedalo nic přečíst. */
@@ -2656,9 +2655,9 @@ select option { background-color: var(--bg-card); color: var(--fg-bright); }
 .relace-soubory-seznam[hidden] { display: none; }
 .relace-soubor { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .relace-soubor-jmeno { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Stažené ve vestavěném prohlížeči (hub.js stazenoKarta) — vpravo dole. */
+/* Stažené ve vestavěném prohlížeči (hub.js stazenoKarta) — vpravo nahoře, pod místem pro .toast. */
 .stazeno-karta {
-  position: fixed; right: 16px; bottom: calc(var(--composer-h, 0px) + 14px); z-index: 61;
+  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 116px); z-index: 61;
   display: flex; align-items: center; gap: 10px; max-width: min(440px, calc(100vw - 32px));
   padding: 10px 12px; border-radius: var(--radius); background: var(--bg-card);
   border: 1px solid var(--border); border-left: 3px solid var(--accent);
@@ -6134,19 +6133,64 @@ html .chat-wa.druh-prohlizec { --druh: var(--prohlizec); }
 /* ── Agenti (postavy.js) ─────────────────────────────────────────────────
    Stránka jako Projekty (pp-*). Barva agenta je --ps: avatar, levý okraj karty. */
 .ps-lead { color: var(--dim); font-size: 14px; line-height: 1.5; margin: -6px 0 20px; max-width: 720px; }
-.ps-avatar {
-  flex: none; width: 34px; height: 34px; border-radius: 10px; display: inline-flex;
-  align-items: center; justify-content: center; font-size: 19px; line-height: 1;
-  background: color-mix(in srgb, var(--ps) 22%, var(--bg-card));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ps) 45%, transparent);
-}
-.ps-avatar.mini { width: 28px; height: 28px; font-size: 15px; border-radius: 8px; }
-.ps-avatar.velky { width: 64px; height: 64px; font-size: 34px; border-radius: 18px; }
-.ps-card { position: relative; border-left: 3px solid var(--ps); }
-.ps-card .ps-napsat { align-self: flex-start; padding: 5px 14px; font-size: 13px; }
-.ps-card.nahled { cursor: default; }
-.ps-plan-tag { color: var(--fg); }
-.ps-plan-tag.vyp { opacity: .55; text-decoration: line-through; }
+.ps-avatar { flex: none; width: 40px; height: 40px; display: inline-flex; color: var(--ps); }
+.ps-tvar { width: 100%; height: 100%; display: block; }
+.ps-avatar.mini { width: 30px; height: 30px; }
+.ps-avatar.drobny { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; }
+.ps-avatar.velky { width: 72px; height: 72px; }
+.ps-avatar.obri { width: 96px; height: 96px; }
+/* Pracuje: oči sledují, co dělá. */
+@keyframes ps-oci { 0%, 20% { transform: none; } 30%, 55% { transform: translateX(3px); } 65%, 90% { transform: translateX(-3px); } 100% { transform: none; } }
+.pracuje .ps-oci { animation: ps-oci 2.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .pracuje .ps-oci { animation: none; } }
+.ps-stav { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--dim); }
+.ps-stav > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-stav > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--section); }
+.ps-stav.pracuje, .ps-stav.ceka { color: var(--fg-bright); font-weight: 600; }
+.ps-stav.pracuje > i { background: var(--green); }
+.ps-stav.ceka > i { background: var(--yellow, #d29922); }
+.ps-stav.plan > i { background: var(--accent); }
+.ps-stav.pilulka { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--green) 16%, transparent); }
+.ps-stav.pilulka.ceka { background: color-mix(in srgb, var(--yellow, #d29922) 20%, transparent); }
+.ps-ceka { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; padding: 12px 14px; border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--yellow, #d29922) 55%, var(--border)); background: color-mix(in srgb, var(--yellow, #d29922) 10%, var(--bg-card)); }
+.ps-ceka-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; line-height: 1.45; }
+.ps-ceka-text b { color: var(--fg-bright); }
+.ps-karta-tl { display: flex; gap: 8px; }
+.ps-karta-tl .btn { padding: 5px 14px; font-size: 13px; }
+.ps-smi { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; font-size: 13px; line-height: 1.45; }
+.ps-smi b { color: var(--fg-bright); font-size: 14px; }
+/* Založení a úprava: jeden sloupec, čtyři otázky pod sebou. */
+.ps-tvorba { max-width: 680px; display: flex; flex-direction: column; gap: 28px; }
+.ps-krok { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ps-krok > h2 { margin: 0; color: var(--fg-bright); font-size: 16px; font-weight: 600; }
+.ps-krok .ps-pozn { margin: 0; }
+.ps-kdo { flex-direction: row; align-items: center; gap: 24px; }
+.ps-kdo-pole { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.ps-vzhled { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.ps-tvary { display: flex; gap: 4px; }
+.ps-tvar-tl { width: 36px; height: 36px; padding: 5px; border: 2px solid transparent; border-radius: 10px; background: none; color: var(--ps); cursor: pointer; }
+.ps-tvar-tl:hover { background: var(--card-hover); }
+.ps-tvar-tl.on { border-color: var(--ps); }
+.ps-volby { display: grid; gap: 8px; }
+.ps-volby.dve { grid-template-columns: 1fr 1fr; }
+.ps-volba { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); cursor: pointer; }
+.ps-volba:hover { background: var(--card-hover); }
+.ps-volba:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg-card)); }
+.ps-volba:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ps-volba input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.ps-volba span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ps-volba b { color: var(--fg-bright); font-size: 14px; font-weight: 600; }
+.ps-volba small { color: var(--dim); font-size: 12.5px; line-height: 1.4; }
+.ps-plan-pole { display: flex; flex-direction: column; gap: 12px; }
+.ps-plan-pole[hidden] { display: none; }
+.ps-pevne { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; }
+.ps-pevne .ico { flex: none; width: 15px; height: 15px; }
+.ps-tvorba .set-input { width: 100%; max-width: 100%; box-sizing: border-box; }
+.ps-tvorba textarea.set-input { resize: vertical; font-family: inherit; line-height: 1.5; font-size: 15px; }
+.ps-tvorba .set-input.ps-cas { width: 130px; }
+.ps-card { position: relative; }
+.agenti-page .pp-search { margin: 0 0 14px; }
 .ps-h2 { margin: 30px 0 12px; color: var(--fg-bright); font-size: 16px; font-weight: 600; }
 .ps-sablony { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .ps-sablona {
@@ -6207,7 +6251,10 @@ button.ps-starter:hover { border-color: var(--accent); color: var(--fg-bright); 
   padding: 8px 10px; border: none; border-radius: 8px; background: none; color: var(--fg);
 }
 .ps-chat:hover { background: var(--card-hover); color: var(--fg-bright); }
-.ps-chat-nazev { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.ps-chat-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ps-chat-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-chat-text b { color: var(--fg-bright); font-size: 13.5px; font-weight: 600; }
+.ps-chat-text span { color: var(--dim); font-size: 12.5px; }
 .ps-chat-kdy { color: var(--section); font-size: 12px; flex: none; }
 .ps-pokyny {
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--fg);
@@ -6228,10 +6275,6 @@ button.ps-starter:hover { border-color: var(--accent); color: var(--fg-bright); 
 }
 .ps-f { display: flex; flex-direction: column; gap: 5px; font-size: 13px; min-width: 0; }
 .ps-f[hidden] { display: none; }
-/* Plán z návrhu v editoru (postavy.js, planPole): pole odsazená pod zaškrtávátkem. */
-.ps-navrh-plan-pole { display: flex; flex-direction: column; gap: 12px; margin-top: -4px;
-  padding: 2px 0 2px 14px; border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border)); }
-.ps-navrh-plan-pole[hidden] { display: none; }
 .ps-firma { margin: 8px 2px 12px; }
 .ps-f-popis { font-weight: 600; color: var(--fg-bright); font-size: 12.5px; }
 .ps-f-pozn { color: var(--dim); font-size: 12px; line-height: 1.4; }
@@ -6247,19 +6290,6 @@ button.ps-starter:hover { border-color: var(--accent); color: var(--fg-bright); 
 .ps-f-tl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 .ps-editor-h1 { margin: 0 0 16px; color: var(--fg-bright); font-size: 26px; font-weight: 600; }
-.ps-editor { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
-.ps-editor-form { border-color: var(--border); padding: 18px; }
-.ps-nahled { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
-.ps-nahled-titulek { color: var(--section); font-size: 12px; font-weight: 600; text-transform: none; }
-.ps-vzhled { display: flex; flex-direction: column; gap: 8px; }
-.ps-form .set-input.ps-ikona-vstup { width: 70px; font-size: 22px; text-align: center; padding: 4px; }
-.ps-ikony { display: flex; flex-wrap: wrap; gap: 4px; }
-.ps-ikona {
-  width: 34px; height: 34px; font-size: 18px; border-radius: 8px; cursor: pointer;
-  border: 1px solid transparent; background: none;
-}
-.ps-ikona:hover { background: var(--card-hover); }
-.ps-ikona.on { border-color: var(--accent); background: var(--card-hover); }
 .ps-barvy { display: flex; gap: 6px; flex-wrap: wrap; }
 .ps-barva { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
 .ps-barva.on { border-color: var(--fg-bright); box-shadow: 0 0 0 2px var(--bg-card) inset; }
@@ -6267,7 +6297,6 @@ button.ps-starter:hover { border-color: var(--accent); color: var(--fg-bright); 
 .ps-pokrocile { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 12px; }
 .ps-pokrocile summary { cursor: pointer; color: var(--fg-bright); font-weight: 600; font-size: 13px; margin-bottom: 8px; }
 .ps-pokrocile[open] > .ps-f { margin-bottom: 12px; }
-.ps-popisem { width: 100%; box-sizing: border-box; resize: vertical; font-family: inherit; font-size: 15px; line-height: 1.5; margin-bottom: 12px; }
 
 /* Nápověda @agent v poli pro psaní. */
 .ps-napoveda {
@@ -6287,23 +6316,26 @@ button.ps-starter:hover { border-color: var(--accent); color: var(--fg-bright); 
   display: inline-block; margin-bottom: 4px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
   background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent);
 }
-/* Chat s agentem v seznamu chatů: emoji agenta na kruhu v jeho barvě (hub.js, buildItem). */
-.chat-av.chat-av-agent { font-size: 19px; line-height: 1; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--druh) 55%, transparent); }
+/* Chat s agentem v seznamu chatů: jeho tvářička (hub.js, buildItem). */
+.chat-av.chat-av-agent { background: none; color: var(--ps); }
 @media (max-width: 820px) {
   /* Telefon: nadpis zvlášť, tři tlačítka pod ním v řadě (jinak se lámala na tři řádky). */
   .agenti-page .pp-head { flex-wrap: wrap; }
   .agenti-page .pp-head h1 { flex-basis: 100%; }
   .agenti-page .pp-head .spacer { display: none; }
   .agenti-page .pp-head .btn { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
-  .ps-sloupce, .ps-editor { grid-template-columns: 1fr; }
-  .ps-nahled { position: static; order: -1; }
+  .ps-sloupce, .ps-volby.dve { grid-template-columns: minmax(0, 1fr); }
+  .ps-kdo { flex-direction: column; align-items: stretch; gap: 14px; }
+  .ps-oblicej { align-self: center; }
+  .ps-hero { flex-wrap: wrap; }
+  .ps-hero-akce { width: 100%; }
   .ps-hero { gap: 12px; }
-  .ps-avatar.velky { width: 52px; height: 52px; font-size: 28px; }
+  .ps-avatar.velky { width: 56px; height: 56px; }
   .ps-hero-text h1 { font-size: 22px; }
   .ps-startery-edit { grid-template-columns: 1fr; }
   .ps-plan { flex-wrap: wrap; }
   .ps-plan-tl { flex-direction: row; width: 100%; padding-left: 26px; }
-  .ps-pole-text, .ps-form .set-input { font-size: 16px; }
+  .ps-pole-text, .ps-form .set-input, .ps-tvorba .set-input, .ps-tvorba textarea.set-input { font-size: 16px; }
 }
 
 /* ── Výbava počítače (vybava.js): krok Počítač v průvodci a v Nastavení ── */
