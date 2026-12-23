@@ -33,6 +33,7 @@
           </div>
         </div>
         <div class="onb-body">
+          <div class="setup-media"></div>
           <div class="setup-state"></div>
           <ul class="setup-steps"></ul>
           <details class="setup-log"><summary>Podrobnosti</summary><pre></pre></details>
@@ -47,6 +48,8 @@
       ? '<svg viewBox="0 0 24 24" width="34" height="34"><use href="#i-hub"/></svg>' : '';
     root.querySelector('.onb-mark').innerHTML = mark;
     document.body.appendChild(root);
+    const ukazka = global.HubPruvodce && global.HubPruvodce.ukazka('on-01');
+    if (ukazka) root.querySelector('.setup-media').appendChild(ukazka);
 
     const stateBox = root.querySelector('.setup-state');
     const steps = root.querySelector('.setup-steps');

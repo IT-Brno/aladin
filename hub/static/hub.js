@@ -4827,6 +4827,23 @@ function welcomeBar() {
     ev.preventDefault();
     welcomePriloz(files);
   });
+  // Soubor přetažený kamkoli na úvod se přiloží k poli (jako v otevřeném chatu).
+  const uvod = $('welcome');
+  const soubory = (ev) => !!ev.dataTransfer && [...ev.dataTransfer.types].includes('Files') && wp.offsetParent !== null;
+  uvod.addEventListener('dragover', (ev) => {
+    if (!soubory(ev)) return;
+    ev.preventDefault();
+    uvod.classList.add('dropping');
+  });
+  uvod.addEventListener('dragleave', (ev) => {
+    if (!uvod.contains(ev.relatedTarget)) uvod.classList.remove('dropping');
+  });
+  uvod.addEventListener('drop', (ev) => {
+    uvod.classList.remove('dropping');
+    if (!soubory(ev) || !ev.dataTransfer.files.length) return;
+    ev.preventDefault();
+    welcomePriloz([...ev.dataTransfer.files]);
+  });
   if (window.HubHlas) HubHlas.mic($('welcome-prompt-mic'), input, {notice: toast});
   // Přepnutí „Pro pokročilé" mění třídu na <body> — model a / příkazy se ukážou hned.
   new MutationObserver(welcomeSyncBar).observe(document.body, {attributes: true, attributeFilter: ['class']});

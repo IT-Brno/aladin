@@ -40,6 +40,7 @@ from . import (account, automodel, chats, hledani, clockify, connect, core, cten
 from . import synchronizace
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+mimetypes.add_type("image/webp", ".webp")       # Python < 3.11 a Windows ho neznají
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_FRAME = 4 * 1024 * 1024          # a client frame is keystrokes; 4 MB is plenty
 

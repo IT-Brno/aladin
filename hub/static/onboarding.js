@@ -50,6 +50,12 @@
   // Kroky, které jdou přeskočit jednotlivě (nic se v nich neuloží).
   const PRESKOCITELNE = new Set(['pocitac', 'projekty', 'pamet', 'zaloha', 'claude']);
 
+  // Ukázka ke kroku (pruvodce.js).
+  const UKAZKY = {vitej: 'on-02', uzivatel: 'on-03', pocitac: 'on-04', vzhled: 'on-05', projekty: 'on-06',
+                  pamet: 'on-07', zaloha: 'on-08', claude: 'on-09', server: 'on-10'};
+  // Kroky s delším obsahem pod obrázkem ho mají menší.
+  const DLOUHE = new Set(['pocitac', 'projekty', 'pamet', 'zaloha', 'claude', 'server']);
+
   /* ── kostra ─────────────────────────────────────────────────────────────── */
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -104,7 +110,10 @@
           </div>
           <div class="onb-dots"></div>
         </div>
-        <div class="onb-body"></div>
+        <div class="onb-mid">
+          <div class="onb-media"></div>
+          <div class="onb-body"></div>
+        </div>
         <div class="onb-foot">
           <button class="btn ghost onb-skip" title="Zavřít průvodce — všechno jde nastavit později v Nastavení">Přeskočit vše</button>
           <span class="spacer"></span>
@@ -141,6 +150,21 @@
     next.onclick = goNext;             // krok `server` si ho přebije svým
     next.textContent = step === steps().length - 1 ? 'Začít' : 'Dál';
     ({vitej, uzivatel, pocitac, vzhled, projekty, pamet, zaloha, server, claude})[steps()[step]](box);
+    ukazka(steps()[step]);
+  }
+
+  /* Překreslení téhož kroku (volba dlaždice) video nepouští od začátku. */
+  function ukazka(krok) {
+    const misto = root.querySelector('.onb-media');
+    if (!global.HubPruvodce) return;
+    misto.classList.toggle('mala', DLOUHE.has(krok));
+    const id = UKAZKY[krok];
+    const stara = misto.firstChild;
+    if (stara && stara.dataset.klic === global.HubPruvodce.klic(id)) return;
+    misto.textContent = '';
+    const nova = global.HubPruvodce.ukazka(id);
+    if (nova) misto.appendChild(nova);
+    root.querySelector('.onb-mid').scrollTop = 0;
   }
 
   function head(title, sub) {
@@ -301,7 +325,7 @@
   }
 
   function projekty(box) {
-    head('Projekty', 'Složky, ve kterých se hledají projekty do panelu.');
+    head('Projekty', 'Složky, ve kterých se hledají projekty. Najdeš je na stránce Projekty.');
     const list = el('div', 'onb-list');
     const all = [...new Set([...chosen.dirs, ...(state.suggest_dirs || [])])];
     if (!all.length) {

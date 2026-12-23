@@ -12,20 +12,20 @@
   const OBJEDNAVKA = 'hub-prohlidka';
 
   const KROKY = [
-    {t: 'Vítej v Aladinovi', x: 'Za minutku ti ukážu, co kde je. Kdykoli můžeš skončit a prohlídku si pustit znovu z menu vpravo nahoře.'},
-    {s: ['.home-composer textarea', '#home-input', '.composer textarea', 'textarea'],
+    {m: 'to-01', t: 'Vítej v Aladinovi', x: 'Za minutku ti ukážu, co kde je. Kdykoli můžeš skončit a prohlídku si pustit znovu z menu vpravo nahoře.'},
+    {m: 'to-02', s: ['#welcome-prompt-input', '.composer textarea', 'textarea'],
      t: 'Sem píšeš', x: 'Napiš Claudovi, co potřebuješ — normálně česky, jako kolegovi. Soubor nebo obrázek přidáš přetažením nebo sponkou. Enter odešle.'},
-    {s: ['#btn-drawer-new', '#btn-new-top'],
+    {m: 'to-03', s: ['#btn-drawer-new', '#btn-new-top'],
      t: 'Nový chat', x: 'Každé téma do vlastního chatu. Claude si v něm pamatuje, o čem jste se bavili.'},
-    {s: ['#chats-view', '.section-head', '#btn-drawer'],
+    {m: 'to-04', s: ['#chats-view', '.section-head', '#btn-drawer'],
      t: 'Tvoje chaty', x: 'Tady najdeš rozepsané chaty. Chat běží dál, i když zavřeš okno — výsledek tu na tebe počká. Hledat jde nahoře v panelu.'},
-    {s: ['#btn-settings', '#btn-drawer-nastaveni'],
+    {m: 'to-05', s: ['#btn-settings', '#btn-drawer-nastaveni'],
      t: 'Nastavení', x: 'Vzhled, napojení služeb (Google, kalendář…), oznámení a hlas. Když Claude má pracovat s tvými e-maily nebo dokumenty, připoj je v Napojení. Najdeš tu i tuhle prohlídku znovu.'},
-    {s: ['#btn-stats'],
+    {m: 'to-06', s: ['#btn-stats'],
      t: 'Statistiky', x: 'Kolik jsi toho s Claudem udělal — a kolik ti zbývá z týdenního limitu.'},
-    {s: ['#btn-stazeni', '#btn-menu', '#btn-drawer-menu'],
+    {m: 'to-07', s: ['#btn-stazeni', '#btn-menu', '#btn-drawer-menu'],
      t: 'Stažení', x: 'Aplikace do počítače (Windows, Mac, Linux), rozšíření do prohlížeče, které vidí stránku, na které jsi, a Aladin v telefonu.'},
-    {t: 'Pár rad na cestu', x: 'Piš konkrétně, co chceš a pro koho. Než Claude udělá něco důležitého, zeptá se tě. A když se ti něco nelíbí, prostě mu to napiš — opraví to.', konec: 'Jdu na to'},
+    {m: 'to-08', t: 'Pár rad na cestu', x: 'Piš konkrétně, co chceš a pro koho. Než Claude udělá něco důležitého, zeptá se tě. A když se ti něco nelíbí, prostě mu to napiš — opraví to.', konec: 'Jdu na to'},
   ];
 
   let root = null, krok = 0, kroky = [];
@@ -66,7 +66,7 @@
     root.setAttribute('aria-label', 'Prohlídka Aladina');
     root.appendChild(el('div', 'prl-spot'));
     const bub = el('div', 'prl-bub');
-    bub.append(el('div', 'prl-n'), el('div', 'prl-t'), el('div', 'prl-x'));
+    bub.append(el('div', 'prl-media'), el('div', 'prl-n'), el('div', 'prl-t'), el('div', 'prl-x'));
     const foot = el('div', 'prl-foot');
     const konec = el('button', 'btn ghost prl-konec', 'Ukončit');
     const zpet = el('button', 'btn ghost prl-zpet', 'Zpět');
@@ -102,8 +102,10 @@
     root.querySelector('.prl-dal').textContent = krok === kroky.length - 1 ? (k.konec || 'Hotovo') : 'Dál';
     const spot = root.querySelector('.prl-spot');
     const bub = root.querySelector('.prl-bub');
+    ukazka(k);
     const n = cil(k);
     bub.style.left = bub.style.top = '';
+    bub.classList.remove('mala', 'bez');
     if (!n) {
       spot.hidden = true;
       root.classList.add('stred');
@@ -115,14 +117,46 @@
     const pad = 6;
     Object.assign(spot.style, {left: (r.left - pad) + 'px', top: (r.top - pad) + 'px',
                                width: (r.width + 2 * pad) + 'px', height: (r.height + 2 * pad) + 'px'});
-    // Bublina pod prvek, když se tam vejde, jinak nad něj; vodorovně v okně.
-    const bw = Math.min(340, innerWidth - 24);
-    const bh = bub.offsetHeight || 170;
-    let top = r.bottom + pad + 10;
-    if (top + bh > innerHeight - 12) top = Math.max(12, r.top - pad - 10 - bh);
-    let left = Math.min(Math.max(12, r.left + r.width / 2 - bw / 2), innerWidth - bw - 12);
-    bub.style.left = left + 'px';
-    bub.style.top = top + 'px';
+    // Bublina nesmí zakrýt, na co ukazuje: pod prvek, nad něj, vpravo, vlevo.
+    // Když se nikam nevejde, zmenší se ukázka, a až nakonec se schová.
+    for (const velikost of ['', 'mala', 'bez']) {
+      bub.classList.remove('mala', 'bez');
+      if (velikost) bub.classList.add(velikost);
+      const misto = vejde(r, bub.offsetWidth, bub.offsetHeight, pad + 10);
+      if (misto) {
+        bub.style.left = misto[0] + 'px';
+        bub.style.top = misto[1] + 'px';
+        return;
+      }
+    }
+    // Prvek přes celé okno: bublina dole uprostřed, ukázka malá.
+    bub.classList.remove('bez');
+    bub.classList.add('mala');
+    bub.style.left = Math.max(12, (innerWidth - bub.offsetWidth) / 2) + 'px';
+    bub.style.top = Math.max(12, innerHeight - bub.offsetHeight - 12) + 'px';
+  }
+
+  function vejde(r, bw, bh, mezera) {
+    const vod = (x) => Math.min(Math.max(12, x), innerWidth - bw - 12);
+    const svis = (y) => Math.min(Math.max(12, y), innerHeight - bh - 12);
+    const stredX = vod(r.left + r.width / 2 - bw / 2);
+    const stredY = svis(r.top + r.height / 2 - bh / 2);
+    if (r.bottom + mezera + bh <= innerHeight - 12) return [stredX, r.bottom + mezera];
+    if (r.top - mezera - bh >= 12) return [stredX, r.top - mezera - bh];
+    if (r.right + mezera + bw <= innerWidth - 12) return [r.right + mezera, stredY];
+    if (r.left - mezera - bw >= 12) return [r.left - mezera - bw, stredY];
+    return null;
+  }
+
+  function ukazka(k) {
+    const misto = root.querySelector('.prl-media');
+    const P = global.HubPruvodce;
+    if (!P) return;
+    const stara = misto.firstChild;
+    if (stara && stara.dataset.klic === P.klic(k.m)) return;
+    misto.textContent = '';
+    const nova = P.ukazka(k.m);
+    if (nova) misto.appendChild(nova);
   }
 
   function stop() {
