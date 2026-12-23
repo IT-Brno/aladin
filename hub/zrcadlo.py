@@ -456,7 +456,7 @@ def _kolo(jen=None):
     res, err, _kind = account._call("/gw/zrcadlo/sync", token=core.CONFIG.get("gw_token", ""),
                                     timeout=60, payload={
                                         "pocitac": pocitac.device_id(), "jmeno": socket.gethostname(),
-                                        "chaty": davka, "doruceno": doruceno,
+                                        "chaty": davka, "doruceno": doruceno, "umi": ["omezeni"],
                                         "reakce": {"od": int(re_stav.get("prijato") or 0), "r": re_zmeny}})
     if res is None:
         with _LOCK:
@@ -541,11 +541,11 @@ def _prijmi_zpravu(z):
             cesta = ""
         text = text.replace("{{priloha:%s}}" % str(p.get("id") or ""), cesta or "(příloha se nenahrála)")
     text = re.sub(r"\{\{priloha:[0-9a-f]{12}\}\}", "(příloha není k dispozici)", text)
-    threading.Thread(target=_dorucit, args=(zid, chat, text, str(z.get("kdo") or "")),
+    threading.Thread(target=_dorucit, args=(zid, chat, text, str(z.get("kdo") or ""), z.get("omezeni")),
                      daemon=True, name="sdileni-zprava").start()
 
 
-def _dorucit(zid, chat, text, kdo):
+def _dorucit(zid, chat, text, kdo, omezeni=None):
     import re as _re
     text = _re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text).strip()
     if not text or not HUB:
@@ -572,6 +572,14 @@ def _dorucit(zid, chat, text, kdo):
     if session is None or getattr(session, "exited", False):
         return
     kdo = _re.sub(r"[\r\n\[\]]", " ", kdo).strip()[:60]
+    if kdo:
+        from . import sdileni
+        if omezeni is not None:
+            if not sdileni.hlidano(session):
+                core.log(f"sdílení: zpráva od {kdo} zahozena — v chatu {chat[:8]} neběží hlídání omezení")
+                return
+            text = sdileni.text_od_ciziho(text)
+        sdileni.zapis(chat, core.tab_tag(session.id), omezeni, kdo, session.path, text)
     body = (f"[{kdo}] " if kdo else "") + text
     data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
     session.write(data.encode("utf-8"))

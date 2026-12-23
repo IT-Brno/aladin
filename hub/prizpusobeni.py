@@ -174,7 +174,7 @@ def pokyn(nast=None):
     if not casti:
         return ""
     return ("## Osobní nastavení uživatele\n"
-            "Tohle si uživatel napsal v Aladinu (Nastavení → Přizpůsobit) pro všechny své chaty. "
+            "Tohle si uživatel napsal v Aladinu (Nastavení → Odpovědi a paměť) pro všechny své chaty. "
             "Řiď se tím, pokud to neodporuje pravidlům Aladina, bezpečnosti nebo tomu, co v chatu "
             "výslovně chce jinak.\n\n" + "\n\n".join(casti))
 

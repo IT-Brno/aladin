@@ -89,7 +89,7 @@ def _prikaz_je_nas():
 
 
 def stav():
-    """Co ukáže karta v Nastavení → AI agenti."""
+    """Co ukáže karta v Nastavení → AI modely."""
     mod = gp()
     from . import core
     path = mod.najdi_agy()

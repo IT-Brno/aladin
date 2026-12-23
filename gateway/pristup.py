@@ -94,7 +94,7 @@ POMOCNIK_DENY = {
 # … a tohle jen ke čtení (POST mění nastavení).
 POMOCNIK_READ_ONLY = {"pluginy", "pocitac", "agents", "auto-model-keep", "gemini",
                       # Přizpůsobit a panel vpravo: POST mění nastavení vlastníka.
-                      "prizpusobeni", "pravy-panel"}
+                      "prizpusobeni", "pravy-panel", "rozlozeni", "profilovka"}
 # Akce v těle POSTu, které mažou.
 POMOCNIK_DENY_ACTIONS = {"project": {"remove"}, "firma": {"discard"}}
 # Akce (`akce` v těle POSTu), které mění vlastní agenty a naplánované úlohy

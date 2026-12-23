@@ -27,15 +27,19 @@
   #telo .cteni-scroll { padding-bottom: 54px; }
   #telo .cteni-scroll { flex: 1; min-height: 0; overflow-y: auto; }
   .vinfo { max-width: 760px; margin: 30vh auto 0; text-align: center; color: var(--dim); padding: 0 16px; }
-  footer.vp { border-top: 1px solid var(--border); padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
-  .pole { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-  .pole textarea { flex: 1; font: inherit; font-size: 16px; color: var(--fg-bright); background: var(--bg-card); border: 1px solid var(--border);
-                   border-radius: 12px; padding: 9px 12px; resize: none; max-height: 160px; outline: none; }
-  .pole textarea:focus { border-color: var(--kontrast); }
-  .pole button { font: inherit; border: none; cursor: pointer; border-radius: 12px; padding: 9px 14px;
-                 background: var(--kontrast); color: var(--kontrast-na); font-weight: 600; }
-  .pole button:disabled { opacity: .45; cursor: default; }
-  .pole .priloha { background: var(--bg-card); color: var(--fg); border: 1px solid var(--border); width: 42px; padding: 9px 0; font-size: 18px; line-height: 1; }
+  footer.vp { padding: 8px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .pole { max-width: 760px; margin: 0 auto; display: flex; gap: 6px; align-items: flex-end; padding: 6px; background: var(--bg-card);
+          border: 1px solid var(--border); border-radius: 18px; }
+  .pole:focus-within { border-color: color-mix(in srgb, var(--fg-bright) 45%, transparent); }
+  .pole textarea { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--fg-bright); background: transparent; border: 0;
+                   padding: 7px 4px; resize: none; max-height: 160px; outline: none; }
+  .pole button { flex: none; width: 38px; height: 38px; border: 0; padding: 0; border-radius: 12px; cursor: pointer; display: inline-flex;
+                 align-items: center; justify-content: center; background: transparent; color: var(--dim); }
+  .pole button .ico { width: 18px; height: 18px; }
+  .pole button:hover { background: var(--card-hover); color: var(--fg-bright); }
+  .pole #poslat { background: var(--kontrast); color: var(--kontrast-na); }
+  .pole #poslat:hover { opacity: .88; }
+  .pole button:disabled { opacity: .4; cursor: default; }
   .jako { font-size: 12.5px; color: var(--dim); white-space: nowrap; }
   header.vh .jako:empty { display: none; }
   @media (max-width: 640px) {
@@ -51,14 +55,20 @@
                     border-radius: 999px; padding: 2px 10px 2px 4px; font-size: 12.5px; }
   .prilohy > span.nahrava { opacity: .55; }
   .prilohy img { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
-  .prilohy .ico { font-size: 18px; padding-left: 6px; }
+  .prilohy .ico { width: 15px; height: 15px; margin-left: 6px; }
   .prilohy b { cursor: pointer; margin-left: 4px; color: var(--dim); }
-  .jmeno { max-width: 420px; margin: 22vh auto 0; display: flex; flex-direction: column; gap: 12px; padding: 0 16px; color: var(--fg); }
-  .jmeno p { margin: 0; color: var(--dim); }
-  .jmeno input { font: inherit; font-size: 16px; color: var(--fg-bright); background: var(--bg-card); border: 1px solid var(--border);
-                 border-radius: 12px; padding: 9px 12px; outline: none; }
-  .jmeno button { font: inherit; border: none; cursor: pointer; border-radius: 12px; padding: 9px 14px; background: var(--kontrast);
+  .jmeno { width: min(380px, calc(100% - 32px)); margin: auto; display: flex; flex-direction: column; gap: 14px; padding: 28px; box-sizing: border-box;
+           color: var(--fg); background: var(--bg-card); border: 1px solid var(--border); border-radius: 20px; }
+  .jmeno .ico { width: 26px; height: 26px; color: var(--fg-bright); }
+  .jmeno h2 { margin: 0; font-size: 20px; font-weight: 600; color: var(--fg-bright); }
+  .jmeno p { margin: -6px 0 4px; color: var(--dim); font-size: 14px; }
+  .jmeno input { font: inherit; font-size: 16px; color: var(--fg-bright); background: var(--bg); border: 1px solid var(--border);
+                 border-radius: 12px; padding: 10px 13px; outline: none; }
+  .jmeno input:focus { border-color: var(--fg-bright); }
+  .jmeno button { font: inherit; border: none; cursor: pointer; border-radius: 12px; padding: 11px 14px; background: var(--kontrast);
                   color: var(--kontrast-na); font-weight: 600; }
+  .jmeno button:disabled { opacity: .5; }
+  .jmeno .vc-chyba { margin: 0; }
   #vetve { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 16px; border-bottom: 1px solid var(--border);
            font-size: 12.5px; color: var(--dim); }
   #vetve[hidden] { display: none; }
@@ -82,7 +92,7 @@
 <footer class="vp" id="pata" hidden>
   <div class="vc-chyba" id="chyba" hidden></div>
   <div class="prilohy" id="prilohy" hidden></div>
-  <div class="pole"><button class="priloha" id="priloha" type="button" title="Přiložit soubor nebo obrázek" aria-label="Přiložit soubor nebo obrázek">📎</button><textarea id="text" rows="1" placeholder="Napiš zprávu… (Enter odešle)"></textarea><button id="poslat">Odeslat</button></div>
+  <div class="pole"><button class="priloha" id="priloha" type="button" title="Přiložit soubor nebo obrázek" aria-label="Přiložit soubor nebo obrázek"><svg class="ico"><use href="#i-plus"/></svg></button><textarea id="text" rows="1" placeholder="Napiš zprávu" aria-label="Zpráva"></textarea><button id="poslat" type="button" title="Odeslat" aria-label="Odeslat"><svg class="ico"><use href="#i-up"/></svg></button></div>
   <input type="file" id="vyber" multiple hidden>
 </footer>
 <script src="/s-static/vault.js"></script>
@@ -146,14 +156,23 @@ function spust() {
   });
 }
 
+/* Přepis chatu. Prohlížeč, který tu je poprvé, dostane napřed číslo (cookie), podle
+   kterého majitel vidí, kdo odkaz otevřel; druhý dotaz už vrátí chat. */
+async function cteni(dotaz) {
+  const zeptej = async () => (await fetch('/gw/verejne/cteni?t=' + encodeURIComponent(TOKEN) + dotaz,
+    {cache: 'no-store', headers: {'X-Aladin-Jmeno': encodeURIComponent(jmeno())}})).json();
+  let d = await zeptej();
+  if (d.host) d = await zeptej();
+  return d.host ? {neplati: true, error: 'Povol na téhle stránce cookies a obnov ji. Bez nich se chat neotevře.'} : d;
+}
+
 async function nacti() {
   let dalsi = document.hidden ? 8000 : 1500;
   try {
     const prvni = prvniNacteni && !odkud;
-    const r = await fetch('/gw/verejne/cteni?t=' + encodeURIComponent(TOKEN) + '&from=' + odkud +
-      (VETEV ? '&v=' + encodeURIComponent(VETEV) : '') + (prvni ? '&okno=1' : ''), {cache: 'no-store'});
-    const d = await r.json();
+    const d = await cteni('&from=' + odkud + (VETEV ? '&v=' + encodeURIComponent(VETEV) : '') + (prvni ? '&okno=1' : ''));
     if (d.neplati) { konec(d.error || 'Odkaz neplatí.'); return; }
+    if (d.heslo) { bezi = false; zeptejSeNaHeslo(); return; }
     if (d.titulek) { $('titulek').textContent = d.titulek; document.title = d.titulek + ' · Aladin'; }
     if (d.majitel) { majitel = d.majitel; $('kdo').textContent = 'sdílí ' + d.majitel; }
     const mm = /(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2})(?!\d))?)?/i.exec(d.model || '');
@@ -217,10 +236,8 @@ async function nactiStarsi() {
   if (!z) { tl.hidden = true; return; }
   tl.disabled = true; tl.textContent = 'Načítám…';
   try {
-    const r = await fetch('/gw/verejne/cteni?t=' + encodeURIComponent(TOKEN) + (z.v ? '&v=' + encodeURIComponent(z.v) : '') +
-      '&konec=' + z.konec, {cache: 'no-store'});
-    const d = await r.json();
-    if (!r.ok || d.error) throw new Error(d.error || 'Nepovedlo se.');
+    const d = await cteni((z.v ? '&v=' + encodeURIComponent(z.v) : '') + '&konec=' + z.konec);
+    if (d.error) throw new Error(d.error || 'Nepovedlo se.');
     const sc = $('scroll');
     const vyska = sc.scrollHeight, nahore = sc.scrollTop;
     const dil = document.createElement('div');
@@ -267,30 +284,58 @@ function konec(text) {
 
 function ukazPole() {
   $('pata').hidden = !psat;
-  if (!psat) return;
+  if (!psat) { $('jako').textContent = VETEV ? '' : 'Jen čteš'; return; }
   $('jako').innerHTML = 'Píšeš jako <b></b> · <a id="zmenit">změnit</a>';
   $('jako').querySelector('b').textContent = jmeno();
   $('zmenit').onclick = zeptejSeNaJmeno;
 }
 
-function zeptejSeNaJmeno() {
-  const box = document.createElement('div');
+/* Karta přes celou stránku (jméno, heslo). `hotovo(hodnota)` vrátí text chyby, nebo nic. */
+function karta(o) {
+  const box = document.createElement('form');
   box.className = 'jmeno';
-  box.innerHTML = '<h2 style="margin:0">Jak ti říkat?</h2><p>Tvoje jméno uvidí ostatní u tvých zpráv. Prohlížeč si ho zapamatuje.</p>' +
-    '<input id="jm" maxlength="40" autocomplete="name" placeholder="Tvoje jméno"><button id="jmok">Pokračovat</button>';
-  document.body.innerHTML = '';
+  box.innerHTML = '<svg class="ico"><use href="#' + o.ikona + '"/></svg><h2></h2><p></p><input required><div class="vc-chyba" role="alert" hidden></div><button type="submit">Pokračovat</button>';
+  box.querySelector('h2').textContent = o.nadpis;
+  box.querySelector('p').textContent = o.text;
+  for (const e of [...document.body.children]) if (e.tagName !== 'SCRIPT') e.style.display = 'none';
   document.body.appendChild(box);
-  const inp = box.querySelector('#jm');
-  inp.value = jmeno();
+  const inp = box.querySelector('input'), ch = box.querySelector('.vc-chyba'), b = box.querySelector('button');
+  Object.assign(inp, o.pole);
+  inp.setAttribute('aria-label', o.pole.placeholder);
   inp.focus();
-  const ok = () => {
-    const v = inp.value.replace(/[\[\]<>\r\n]/g, ' ').trim().slice(0, 40);
-    if (!v) { inp.focus(); return; }
-    ulozJmeno(v);
-    location.reload();
+  box.onsubmit = async (e) => {
+    e.preventDefault();
+    b.disabled = true;
+    const text = await o.hotovo(inp.value);
+    b.disabled = false;
+    ch.textContent = text || ''; ch.hidden = !text;
+    if (text) inp.select();
   };
-  box.querySelector('#jmok').onclick = ok;
-  inp.onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+}
+
+function zeptejSeNaJmeno() {
+  karta({ikona: 'i-user', nadpis: 'Jak ti říkat?', text: 'Jméno uvidí ostatní u tvých zpráv.',
+    pole: {type: 'text', maxLength: 40, autocomplete: 'name', placeholder: 'Tvoje jméno', value: jmeno()},
+    hotovo: (h) => {
+      const v = h.replace(/[\[\]<>\r\n]/g, ' ').trim().slice(0, 40);
+      if (!v) return 'Napiš jméno.';
+      ulozJmeno(v);
+      location.reload();
+    }});
+}
+
+function zeptejSeNaHeslo() {
+  karta({ikona: 'i-lock', nadpis: 'Chat je na heslo', text: 'Heslo ti řekne ten, kdo ti odkaz poslal.',
+    pole: {type: 'password', maxLength: 200, autocomplete: 'current-password', placeholder: 'Heslo'},
+    hotovo: async (h) => {
+      try {
+        const r = await fetch('/gw/verejne/heslo', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Aladin-Odkaz': '1'},
+          body: JSON.stringify({t: TOKEN, heslo: h})});
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) return d.error || 'Nepovedlo se to ověřit.';
+      } catch (_) { return 'Server teď neodpovídá, zkus to za chvíli.'; }
+      location.reload();
+    }});
 }
 
 /* ── přílohy ─────────────────────────────────────────────────────────────── */
@@ -303,7 +348,7 @@ function kresliPrilohy() {
     const chip = document.createElement('span');
     chip.className = a.path ? '' : 'nahrava';
     if (a.nahled) { const im = document.createElement('img'); im.src = a.nahled; im.alt = ''; chip.appendChild(im); }
-    else { const ic = document.createElement('span'); ic.className = 'ico'; ic.textContent = '📄'; chip.appendChild(ic); }
+    else { chip.insertAdjacentHTML('beforeend', '<svg class="ico"><use href="#i-soubor"/></svg>'); }
     chip.appendChild(document.createTextNode(a.name + (a.path ? '' : ' …')));
     const x = document.createElement('b');
     x.textContent = '×'; x.title = 'Odebrat';
@@ -383,8 +428,14 @@ document.addEventListener('drop', (e) => {
 });
 
 if (!TOKEN) konec('Odkaz je neúplný.');
-else if (!jmeno()) zeptejSeNaJmeno();
-else nacti();
+else if (!jmeno()) {
+  // Heslo má přednost: bez něj nemá smysl ptát se na jméno.
+  cteni('&from=0').then((d) => {
+    if (d.neplati) konec(d.error || 'Odkaz neplatí.');
+    else if (d.heslo) zeptejSeNaHeslo();
+    else zeptejSeNaJmeno();
+  }).catch(zeptejSeNaJmeno);
+} else nacti();
 </script>
 </body>
 </html>

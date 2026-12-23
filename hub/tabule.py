@@ -232,7 +232,8 @@ def popis(prvky, sirka=1200, vyska=800):
 def zprava(cesta_png, prvky, poznamka="", sirka=1200, vyska=800, navod=True):
     """Text zprávy do chatu: co je na tabuli, obrázek a jak může Claude odpovědět."""
     radky = ["[Tabule] " + (" ".join(str(poznamka or "").split()) or "Nakreslil jsem ti to na tabuli.")]
-    radky.append(f"Obrázek tabule (prohlédni si ho): {cesta_png}")
+    if cesta_png:
+        radky.append(f"Obrázek tabule (prohlédni si ho): {cesta_png}")
     popsano = popis(prvky, sirka, vyska)
     if popsano:
         radky.append(f"Co je na tabuli ({round(_cislo(sirka))}×{round(_cislo(vyska))} px):")
@@ -364,7 +365,10 @@ def api(name, query, payload, tag="", prepis=lambda: ""):
         if name == "tabule-vzhled":
             return {"vzhled": uloz_vzhled(payload["vzhled"]) if "vzhled" in payload else vzhled()}, 200
         if name == "tabule-poslat":
-            cesta = uloz_png(payload.get("png"))
+            # Bez obrázku: první zpráva psaná z tabule, na které ještě nic nového není.
+            cesta = uloz_png(payload["png"]) if "png" in payload else ""
+            if not cesta and not str(payload.get("poznamka") or "").strip():
+                raise ValueError("Prázdná zpráva.")
             return {"path": cesta, "text": zprava(cesta, payload.get("prvky"), payload.get("poznamka"),
                                                  payload.get("w") or 1200, payload.get("h") or 800,
                                                  navod=payload.get("navod", True) is not False)}, 200

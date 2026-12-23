@@ -1,5 +1,5 @@
 """
-Úložiště osobního nastavení na serveru (Nastavení → Synchronizace v appce).
+Úložiště osobního nastavení na serveru (Nastavení → Data a synchronizace v appce).
 
 Appka na počítači (hub/synchronizace.py) sem posílá to, co si člověk nastavil
 — vzhled, „O mně“, panel, hlas bez klíčů, agenty, oznámení — a na novém
@@ -304,7 +304,7 @@ def obnovit(user, rev_id, zarizeni=""):
 
 
 def smazat(user):
-    """Zapomene nastavení i historii (Nastavení → Synchronizace → Smazat ze serveru)."""
+    """Zapomene nastavení i historii (Nastavení → Data a synchronizace → Smazat ze serveru)."""
     with _zamek(user):
         for co in ("", ".historie"):
             try:

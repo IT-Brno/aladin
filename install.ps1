@@ -785,7 +785,7 @@ if (-not $Update -and -not $Core -and -not (Test-Path variable:Minimal)) {
                 elseif ($_ -match '^(instaluju|stahuju): ')   { Write-Info ($_ -replace '^[^:]+: ', '') }
             }
         } else {
-            Write-Info 'další agenti přeskočeni — jdou doinstalovat v Nastavení → AI agenti'
+            Write-Info 'další agenti přeskočeni — jdou doinstalovat v Nastavení → AI modely'
         }
     } catch {
         Write-Warn "další agenti: $($_.Exception.Message)"

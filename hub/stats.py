@@ -37,61 +37,92 @@ def _add(into, other):
         into[key] += other.get(key, 0)
 
 
+# Přepis jen přibývá: u souborů, které se čtou znovu, se pokračuje, kde se minule
+# skončilo. U dlouhých chatů (stovky MB) je to rozdíl vteřin a tisícin.
+_ROZECTENE = {}               # cesta → {pos, otisk, odpovedi}
+_ROZECTENYCH_MAX = 12
+
+
 def _scan_file(path):
     """Tokeny a dny z jednoho přepisu sezení."""
+    # Stav si vlákno vezme k sobě — druhé, které přijde zároveň, přečte soubor celé.
+    stav = _ROZECTENE.pop(path, None)
+    with open(path, "rb") as fh:
+        if stav:
+            zac = max(0, stav["pos"] - 64)
+            fh.seek(zac)
+            if fh.read(stav["pos"] - zac) != stav["otisk"]:
+                stav = None                     # soubor je přepsaný, ne prodloužený
+        if not stav:
+            stav = {"pos": 0, "otisk": b"", "odpovedi": {}}
+        fh.seek(stav["pos"])
+        for line in fh:
+            if not line.endswith(b"\n"):
+                break
+            stav["pos"] += len(line)
+            # Předfiltr řetězcem: naprostá většina řádků jsou přílohy a snímky
+            # souborů, a parsovat je jen proto, abychom je zahodili, je drahé.
+            if b'"usage"' in line:
+                _odpoved(stav["odpovedi"], line)
+        zac = max(0, stav["pos"] - 64)
+        fh.seek(zac)
+        stav["otisk"] = fh.read(stav["pos"] - zac)
+    out = _soucty(stav["odpovedi"].values())
+    _ROZECTENE[path] = stav
+    while len(_ROZECTENE) > _ROZECTENYCH_MAX:
+        try:
+            _ROZECTENE.pop(next(iter(_ROZECTENE)))
+        except (KeyError, StopIteration, RuntimeError):
+            break
+    return out
+
+
+def _odpoved(odpovedi, line):
+    """Jeden řádek přepisu s `usage` → odpověď (model, čas, tokeny).
+
+    Claude Code zapíše jednu odpověď víckrát — po jednom řádku na každý blok
+    (myšlení, každé volání nástroje) — a všechny nesou tytéž `usage`. Počítat
+    je každý zvlášť zdvojnásobovalo i ztrojnásobovalo tokeny, odpovědi i cenu,
+    proto se odpověď bere jednou (podle id zprávy a požadavku; při rozdílu
+    větší výstup)."""
+    try:
+        entry = json.loads(line.decode("utf-8", "replace"))
+    except Exception:
+        return
+    msg = entry.get("message") or {}
+    usage = msg.get("usage")
+    if not isinstance(usage, dict):
+        return
+    tok = (usage.get("input_tokens") or 0, usage.get("output_tokens") or 0,
+           usage.get("cache_creation_input_tokens") or 0, usage.get("cache_read_input_tokens") or 0,
+           (usage.get("output_tokens_details") or {}).get("thinking_tokens") or 0)
+    mid = msg.get("id")
+    key = (mid, entry.get("requestId")) if mid else len(odpovedi)
+    old = odpovedi.get(key)
+    if old is None:
+        odpovedi[key] = (msg.get("model"), entry.get("timestamp") or "", tok)
+    elif tok[1] > old[2][1]:
+        odpovedi[key] = (old[0], old[1], tok)
+
+
+def _soucty(odpovedi):
     totals = _empty()
     models = {}
     days = Counter()
     dcost = Counter()
     first = last = 0
-    # Claude Code zapíše jednu odpověď víckrát — po jednom řádku na každý blok
-    # (myšlení, každé volání nástroje) — a všechny nesou tytéž `usage`. Počítat
-    # je každý zvlášť zdvojnásobovalo i ztrojnásobovalo tokeny, odpovědi i cenu,
-    # proto se odpověď bere jednou (podle id zprávy a požadavku; při rozdílu
-    # větší výstup).
-    unikatni = {}
-    poradi = []
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            # Předfiltr řetězcem: naprostá většina řádků jsou přílohy a snímky
-            # souborů, a parsovat je jen proto, abychom je zahodili, je drahé.
-            if '"usage"' not in line:
-                continue
-            try:
-                entry = json.loads(line)
-            except Exception:
-                continue
-            msg = entry.get("message") or {}
-            usage = msg.get("usage")
-            if not isinstance(usage, dict):
-                continue
-            mid = msg.get("id")
-            key = (mid, entry.get("requestId")) if mid else None
-            if key is not None and key in unikatni:
-                old = unikatni[key]
-                if (usage.get("output_tokens") or 0) > (old["usage"].get("output_tokens") or 0):
-                    old["usage"] = usage
-                continue
-            rec = {"usage": usage, "model": msg.get("model"), "stamp": entry.get("timestamp") or ""}
-            if key is not None:
-                unikatni[key] = rec
-            poradi.append(rec)
-    for rec in poradi:
-        usage = rec["usage"]
-        tok = {"in": usage.get("input_tokens") or 0, "out": usage.get("output_tokens") or 0,
-               "cache_w": usage.get("cache_creation_input_tokens") or 0,
-               "cache_r": usage.get("cache_read_input_tokens") or 0}
+    for model, stamp, (vstup, vystup, zapis, cteni, myslenky) in odpovedi:
+        tok = {"in": vstup, "out": vystup, "cache_w": zapis, "cache_r": cteni}
         totals["answers"] += 1
         for k, v in tok.items():
             totals[k] += v
-        totals["think"] += ((usage.get("output_tokens_details") or {}).get("thinking_tokens") or 0)
+        totals["think"] += myslenky
         # Podle modelu, ať se dá spočítat cena (ceny se u modelů liší).
-        m = models.setdefault(str(rec["model"] or "?"), _empty())
+        m = models.setdefault(str(model or "?"), _empty())
         m["answers"] += 1
         for k, v in tok.items():
             m[k] += v
-        price = pricing.cost(rec["model"], tok)
-        stamp = rec["stamp"]
+        price = pricing.cost(model, tok)
         if isinstance(stamp, str) and len(stamp) >= 10:
             days[stamp[:10]] += tok["out"]
             dcost[stamp[:10]] += price

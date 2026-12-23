@@ -788,7 +788,7 @@ fi
 # — tools/install_agents.py, ze stejného katalogu, který ukazuje appka.
 echo ""
 if $MINIMAL || $UPDATE || $CORE; then
-    :   # s --core: další agenti jsou v Nastavení → AI agenti
+    :   # s --core: další agenti jsou v Nastavení → AI modely
 elif $APP || ask "Nainstalovat i další AI agenty (Codex, Gemini, opencode, aider, Ollama) a lokální modely (~7 GB)?"; then
     info "instaluju další AI agenty a modely ${D}(může to trvat několik minut)${R}…"
     while IFS= read -r line; do
@@ -799,7 +799,7 @@ elif $APP || ask "Nainstalovat i další AI agenty (Codex, Gemini, opencode, aid
         esac
     done < <("$PY" "$CLAUDE_DIR/tools/install_agents.py" 2>&1)
 else
-    info "další agenti přeskočeni — jdou doinstalovat v Nastavení → AI agenti"
+    info "další agenti přeskočeni — jdou doinstalovat v Nastavení → AI modely"
 fi
 
 # ── 8b. Clockify MCP (volitelné) ─────────────────────────────────────────────

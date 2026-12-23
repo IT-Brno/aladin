@@ -1210,6 +1210,8 @@ PWA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClaudeHubGateway"
     protocol_version = "HTTP/1.1"
+    # Bez čekání na potvrzení (Nagle): jinak je každá malá odpověď o 40 ms později.
+    disable_nagle_algorithm = True
 
     def log_message(self, *_a):
         pass
@@ -1361,7 +1363,7 @@ class Handler(BaseHTTPRequestHandler):
             # Osobní nastavení na serveru (gateway/nastaveni_sync.py): appka na
             # počítači tokenem zařízení, prostor žetonem prostoru (jen loopback).
             if route in ("/gw/nastaveni", "/gw/nastaveni/historie", "/gw/nastaveni/obnovit",
-                         "/gw/nastaveni/smazat"):
+                         "/gw/nastaveni/smazat", "/gw/profilovka"):
                 return self._gw_nastaveni(route, method, parsed.query)
             if route == "/gw/zrcadlo/nahravka":
                 return self._gw_nahravka()
@@ -1425,7 +1427,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._verejny_chat_stranka(method, route)
             if route.startswith("/s-static/"):
                 return self._verejny_chat_static(method, route)
-            if route in ("/gw/verejne/cteni", "/gw/verejne/poslat", "/gw/verejne/soubor", "/gw/verejne/priloha"):
+            if route in ("/gw/verejne/cteni", "/gw/verejne/poslat", "/gw/verejne/soubor", "/gw/verejne/priloha",
+                         "/gw/verejne/heslo"):
                 return self._verejny_chat(route, method)
             # Sdílení chatu z appky na počítači (hub/server.py `relace`): token zařízení.
             if route == "/gw/relace/pc":
@@ -2563,6 +2566,9 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         return self._json({"vaults": vaults, "people": shared.people(user), "gone": gone,
                            "spravovane": cizi})
 
+    # Omezení hlídá appka na počítači majitele; starší by zprávu pustila bez něj.
+    _STARA_APPKA = "Majitel má na počítači starší Aladin, který neumí omezený přístup hlídat. Ať ho aktualizuje."
+
     def _gw_relace(self, route, method, user):
         """Sdílené relace: chat jednoho člověka živě u dalších (gateway/relace.py).
 
@@ -2585,7 +2591,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 if akce == "zalozit":
                     result = relace.zalozit(user, form.get("chat"), form.get("titulek"),
                                             form.get("emaily") or [], form.get("psat") or [],
-                                            form.get("skupiny") or [], form.get("skupiny_psat") or [])
+                                            form.get("skupiny") or [], form.get("skupiny_psat") or [],
+                                            form.get("omezeni", relace.BEZE_ZMENY))
                 elif akce == "ulozit":
                     result = relace.ulozit(user, form.get("chat"), form.get("titulek"),
                                            form.get("skupiny") or [])
@@ -2595,10 +2602,15 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                     result = relace.zrusit(user, str(form.get("id") or ""))
                 elif akce == "odkaz":
                     result = relace.odkaz(user, form.get("chat"), form.get("titulek"),
-                                          form.get("psat") is not False, bool(form.get("novy")))
+                                          form.get("psat") is not False, bool(form.get("novy")),
+                                          form.get("heslo"), form.get("platnost"),
+                                          form.get("omezeni", relace.BEZE_ZMENY))
                     result["url"] = "https://" + (self.headers.get("Host") or "") + "/s/" + result["token"]
                 elif akce == "odkaz-zrusit":
                     result = relace.odkaz_zrusit(user, str(form.get("id") or ""))
+                elif akce == "host":
+                    result = relace.host_nastav(user, str(form.get("id") or ""), str(form.get("host") or ""),
+                                                form.get("prava"))
                 elif akce == "odejit":
                     result = relace.odejit(user, str(form.get("id") or ""))
                 elif akce == "oznameno":
@@ -2628,8 +2640,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": str(exc)}, 403)
             # Odpověď rovnou nese, kdo je v chatu — okno se obnoví bez čekání na další dotaz.
             entry, _r = relace.ziskat(user, str(form.get("id") or ""))
-            result["diva"] = relace.verejne(user, str(form.get("id") or ""), entry)["diva"]
-            result["pisou"] = relace.verejne(user, str(form.get("id") or ""), entry)["pisou"]
+            ven = relace.verejne(user, str(form.get("id") or ""), entry)
+            result.update({k: ven[k] for k in ("diva", "pisou", "hoste") if k in ven})
             return self._json(result)
 
         if route == "/gw/relace/reakce":
@@ -2687,9 +2699,14 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                                            "kdo": "" if _role == "majitel" else relace.jmeno(user)}
             # Chat sdílený z appky na PC běží na počítači majitele — zpráva jde tam.
             vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
+            omezeni = entry.get("omezeni") if args["kdo"] else None
+            if omezeni is not None:
+                tool, args["omezeni"] = "sdilet_poslat_omezene", omezeni
             if vlastnik and args["text"].strip() and zrcadlo.drzi_pocitac(vlastnik, entry["chat"]):
+                if omezeni is not None and not zrcadlo.pocitac_umi(vlastnik, entry["chat"], "omezeni"):
+                    return self._json({"error": self._STARA_APPKA}, 409)
                 zrcadlo.zprava_pro_pocitac(vlastnik, entry["chat"], args["text"].strip(), args["kdo"],
-                                           zrcadlo.vezmi_prilohy(vlastnik, args["text"]))
+                                           zrcadlo.vezmi_prilohy(vlastnik, args["text"]), omezeni)
                 return self._json({"odeslano": True, "na_pocitac": True})
         else:
             if method != "GET":
@@ -2718,6 +2735,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                     result = _cteni.read(path, start, tail=not start)
                     result["pracuje"] = False
                     result["bezi"] = False
+                    if _role != "majitel":
+                        result["blocks"] = relace.pro_ostatni(rid, entry, result.get("blocks"))
                     relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user,
                                        majitel_offline=True)
                     relace.reakce_do(result, owner, entry["chat"], user, _role,
@@ -2730,6 +2749,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         except mcp.ToolError as exc:
             return self._json({"error": str(exc)}, 502)
         if tool == "sdilet_cteni":
+            if _role != "majitel":
+                result["blocks"] = relace.pro_ostatni(rid, entry, result.get("blocks"))
             relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user)
             relace.reakce_do(result, owner, entry["chat"], user, _role, (query.get("reakce") or ["0"])[0])
         return self._json(result)
@@ -2749,6 +2770,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             entry, _role = relace.ziskat(user, rid)
         except ValueError as exc:
             return self._json({"error": str(exc)}, 403)
+        if _role != "majitel" and not relace.soubor_pro_ostatni(entry, (query.get("path") or [""])[0]):
+            return self._json({"error": "K tomuhle souboru majitel ostatním přístup nedal."}, 403)
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         vlastnik = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
         if vlastnik and zrcadlo.drzi_pocitac(vlastnik, entry.get("chat")) \
@@ -2931,13 +2954,19 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             if akce == "zalozit":
                 result = relace.zalozit(user, form.get("chat"), form.get("titulek"),
                                         form.get("emaily") or [], form.get("psat") or [],
-                                        form.get("skupiny") or [], form.get("skupiny_psat") or [])
+                                        form.get("skupiny") or [], form.get("skupiny_psat") or [],
+                                        form.get("omezeni", relace.BEZE_ZMENY))
             elif akce == "odkaz":
                 result = relace.odkaz(user, form.get("chat"), form.get("titulek"),
-                                      form.get("psat") is not False, bool(form.get("novy")))
+                                      form.get("psat") is not False, bool(form.get("novy")),
+                                      form.get("heslo"), form.get("platnost"),
+                                      form.get("omezeni", relace.BEZE_ZMENY))
                 result["url"] = "https://" + (self.headers.get("Host") or "") + "/s/" + result["token"]
             elif akce == "odkaz-zrusit":
                 result = relace.odkaz_zrusit(user, str(form.get("id") or ""))
+            elif akce == "host":
+                result = relace.host_nastav(user, str(form.get("id") or ""), str(form.get("host") or ""),
+                                            form.get("prava"))
             elif akce == "zrusit":
                 result = relace.zrusit(user, str(form.get("id") or ""))
             elif akce == "oznameno":
@@ -3011,7 +3040,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
     def _verejny_chat(self, route, method):
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        if route in ("/gw/verejne/poslat", "/gw/verejne/priloha"):
+        if route in ("/gw/verejne/poslat", "/gw/verejne/priloha", "/gw/verejne/heslo"):
             if method != "POST" or self.headers.get("X-Aladin-Odkaz") != "1":
                 return self._json({"error": "Jen ze stránky odkazu."}, 403)
             if int(self.headers.get("Content-Length") or 0) > 20 * 1024 * 1024:
@@ -3024,17 +3053,63 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if not entry:
             return self._json({"error": "Odkaz neplatí — majitel ho zrušil nebo vyměnil.", "neplati": True}, 404)
         odkaz = entry.get("odkaz") or {}
+        if relace.vyprsel(odkaz):
+            return self._json({"error": "Platnost odkazu skončila. Řekni si o nový.", "neplati": True}, 410)
+        # Odkaz s heslem: dokud ho host nezadá, neřekne se ani název chatu, ani kdo ho sdílí.
+        cookie = "aladin_s_" + str(odkaz.get("token"))[:8]
+        if route == "/gw/verejne/heslo":
+            if not odkaz.get("heslo"):
+                return self._json({"ok": True})
+            try:
+                ok = relace.odkaz_over_heslo(odkaz, form.get("heslo"), self._client_ip())
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 429)
+            if not ok:
+                return self._json({"error": "Heslo nesedí."}, 403)
+            bezpecna = "; Secure" if self._https() else ""
+            return self._send(200, json.dumps({"ok": True}), "application/json; charset=utf-8", {
+                "Set-Cookie": f"{cookie}={relace.odkaz_vstupenka(odkaz)}; Path=/gw/verejne/; HttpOnly; "
+                              f"SameSite=Strict; Max-Age=2592000{bezpecna}"})
+        jar = dict(p.strip().split("=", 1) for p in (self.headers.get("Cookie") or "").split(";") if "=" in p)
+        if odkaz.get("heslo"):
+            if not relace.odkaz_pusti(odkaz, jar.get(cookie)):
+                return self._json({"error": "Odkaz je chráněný heslem.", "heslo": True}, 401)
+        # Kdo se dívá (relace.host_prisel): napřed dostane číslo, chat až s ním.
+        host_cookie = "aladin_h_" + str(odkaz.get("token"))[:8]
+        cislo = str(jar.get(host_cookie) or "")
+        if not relace.HOST_COOKIE.fullmatch(cislo):
+            if route != "/gw/verejne/cteni":
+                return self._json({"error": "Obnov stránku a povol na ní cookies."}, 403)
+            bezpecna = "; Secure" if self._https() else ""
+            return self._send(200, json.dumps({"host": True}), "application/json; charset=utf-8", {
+                "Cache-Control": "no-store",
+                "Set-Cookie": f"{host_cookie}={secrets.token_hex(16)}; Path=/gw/verejne/; HttpOnly; "
+                              f"SameSite=Strict; Max-Age=31536000{bezpecna}"})
+        if route == "/gw/verejne/poslat":
+            host_jmeno = form.get("jmeno")
+        else:
+            host_jmeno = urllib.parse.unquote(self.headers.get("X-Aladin-Jmeno") or "")
+        host_jmeno = re.sub(r"[\r\n\[\]<>]", " ", str(host_jmeno or "")).strip()[:40]
+        try:
+            hid, host_smi = relace.host_prisel(rid, cislo, self._client_ip(), self.headers.get("User-Agent", ""), host_jmeno)
+        except ValueError as exc:
+            return self._json({"error": str(exc), "neplati": True}, 429)
+        if host_smi == "blok":
+            return self._json({"error": "Majitel ti přístup k tomuhle chatu zavřel.", "neplati": True}, 403)
+        omezeni = entry.get("omezeni")
         owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
         if not owner:
             return self._json({"error": "Majitel už tu účet nemá.", "neplati": True}, 404)
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
         info = {"titulek": entry.get("titulek") or "Chat", "majitel": owner.get("name") or owner["email"].split("@")[0],
-                "psat": bool(odkaz.get("psat"))}
+                "psat": host_smi == "pise"}
         if route == "/gw/verejne/soubor":
             # Náhled obrázku z chatu pro hosta s odkazem: hub majitele pustí jen soubor,
             # který se v chatu objevil (přiložený, ze scratchpadu, zapsaný Claudem).
             if method not in ("GET", "HEAD"):
                 return self._json({"error": "Jen GET."}, 405)
+            if not relace.soubor_pro_ostatni(entry, (query.get("path") or [""])[0]):
+                return self._json({"error": "K tomuhle souboru majitel ostatním přístup nedal."}, 403)
             if zrcadlo.drzi_pocitac(owner, entry.get("chat")) \
                     and not self._na_serveru(owner, (query.get("path") or [""])[0]):
                 return self._soubor_z_pocitace(owner, rid, entry, query, owner)
@@ -3075,7 +3150,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 except ValueError as exc:
                     return self._json({"error": str(exc), **info}, 400)
                 res["pracuje"] = False
-            out = {**info, "blocks": self._verejne_bloky(res.get("blocks")), "next": res.get("next", 0),
+            out = {**info, "blocks": relace.pro_ostatni(rid, entry, self._verejne_bloky(res.get("blocks"))), "next": res.get("next", 0),
                    "ready": res.get("ready", True), "pracuje": bool(res.get("pracuje")),
                    "model": str(res.get("model") or "")}
             for k in ("zacatek", "rodina", "predkove_v"):
@@ -3086,8 +3161,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json(out)
         if route == "/gw/verejne/priloha":
             # Příloha od hosta: uloží se do prostoru majitele a stránka ji připojí ke zprávě.
-            if not odkaz.get("psat"):
-                return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)
+            if host_smi != "pise":
+                return self._json({"error": "Majitel ti nechal jen čtení."}, 403)
             if not relace.host_smi_poslat(token, self._client_ip()):
                 return self._json({"error": "Posíláš moc rychle, chvilku počkej."}, 429)
             if zrcadlo.drzi_pocitac(owner, entry["chat"]):
@@ -3114,9 +3189,9 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             relace._log(owner, "odkaz-priloha", rid, ip=self._client_ip())
             return self._json({"ok": True, **(res if isinstance(res, dict) else {})})
         # poslat
-        if not odkaz.get("psat"):
-            return self._json({"error": "Majitel dovolil přes odkaz jen čtení."}, 403)
-        jmeno = re.sub(r"[\r\n\[\]<>]", " ", str(form.get("jmeno") or "")).strip()[:40]
+        if host_smi != "pise":
+            return self._json({"error": "Majitel ti nechal jen čtení."}, 403)
+        jmeno = host_jmeno
         text = str(form.get("text") or "").strip()
         if not jmeno:
             return self._json({"error": "Napiš svoje jméno."}, 400)
@@ -3125,14 +3200,20 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if not relace.host_smi_poslat(token, self._client_ip()):
             return self._json({"error": "Píšeš moc rychle, chvilku počkej."}, 429)
         args = {"chat": entry["chat"], "text": text[:20000], "kdo": jmeno + " · odkaz"}
+        nastroj = "sdilet_poslat"
+        if omezeni is not None:
+            nastroj, args["omezeni"] = "sdilet_poslat_omezene", omezeni
         if zrcadlo.drzi_pocitac(owner, entry["chat"]):
+            if omezeni is not None and not zrcadlo.pocitac_umi(owner, entry["chat"], "omezeni"):
+                return self._json({"error": self._STARA_APPKA}, 409)
             # Chat sdílený z appky na PC: zprávu si počítač vezme s další synchronizací.
             zrcadlo.zprava_pro_pocitac(owner, entry["chat"], args["text"], args["kdo"],
-                                       zrcadlo.vezmi_prilohy(owner, args["text"]))
+                                       zrcadlo.vezmi_prilohy(owner, args["text"]), omezeni)
             relace._log(owner, "odkaz-zprava", rid, jmeno=jmeno, ip=self._client_ip(), kam="pc")
+            relace.host_napsal(rid, hid)
             return self._json({"ok": True, "na_pocitac": True})
         try:
-            result = mcp._hub_call(self, owner, "sdilet_poslat", args, timeout=30)
+            result = mcp._hub_call(self, owner, nastroj, args, timeout=30)
         except mcp.ToolError as exc:
             if "zavřený" not in str(exc):
                 return self._json({"error": str(exc)}, 502)
@@ -3141,10 +3222,11 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 mcp._hub_call(self, owner, "sdilet_otevrit", {"chat": entry["chat"],
                                                               "title": entry.get("titulek") or ""}, timeout=90)
                 time.sleep(4)
-                result = mcp._hub_call(self, owner, "sdilet_poslat", args, timeout=30)
+                result = mcp._hub_call(self, owner, nastroj, args, timeout=30)
             except mcp.ToolError as exc2:
                 return self._json({"error": str(exc2)}, 502)
         relace._log(owner, "odkaz-zprava", rid, jmeno=jmeno, ip=self._client_ip())
+        relace.host_napsal(rid, hid)
         return self._json({"ok": True, **(result if isinstance(result, dict) else {})})
 
     def _relace_zapnout(self, method, user):
@@ -3202,6 +3284,9 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 entry, _role = relace.ziskat(user, str(form.get("id") or ""))
             except ValueError as exc:
                 return self._json({"error": str(exc)}, 403)
+            if _role != "majitel" and entry.get("omezeni") is not None:
+                # Kopie přepisu by obsahovala i kroky, které majitel ostatním skryl.
+                return self._json({"error": "Majitel u tohohle chatu omezil přístup, kopie si udělat nejde."}, 403)
             owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
             if not owner or not relace.prepis_offline(owner, entry.get("chat")):
                 return self._json({"error": "Chat už u majitele není, nemám co zkopírovat."}, 404)
@@ -3817,6 +3902,10 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             user = self.hubs.user_for_pocitac(self.headers.get("X-Hub-Pocitac", ""))
         if not user:
             return self._json({"error": "Neplatný token."}, 401)
+        if route == "/gw/profilovka":
+            from . import profilovky
+            out, kod = profilovky.obsluha(user, method, form, urllib.parse.parse_qs(query or ""))
+            return self._json(out, kod)
         out, kod = nastaveni_sync.obsluha(user, method, route, form, urllib.parse.parse_qs(query or ""))
         return self._json(out, kod)
 
@@ -3989,7 +4078,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json(zrcadlo.sync(user, form.get("pocitac"), form.get("jmeno"),
                                                chaty[:50], [str(c) for c in uvolneno][:50],
                                                [str(c) for c in doruceno][:100],
-                                               form.get("reakce")))
+                                               form.get("reakce"),
+                                               form.get("umi") if isinstance(form.get("umi"), list) else []))
             if route == "/gw/zrcadlo/stahnout":
                 return self._json(zrcadlo.stahnout(user, form.get("chat"), form.get("od")))
             if route == "/gw/zrcadlo/smazat":
@@ -4641,6 +4731,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         """
         try:
             up = socket.create_connection(("127.0.0.1", hub.port), timeout=15)
+            up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)      # psaní v terminálu bez zdržení
         except OSError as exc:
             _errlog("proxy_ws", exc)
             return self._fail(502, MSG_STARTING)

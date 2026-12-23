@@ -6,7 +6,7 @@
     jev.py run < davka.json        # [{…}, {…}] = víc dotazů za sebou
 
 Výstup je vždy JSON na stdout. Údaje bere z ~/.claude/jev.json, které
-vyplní Nastavení → AI agenti → Jev v Claude Code Hubu.
+vyplní Nastavení → AI modely → Jev v Claude Code Hubu.
 """
 import json
 import os

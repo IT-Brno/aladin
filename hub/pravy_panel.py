@@ -1,6 +1,6 @@
 """
 Panel vpravo — co v něm člověk vidí a v jakém pořadí (tlačítko „Upravit“ nahoře
-v panelu, Nastavení → Panel a lišta, Nastavení → Osobní).
+v panelu, Nastavení → Vzhled, Nastavení → Odpovědi a paměť).
 
 Drží se v hub-config.json pod klíčem `pravy_panel` (vedle `prizpusobeni`), takže
 na počítači platí pro celý hub a v prostoru na serveru má každý své:

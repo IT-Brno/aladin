@@ -13,7 +13,7 @@ server pustí, až když ho Claude opravdu zavolá.
   a ~200 MB.
 * Mění se přes `claude mcp remove` + `claude mcp add-json` — Claude Code si
   ~/.claude.json zapisuje sám a souběžný ruční zápis by se mohl ztratit.
-* Vypnout jde v Nastavení → Ostatní (`mcp_lina` v hub-config.json); pak se
+* Vypnout jde v Nastavení → O Aladinovi (`mcp_lina` v hub-config.json); pak se
   všechno vrátí, jak bylo.
 * Jen na počítači. V prostoru na serveru napojení spravuje brána.
 

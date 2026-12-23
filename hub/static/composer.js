@@ -3369,7 +3369,7 @@
   }
 
   /* Co je vidět v poli na psaní a jestli se samo zhušťuje kontext. Volí se
-     v Nastavení → Panel a lišta (settings.js), platí na tomhle zařízení a
+     v Nastavení → Vzhled (settings.js), platí na tomhle zařízení a
      hned. Skrývá se CSS přes atribut na <html> — stejně pro bublinu v chatu
      i pole na úvodu. */
   const POLE_VYCHOZI = {kontext: false, historie: true, priloha: true, slash: true, model: true,

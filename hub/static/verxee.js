@@ -2,7 +2,7 @@
  *
  * Červená půlka chyba, modrá návrh; ticket vznikne v projektu Aladin, odkud
  * si ho bere do práce tým. Skript (týž widget jako Verxee Debug) se načte jen
- * s klíčem v hub-config (Nastavení → Ostatní, na serveru ho nastavuje správce
+ * s klíčem v hub-config (Nastavení → O Aladinovi, na serveru ho nastavuje správce
  * brány) — bez klíče se odjinud nic nestahuje. Klíč je veřejný; chrání ho
  * seznam povolených domén (Pendulum → projekt → Tickety → Nasazení na web).
  * Vlastní klíč `vxd_…` dál hlásí do portálu Verxee Debug.

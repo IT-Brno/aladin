@@ -15,7 +15,7 @@ přepis nahrávek a popis videí (srovnání Tomáš, 25. 10. 2026: tričko 50 s
 
 Tenhle soubor je jediné místo, které ví, jak se `agy` volá. Používá ho MCP
 server `gemini_mcp.py` (nástroje mcp__gemini__* pro Clauda), hub (stav
-v Nastavení → AI agenti) i příkaz `gemini-pomoc` v terminálu — hub na něj dá
+v Nastavení → AI modely) i příkaz `gemini-pomoc` v terminálu — hub na něj dá
 odkaz do ~/.local/bin. Jen standardní knihovna.
 
 Jak se volá: `agy -p … --output-format json --sandbox` v pevné pracovní složce
@@ -70,10 +70,10 @@ OBRAZKY = (".png", ".jpg", ".jpeg", ".webp")
 # dlouhé nahrávky i video jsou pomalejší.
 LIMITY = {"zeptat": 300, "obrazek": 600, "prepis": 600, "video": 900}
 
-NEPRIHLASENY = ("Gemini není přihlášený — Nastavení → AI agenti → Gemini → Přihlásit "
+NEPRIHLASENY = ("Gemini není přihlášený — Nastavení → AI modely → Gemini → Přihlásit "
                 "(v terminálu stačí spustit `agy` a přihlásit se Google účtem).")
 NENAINSTALOVANY = ("Gemini (Antigravity CLI, příkaz `agy`) tu není nainstalovaný — "
-                   "Nastavení → AI agenti → Gemini → Nainstalovat, nebo: " + INSTALL)
+                   "Nastavení → AI modely → Gemini → Nainstalovat, nebo: " + INSTALL)
 
 
 class Chyba(Exception):

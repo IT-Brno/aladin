@@ -677,7 +677,8 @@ body { display: flex; flex-direction: column; }
    Vpravo nahoře pod lištou jako oznámení systému: nikdy nezakryje pole, do
    kterého se píše. */
 .toast {
-  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 60px);
+  /* --pod-listou: kde začíná místo pod horní lištou (motiv s vyšší lištou má víc). */
+  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + var(--pod-listou, 60px));
   z-index: 60; max-width: min(420px, 70vw);
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -1981,7 +1982,7 @@ button.vault-crumb:hover { background: var(--bg-card); color: var(--fg-bright); 
    nahoře pod lištou: dole je pole na psaní a tlačítko Odeslat. Na telefonu
    přes celou šířku. */
 .srvupd {
-  position: fixed; right: 18px; top: 54px; z-index: 90;
+  position: fixed; right: 16px; top: var(--pod-listou, 60px); z-index: 90;
   display: flex; gap: 12px; align-items: flex-start;
   width: min(380px, calc(100vw - 32px)); padding: 14px 16px;
   background: var(--bg-card); color: var(--fg);
@@ -2657,7 +2658,7 @@ select option { background-color: var(--bg-card); color: var(--fg-bright); }
 .relace-soubor-jmeno { flex: 1; min-width: 0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Stažené ve vestavěném prohlížeči (hub.js stazenoKarta) — vpravo nahoře, pod místem pro .toast. */
 .stazeno-karta {
-  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 116px); z-index: 61;
+  position: fixed; right: 16px; top: calc(env(safe-area-inset-top, 0px) + var(--pod-listou, 60px) + 56px); z-index: 61;
   display: flex; align-items: center; gap: 10px; max-width: min(440px, calc(100vw - 32px));
   padding: 10px 12px; border-radius: var(--radius); background: var(--bg-card);
   border: 1px solid var(--border); border-left: 3px solid var(--accent);
@@ -3982,6 +3983,8 @@ body.ma-prehled { --bar-w: 280px; }
   display: flex; align-items: baseline; gap: 8px; margin: 0 4px 4px;
   color: var(--dim); font-size: var(--label, 12px); font-weight: 600;
 }
+.pr-pruh { display: none; height: 6px; margin: 2px 0 10px; border-radius: 3px; overflow: hidden; background: var(--card-hover); }
+.pr-pruh i { display: block; height: 100%; border-radius: 3px; background: var(--claude-akcent, var(--accent)); }
 .pr-pocet { margin-left: auto; color: var(--section); font-weight: 500; }
 .pr-radek {
   display: flex; align-items: flex-start; gap: 9px; width: 100%;
@@ -5289,7 +5292,7 @@ button.st-osoba-jmeno:hover { color: var(--accent); }
 .pd-krok .pd-row { margin: 8px 0 0; }
 .pd-tip { font-size: 12px; color: var(--dim); margin-top: 6px; line-height: 1.5; }
 /* Návrh přepnout, když dochází týdenní limit — vpravo nahoře, mimo bublinu na psaní */
-.pd-navrh { position: fixed; top: 58px; right: 16px; z-index: 70; width: min(380px, calc(100vw - 32px));
+.pd-navrh { position: fixed; top: var(--pod-listou, 60px); right: 16px; z-index: 70; width: min(380px, calc(100vw - 32px));
   background: var(--bg-card); border: 1px solid var(--border); border-left: 3px solid var(--amber);
   border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 28px rgba(0, 0, 0, .32); }
 .pd-navrh-head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px;
@@ -5324,8 +5327,8 @@ button.st-osoba-jmeno:hover { color: var(--accent); }
 }
 .zvonek-pocet[hidden] { display: none; }
 .ozn-panel {
-  position: fixed; z-index: 190; top: 48px; right: 10px;
-  width: min(390px, calc(100vw - 20px)); max-height: min(70vh, 620px); overflow-y: auto;
+  position: fixed; z-index: 190; top: var(--pod-listou, 60px); right: 16px;
+  width: min(390px, calc(100vw - 32px)); max-height: min(70vh, 620px); overflow-y: auto;
   background: var(--bg-sidebar); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .35); padding: 6px 6px 8px;
 }

@@ -63,7 +63,7 @@ v prostoru uživatele.
   nevypisuj ani nekopíruj na server, pokud o to výslovně nepožádá.
 - Přístup má tři stupně: jen čtení, „ptá se na souhlas“ a plný. Při „ptá se na souhlas“
   se zápis, spuštění příkazu, snímek obrazovky, schránka a otevírání souborů provede až
-  poté, co uživatel v aplikaci (na počítači nebo tady v Nastavení → Účet → Tvůj počítač) klikne
+  poté, co uživatel v aplikaci (na počítači nebo tady v Nastavení → Počítač) klikne
   Povolit; čeká se na to až dvě minuty. Když to uživatel zamítne nebo nestihne, nic se
   nestalo — nepokoušej se to obejít, zeptej se ho. Souhlas „na 30 minut“ platí pro všechny
   tyhle úkoly najednou. Před větším zásahem radši řekni, co chceš udělat, ať ví, k čemu
@@ -75,7 +75,7 @@ v prostoru uživatele.
   když aplikace prvky nenabízí, hádej z `snimek_obrazovky`. Po kliknutí si výsledek ověř dalším
   `ui_prvky` (štítky ukazují třeba výsledek nebo hlášku).
 - Když počítač není připojený, řekni uživateli, ať má na počítači otevřenou appku
-  Aladin a v Nastavení → Účet zapnutý přístup pro Clauda ze serveru.
+  Aladin a v Nastavení → Počítač zapnutý přístup pro Clauda ze serveru.
 - Běžící sessions (taby s Claude Code) na počítači: `sessions` je vypíše, `session_cist`
   ukáže, co se v nich děje (a `dal` vrátí jen novinky), `session_napsat` jim pošle zprávu.
   Do cizí rozdělané práce piš jen na přání uživatele.
@@ -327,6 +327,24 @@ TOOLS = [
      "inputSchema": {"type": "object", "required": ["text"], "properties": {
          "text": {"type": "string"}, "nazev": {"type": "string"}, "role": {"type": "string"},
          "aplikace": {"type": "string"}, "cislo": {"type": "integer"}, "pocitac": _PC}}},
+    {"name": "obrazovka",
+     "description": "Vlastní neviditelná obrazovka Aladina na počítači uživatele (Linux). Funguje i když je "
+                    "počítač ZAMČENÝ a uživateli nesahá na myš ani okna. Umí otevřít web, soubor nebo složku, "
+                    "klikat, psát a vrací snímek po každé akci. Prohlížeč tu má vlastní profil bez přihlášení. "
+                    "Akce okna_uzivatele / okno_uzivatele čtou otevřená okna z plochy uživatele, i pod zámkem. "
+                    "Při přístupu „ptá se na souhlas“ potřebuje souhlas.",
+     "inputSchema": {"type": "object", "required": ["akce"], "properties": {
+         "akce": {"type": "string", "enum": ["otevrit", "snimek", "prvky", "klik", "psat", "klavesa", "rolovat",
+                                             "zavrit", "okna_uzivatele", "okno_uzivatele"]},
+         "co": {"type": "string", "description": "otevrit: adresa http(s), soubor nebo složka."},
+         "nazev": {"type": "string", "description": "klik: název prvku; okno_uzivatele: část názvu okna."},
+         "x": {"type": "integer"}, "y": {"type": "integer"},
+         "krat": {"type": "integer", "description": "klik: 2 = dvojklik."},
+         "tlacitko": {"type": "integer", "description": "klik: 1 levé, 3 pravé."},
+         "text": {"type": "string", "description": "psat: text tam, kde je kurzor."},
+         "klavesa": {"type": "string", "description": "Return, Tab, ctrl+s…"},
+         "kolik": {"type": "integer", "description": "rolovat: kladné dolů, záporné nahoru."},
+         "aplikace": {"type": "string", "description": "prvky, klik: jen tahle aplikace."}, "pocitac": _PC}}},
     {"name": "schranka_cist",
      "description": "Přečte text, který má uživatel ve schránce (Ctrl+C) na počítači. Potřebuje souhlas.",
      "inputSchema": {"type": "object", "properties": {"pocitac": _PC}}},
@@ -443,7 +461,7 @@ def t_pocitace(a):
     later = f"Na počítač čeká úkolů na později: {waiting} (ukoly_pro_pocitac)." if waiting else ""
     if not online:
         return ("Žádný počítač uživatele teď není připojený. Musí mít na počítači otevřenou "
-                "appku Aladin přihlášenou k tomuhle serveru a v Nastavení → Účet "
+                "appku Aladin přihlášenou k tomuhle serveru a v Nastavení → Počítač "
                 "zapnutý přístup „Claude ze serveru na tomhle počítači\". Když to může počkat, "
                 "nech počítači úkol (nechat_ukol). " + later).strip()
     lines = []
@@ -622,7 +640,7 @@ def t_nechat_ukol(a):
     if old:
         out.append("Pozor: appka na počítači " + ", ".join(str(c.get("name")) for c in old)
                    + f" je starší než {UKOLY_OD} a úkoly na později ještě neumí. Řekni "
-                   "uživateli, ať ji aktualizuje (Nastavení → Aktualizace).")
+                   "uživateli, ať ji aktualizuje (Nastavení → O Aladinovi, ve starší verzi Aktualizace).")
     return "\n".join(out)
 
 
@@ -884,6 +902,27 @@ def t_ui_klik(a):
     return text
 
 
+def t_obrazovka(a):
+    args = {k: a[k] for k in ("akce", "co", "nazev", "x", "y", "krat", "tlacitko", "text", "klavesa", "kolik",
+                              "aplikace") if a.get(k) is not None}
+    res, pc = on_pc("obrazovka", args, a.get("pocitac"), wait=300)
+    akce = args.get("akce")
+    if akce == "prvky":
+        return f"Prvky na obrazovce Aladina ({pc}, {res.get('count')}):\n{res.get('text') or '(nic)'}"
+    if akce == "zavrit":
+        return "Obrazovka Aladina je zavřená." if res.get("zavreno") else "Obrazovka Aladina neběžela."
+    if akce == "okna_uzivatele":
+        return (f"Okna na ploše uživatele ({pc}" + (", počítač je zamčený" if res.get("zamceno") else "") + "):\n"
+                + "\n".join(f"- {o.get('program')}: {o.get('nazev')}" for o in res.get("okna") or []))
+    text = f"Okno „{res.get('okno')}“ z plochy uživatele." if akce == "okno_uzivatele" else \
+        "Obrazovka Aladina. Okna: " + (", ".join(o.get("nazev", "") for o in res.get("okna") or []) or "žádná")
+    snimek = res.get("snimek") if isinstance(res.get("snimek"), dict) else {}
+    out = [{"type": "text", "text": text}]
+    if snimek.get("data"):
+        out.append({"type": "image", "data": snimek["data"], "mimeType": snimek.get("mime") or "image/png"})
+    return out
+
+
 def t_ui_psat(a):
     res, pc = on_pc("ui_type", {**_ui_args(a), "text": a.get("text") or ""}, a.get("pocitac"))
     return f"Napsáno na počítači {pc}: {res.get('typed')} znaků do {res.get('into')}."
@@ -925,6 +964,7 @@ HANDLERS = {"sessions": t_sessions, "session_cist": t_session_cist,
             "zrusit_ukol": t_zrusit_ukol, "snimek_obrazovky": t_snimek,
             "schranka_cist": t_schranka_cist, "schranka_zapsat": t_schranka_zapsat,
             "otevrit": t_otevrit, "oznameni": t_oznameni, "procesy": t_procesy, "ui_prvky": t_ui_prvky, "ui_klik": t_ui_klik, "ui_psat": t_ui_psat,
+            "obrazovka": t_obrazovka,
             "prohlizec_karty": t_prohlizec_karty, "prohlizec_aktivita": t_prohlizec_aktivita,
             "prohlizec_zaznam": t_prohlizec_zaznam, "prohlizec_stranka": t_prohlizec_stranka,
             "prohlizec_snimek": t_prohlizec_snimek, "prohlizec_klik": t_prohlizec_klik,

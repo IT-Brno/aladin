@@ -1,13 +1,12 @@
-/* Nastavení — to, co průvodce nastaví napoprvé, se tu dá změnit kdykoli.
+/* Nastavení — jedna věc na jednom místě.
  *
- * Sekce se přepínají tlačítky vlevo a v těle je vždycky jen jedna. Jako jeden
- * dlouhý svitek se v tom ztrácelo: kvůli přepínači tabů se scrollovalo přes
- * paměť, napojení i logy. Vybraná sekce se pamatuje, takže po zavření a
- * otevření je člověk tam, kde skončil.
+ * Vlevo jsou stránky podle toho, co člověk hledá (jak to vypadá, jak se
+ * chatuje, co Aladin umí, co dělá počítač). Dlouhé a málo potřebné věci mají
+ * podstránku (`PODSTRANKY`, cesta „data/zaloha“), do které vede řádek se
+ * šipkou. Na stránce jsou karty s řádky: vlevo název a věta, vpravo ovládání.
  *
- * Je tu i aktualizace aplikace. Schválně daleko od ⟳ v hlavičce: to jen znovu
- * přečte projekty a paměť, kdežto tohle stáhne novou verzi hubu a přeinstaluje
- * ji. Dvě různé věci, dvě různá místa, dvě různá jména.
+ * Hledání (`VOLBY`) najde konkrétní volbu a skočí na ni. Kdo sem odkazuje
+ * starým jménem sekce (`tab: 'zaloha'`), dostane se správně přes `STARE`.
  */
 'use strict';
 
@@ -17,111 +16,124 @@
   let state = null;
   let root = null;
   let mobCtenar = false;   // úzké okno: místo záložek seznam sekcí, po výběru jen sekce a šipka zpět
-  let active = localStorage.getItem('hub-set-tab') || 'prehled';
-  // Propojené služby a Pluginy jsou od 2.57.2 jedna sekce.
-  if (active === 'napojeni' || active === 'pluginy') active = 'rozsireni';
+  let active = 'ucet';     // stránka
+  let pod = '';            // její podstránka
+  let skoc = '';           // název řádku, na který se má po vykreslení skočit (hledání)
+  let varovani = {};       // stránka → co na ní chce pozornost (tečka v menu)
 
-  // Pořadí je i pořadím v panelu vlevo: napřed to, co se mění nejčastěji,
-  // servis (aktualizace, logy) až na konci.
-  const SECTIONS = [
-    // Rozcestník: co funguje a co chybí, na jedno klepnutí k nápravě.
-    ['prehled',    'Přehled',   'i-status',   () => prehled()],
-    ['vzhled',     'Vzhled',    'i-sun',      () => vzhled()],
-    // `dev` = jen ve vývojářském režimu. Kdo hub používá na psaní s agentem,
-    // neřeší složky s projekty, zálohu paměti ani tlačítka nových tabů.
-    ['projekty',   'Projekty',  'i-folder',   () => projekty(), 'dev'],
-    // Bez vývojářského režimu jen modely přes API (Jev) — CLI agenti ne.
-    ['agenti',     'AI agenti', 'i-hub',      () => agenti()],
-    ['pamet',      'Paměť',     'i-book',     () => pamet(), 'dev'],
-    ['ucet',       'Účet',      'i-user',     () => ucet()],
-    // Nastavení uložené na serveru a stažené na jiném zařízení (synchronizace.js).
-    ['synchronizace', 'Synchronizace', 'i-refresh', () => global.HubSynchronizace.sekce(io)],
-    // Firmy, lidé a přístupy ke klientům (gateway/firmy.py) — jen na bráně.
-    // `tym` = jen na bráně a ne pro účet z veřejné registrace (do firem a k botovi nepatří).
-    ['firmy',      'Firmy',     'i-folder',   () => firmy(), 'tym'],
-    // WhatsApp firmy: číslo bota, skupiny, blokace a ověření vlastního čísla (gateway/wa_provoz.py).
-    ['whatsapp',   'WhatsApp',  'i-bell',     () => whatsapp(), 'tym'],
-    ['hlas',       'Hlas',      'i-mic',      () => hlas()],
-    // Export a import nastavení, skillů, napojení a konverzací do jednoho zipu (zaloha.py).
-    ['zaloha',     'Záloha a přenos', 'i-save', () => zaloha()],
-    // Upozornění z chatů: hotovo, otázka, chyba — v aplikaci i systémová (upozorneni.js).
-    ['upozorneni', 'Oznámení',  'i-bell',     () => upozorneni()],
-    // O mně a jak mi odpovídat, věta a rychlé zprávy na úvodu (prizpusobit.js).
-    ['osobni',     'Osobní',    'i-star',     () => global.HubPrizpusobit.sekce(io)],
-    // Naplánované úlohy jsou teď plány vlastních agentů (postavy.js) — tady jen cesta tam.
-    ['naplanovane','Agenti a plány', 'i-clock', () => agentiOdkaz()],
-    // Co je v panelu vlevo a vedle tabů: Nový chat, Obsidian, Projekty (Klienti),
-    // terminál — jedna sekce, každá věc jen jednou (dřív zvlášť i záložka Taby).
-    ['panel',      'Panel a lišta', 'i-menu', () => panelAPole()],
-    // Všechno, čím se Claude rozšiřuje — služby, pluginy, skilly, MCP, pluginy appky.
-    ['rozsireni',  'Napojení a pluginy', 'i-hub', () => rozsireni()],
-    // Místo na disku serveru a oznámení lidem (gateway/uloziste.py, oznameni.py; uloziste.js).
-    ['uloziste',   'Úložiště',  'i-disk',     () => HubUloziste.uloziste({...io, zavrit: close}), 'server'],
-    ['oznameni',   'Oznámení lidem', 'i-bell', () => HubUloziste.oznameni(io), 'admin'],
-    // Co počítač potřebuje (Git, Claude Code, Node…) a doinstalování (vybava.js).
-    ['pocitac',    'Počítač',   'i-disk',     () => global.HubVybava.sekce({...io, state}), 'pc'],
-    // Aplikace do počítače, rozšíření do prohlížeče a telefon (stazeni.js) — pro všechny.
-    ['stazeni',    'Stažení',   'i-download', () => stazeni()],
-    // Úvodní průvodce a prohlídka Aladina znovu (onboarding.js, prohlidka.js).
-    ['pruvodce',   'Průvodce a prohlídka', 'i-bulb', () => pruvodce()],
-    ['aktualizace','Aktualizace', 'i-up',     () => aktualizace()],
-    ['logy',       'Logy',      'i-status',   () => logy(), 'dev'],
-    ['ostatni',    'Ostatní',   'i-gear',     () => ostatni()],
-  ];
-
-  function agentiOdkaz() {
-    const box = document.createElement('div');
-    box.className = 'set-sec';
-    const t = document.createElement('div');
-    t.className = 'set-title';
-    t.textContent = 'Agenti a plány';
-    const n = document.createElement('div');
-    n.className = 'set-note';
-    n.textContent = 'Naplánované úlohy se staly agenty: každá úloha je plán svého agenta, který má i pokyny, styl, paměť ' +
-      'a libovolně chatů. Najdeš je v panelu vlevo pod „Agenti“.';
-    const b = document.createElement('button');
-    b.className = 'btn primary';
-    b.type = 'button';
-    b.textContent = 'Otevřít Agenty';
-    b.onclick = () => { close(); if (global.hubAgenti) global.hubAgenti(); };
-    box.append(t, n, b);
-    return box;
+  // Jména sekcí z verzí do 2.202 — odkazují na ně tipy, průvodce i starší kód.
+  const STARE = {prehled: 'ucet', napojeni: 'rozsireni', pluginy: 'rozsireni', taby: 'vzhled', panel: 'vzhled',
+                 projekty: 'pocitac', pamet: 'osobni', synchronizace: 'data', zaloha: 'data/zaloha',
+                 naplanovane: 'agenti', stazeni: 'aladin/stazeni', pruvodce: 'aladin/napoveda',
+                 aktualizace: 'aladin', logy: 'aladin/logy', ostatni: 'aladin'};
+  function jdiNa(cesta) {
+    const [a, b] = String(STARE[cesta] || cesta || '').split('/');
+    if (!SECTIONS.some(([id]) => id === a)) return false;
+    active = a;
+    pod = b && PODSTRANKY[a + '/' + b] ? b : '';
+    return true;
   }
 
-  let navHledat = '';
-  // Skupiny v panelu vlevo (pořadí sekcí zůstává, mění se jen nadpisy).
-  const SKUPINY = {prehled: 'Předvolby', vzhled: 'Předvolby', projekty: 'Předvolby', agenti: 'Předvolby', pamet: 'Předvolby',
-                   ucet: 'Předvolby', synchronizace: 'Předvolby', firmy: 'Předvolby', whatsapp: 'Předvolby', hlas: 'Předvolby', upozorneni: 'Předvolby', osobni: 'Přizpůsobit', naplanovane: 'Přizpůsobit',
-                   panel: 'Přizpůsobit', rozsireni: 'Přizpůsobit', uloziste: 'Platforma', oznameni: 'Platforma', pocitac: 'Platforma', stazeni: 'Platforma', pruvodce: 'Platforma',
-                   aktualizace: 'Platforma', logy: 'Platforma', ostatni: 'Platforma'};
-
-  /* Klíčová slova sekcí: hledání v Nastavení najde i volby uvnitř, ne jen názvy
-     sekcí („Google“, „heslo“, „zhustit“…). Porovnává se bez diakritiky. */
-  const KLICE = {
-    prehled: 'přehled stav co funguje chybí souhrn rychlé volby',
-    vzhled: 'motiv tmavý světlý barva zvýraznění akcent písmo velikost zhustit hustota přiblížení téma jas jazyk telefon počítač mobil stejný vzhled',
-    synchronizace: 'synchronizace synchronizovat server cloud úložiště nastavení stáhnout nahrát sloučit nový počítač historie obnovit zařízení',
-    projekty: 'složky projekty cesta git skenování archiv štítky',
-    agenti: 'agent claude codex gemini model výchozí effort úsilí oprávnění bypass režim',
-    pamet: 'paměť obsidian poznámky brain vault',
-    ucet: 'účet přihlášení heslo e-mail odhlásit google brána server 2fa token předplatné',
-    firmy: 'firma firemní tým obsidian sdílené prostor',
-    stazeni: 'stáhnout stažení aplikace appka instalace windows mac linux android iphone telefon rozšíření prohlížeč chrome edge firefox opera',
-    pruvodce: 'průvodce prohlídka tutoriál nápověda návod začátek úvod jak na to',
-    whatsapp: 'whatsapp zprávy telefon číslo qr',
-    hlas: 'hlas diktování mikrofon elevenlabs předčítání řeč klíč',
-    upozorneni: 'upozornění notifikace zvuk oznámení',
-    osobni: 'osobní o mně pokyny instrukce system prompt tykat vykat tykání oslovení délka stručně podrobně jazyk odpovědí přání úvod věta pozdrav rychlé zprávy šablony export import přizpůsobit',
-    naplanovane: 'agenti agent plánované úlohy plán cron čas opakování každý den hodinu pokyny gpt bot',
-    panel: 'panel tlačítka launcher spouštěč pravý',
-    rozsireni: 'rozšíření napojení mcp pluginy služby plugin odinstalovat katalog objevit',
-    uloziste: 'úložiště disk záloha data smazat velikost',
-    oznameni: 'oznámení zprávy novinky',
-    pocitac: 'počítač git node výbava přístup claude ze serveru nástroje instalace',
-    aktualizace: 'aktualizace verze update vydání',
-    logy: 'logy chyby ladění log',
-    ostatni: 'ostatní pokročilé vývojářský režim průvodce spustit reset neuspávat spánek',
+  // [id, název, ikona, obsah, komu, skupina]. Komu: `server` = jen v prostoru
+  // na serveru, `admin` = jeho správce, `tym` = v prostoru, ale ne pro účet
+  // z veřejné registrace (do firem a k botovi nepatří).
+  const SECTIONS = [
+    ['ucet',       'Účet',                'i-user',   () => ucet(), '', ''],
+    ['vzhled',     'Vzhled',              'i-sun',    () => vzhled(), '', ''],
+    ['chat',       'Chat',                'i-compose',   () => chat(), '', ''],
+    ['osobni',     'Odpovědi a paměť',    'i-star',   () => osobni(), '', ''],
+    ['hlas',       'Hlas',                'i-mic',    () => hlas(), '', ''],
+    ['upozorneni', 'Oznámení',            'i-bell',   () => upozorneni(), '', ''],
+    ['agenti',     'AI modely',           'i-agent',   () => agenti(), '', 'Co Aladin umí'],
+    ['rozsireni',  'Napojení a pluginy',  'i-hub',    () => napojeniStranka(), '', 'Co Aladin umí'],
+    ['pocitac',    'Počítač',             'i-laptop', () => pocitac(), '', 'Zařízení a data'],
+    ['data',       'Data a synchronizace', 'i-refresh', () => data(), '', 'Zařízení a data'],
+    ['uloziste',   'Úložiště',            'i-disk',   () => HubUloziste.uloziste({...io, zavrit: close}), 'server', 'Zařízení a data'],
+    ['aladin',     'O Aladinovi',         'i-bulb',   () => oAladinovi(), '', 'Zařízení a data'],
+    ['firmy',      'Firmy',               'i-folder', () => firmy(), 'tym', 'Firma a server'],
+    ['whatsapp',   'WhatsApp bot',        'i-phone',  () => whatsapp(), 'tym', 'Firma a server'],
+    ['clenove',    'Členové',             'i-user',   () => ucet('clenove'), 'admin', 'Firma a server'],
+    ['posta',      'E-mail serveru',      'i-mail',   () => ucet('posta'), 'admin', 'Firma a server'],
+    ['weby',       'Weby lidí',           'i-globe',  () => ucet('weby'), 'admin', 'Firma a server'],
+    ['oznameni',   'Zprávy lidem',        'i-bell',   () => HubUloziste.oznameni(io), 'admin', 'Firma a server'],
+  ];
+  const PODSTRANKY = {
+    'vzhled/tabule': () => tabule(),
+    'vzhled/menu': () => menuAplikace(),
+    'pocitac/programy': () => global.HubVybava.sekce({...io, state}),
+    'data/zaloha': () => zaloha(),
+    'aladin/stazeni': () => stazeni(),
+    'aladin/napoveda': () => pruvodce(),
+    'aladin/chyby': () => verxee(),
+    'aladin/logy': () => logy(),
   };
+
+  /* Co jde v Nastavení najít: [název řádku, cesta, další slova, komu].
+     Název musí sedět s řádkem na stránce — hledání na něj skočí. Komu:
+     `pc` jen na počítači, `server` jen v prostoru, `dev` ve vývojářském režimu. */
+  const VOLBY = [
+    ['Profilovka', 'ucet', 'fotka obrázek avatar'],
+    ['Jméno', 'ucet', 'přezdívka pozdrav', 'pc'],
+    ['Předplatné Claude', 'ucet', 'max pro přepnout účet přihlásit claude.ai limit'],
+    ['Servery', 'ucet', 'přihlášení heslo brána prostor odhlásit', 'pc'],
+    ['Zabezpečení', 'ucet', 'heslo 2fa dvoufázové ověření passkey kód', 'server'],
+    ['Přístup', 'ucet', 'pozvat kolega sdílet prostor', 'server'],
+    ['Motiv', 'vzhled', 'téma skin barvy kontejnery'],
+    ['Režim', 'vzhled', 'tmavý světlý dark light noční'],
+    ['Barva zvýraznění', 'vzhled', 'akcent'],
+    ['Písmo odpovědí', 'vzhled', 'font patkové'],
+    ['Velikost textu', 'vzhled', 'větší menší písmo'],
+    ['Šířka konverzace', 'vzhled', 'široká úzká'],
+    ['Přiblížení', 'vzhled', 'zoom zvětšit procenta'],
+    ['Rozložení okna', 'vzhled', 'přesunout bloky kontejnery sloupce lišta velikost'],
+    ['Panel vpravo', 'vzhled', 'průběh rychlé akce stopky sekce'],
+    ['Projekty v panelu vlevo', 'vzhled', 'klienti menu'],
+    ['Animace', 'vzhled', 'pohyb skřítci'],
+    ['Úsporný režim', 'vzhled', 'pomalý slabý počítač výkon'],
+    ['Tabule', 'vzhled/tabule', 'kreslení barvy'],
+    ['Věta pod pozdravem', 'chat', 'úvod úvodní obrazovka'],
+    ['Rychlé zprávy', 'chat', 'šablony tlačítka úvod'],
+    ['Diktování', 'chat', 'mikrofon tlačítko'],
+    ['Ukazatel kontextu', 'chat', 'kolik zabírá'],
+    ['Stavový řádek', 'chat', 'větev cena čas model'],
+    ['Zhustit dlouhý chat', 'chat', 'compact kontext automatické zhuštění'],
+    ['Uspat nečinný chat', 'chat', 'paměť ram'],
+    ['Režim bez ptaní', 'chat', 'bypass oprávnění povolení', 'dev'],
+    ['O mně', 'osobni', 'instrukce pokyny kdo jsem system prompt'],
+    ['Oslovení', 'osobni', 'tykat vykat'],
+    ['Délka odpovědí', 'osobni', 'stručně podrobně'],
+    ['Jazyk odpovědí', 'osobni', 'česky anglicky'],
+    ['Ukládat do paměti samo', 'osobni', 'obsidian poznámky vzpomínky'],
+    ['Složka s pamětí', 'osobni', 'obsidian vault přesunout git záloha', 'dev'],
+    ['Číst nové odpovědi nahlas', 'hlas', 'předčítání elevenlabs hlas'],
+    ['Systémová oznámení', 'upozorneni', 'push notifikace'],
+    ['Zvuk', 'upozorneni', 'pípnout tón ztlumit'],
+    ['Nové chaty', 'agenti', 'gemini claude výchozí agent codex'],
+    ['Pomocníci Clauda', 'agenti', 'spolupráce modelů gemini jev codex ollama'],
+    ['Napojení ze serveru', 'rozsireni', 'todoist github ecomail mcp', 'pc'],
+    ['Spouštět napojení až při použití', 'rozsireni', 'mcp paměť ram', 'pc'],
+    ['Google, GitHub a další služby', 'rozsireni', 'mcp účet gmail kalendář disk napojit skilly pluginy market'],
+    ['Nechat běžet na pozadí', 'pocitac', 'zavřít okno', 'pc'],
+    ['Ikonka v liště', 'pocitac', 'tray', 'pc'],
+    ['Aladin na ploše', 'pocitac', 'maskot džin', 'pc'],
+    ['Nenechat počítač usnout', 'pocitac', 'spánek víko neuspávat', 'pc'],
+    ['Hlídat baterii', 'pocitac', 'baterie nabíječka slabá', 'pc'],
+    ['Složky s projekty', 'pocitac', 'cesta přidat', 'pc'],
+    ['Programy v počítači', 'pocitac/programy', 'git node claude code instalace chybí', 'pc'],
+    ['Claude ze serveru na tomhle počítači', 'pocitac', 'přístup soubory souhlas', 'pc'],
+    ['Ukončit Aladina', 'pocitac', 'vypnout zavřít appku', 'pc'],
+    ['Synchronizace', 'data', 'nastavení přes server telefon'],
+    ['Chaty na serveru', 'data', 'kopírovat zrcadlo telefon', 'pc'],
+    ['Záloha a přenos', 'data/zaloha', 'export import zip nový počítač'],
+    ['Verze a aktualizace', 'aladin', 'update nová verze'],
+    ['Aplikace ke stažení', 'aladin/stazeni', 'windows mac linux android iphone telefon rozšíření chrome'],
+    ['Nápověda a tipy', 'aladin/napoveda', 'průvodce prohlídka návod rozbor'],
+    ['Vývojářský režim', 'aladin', 'pokročilé terminál git'],
+    ['Hlášení chyb', 'aladin/chyby', 'pendulum návrh ticket klíč', 'dev'],
+    ['Logy', 'aladin/logy', 'chyby ladění', 'dev'],
+  ];
+
+  let navHledat = '';
   const bezDiak = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
   function el(tag, cls, text) {
@@ -146,26 +158,89 @@
   }
 
   function stazeni() {
-    const box = section('Stažení', 'Aladin i mimo tuhle stránku: v počítači, vedle každé stránky v prohlížeči a v telefonu.');
+    const box = section('Aplikace ke stažení', 'Do počítače, do telefonu a vedle každé stránky v prohlížeči.');
     box.appendChild(global.HubStazeni.panel({state, toast: io.toast}));
     return box;
   }
 
   function pruvodce() {
-    const box = section('Průvodce a prohlídka', 'Projdi si znovu úvodní nastavení, nebo krátkou prohlídku toho, co kde je.');
-    const row = el('div', 'set-row');
-    const tour = el('button', 'btn primary', 'Prohlídka Aladina');
-    tour.type = 'button';
-    tour.onclick = () => { close(); setTimeout(() => global.HubProhlidka && global.HubProhlidka.start(), 150); };
-    const wiz = el('button', 'btn ghost', 'Úvodní nastavení');
-    wiz.type = 'button';
-    wiz.onclick = () => { close(); global.HubOnboarding.open({...io, state, prostor: !!(state.config && state.config.gateway_user)}); };
-    row.append(tour, wiz);
-    box.appendChild(row);
+    const box = section('Nápověda a tipy');
+    const spust = (akce) => { const b = el('button', 'btn ghost', 'Spustit'); b.type = 'button'; b.onclick = akce; return b; };
+    box.appendChild(skupina('', [
+      radek('Prohlídka Aladina', 'Krátce ukáže, co kde je.', spust(() => { close(); setTimeout(() => global.HubProhlidka && global.HubProhlidka.start(), 150); })),
+      radek('Úvodní nastavení', 'Průvodce, kterým jsi začínal.', spust(() => { close(); global.HubOnboarding.open({...io, state, prostor: naServeru()}); })),
+    ]));
     // Tipy pro tebe a rozbor používání (tipy.js, hub/tipy.py).
     if (global.HubTipy) box.appendChild(global.HubTipy.sekce({zavrit: close}));
     return box;
   }
+
+  /* ── stavební díly stránek ─────────────────────────────────────────────── */
+
+  /* Karta s řádky; nadpis a věta jsou nad ní. Prázdné (null) řádky se vynechají. */
+  function skupina(nadpis, radky, pozn) {
+    const sk = el('div', 'ns-sk');
+    if (nadpis) sk.appendChild(el('div', 'ns-nadpis', nadpis));
+    if (pozn) sk.appendChild(el('div', 'ns-pozn', pozn));
+    const karta = el('div', 'ns-karta');
+    for (const r of radky) if (r) karta.appendChild(r);
+    if (!karta.childElementCount) sk.hidden = true;
+    sk.appendChild(karta);
+    return sk;
+  }
+  /* Hotový blok odjinud (nadpis + obsah) jako karta: nadpis se vytáhne nad ni. */
+  function blok(uzel, nadpis) {
+    const t = uzel.querySelector('.set-title');
+    if (t) t.remove();
+    uzel.classList.add('ns-blok');
+    return skupina(nadpis || (t && t.textContent) || '', [uzel]);
+  }
+  function vypinac(zapnuto, zmena, popisek) {
+    const c = el('input', 'ns-sw');
+    c.type = 'checkbox';
+    c.setAttribute('role', 'switch');
+    if (popisek) c.setAttribute('aria-label', popisek);
+    c.checked = !!zapnuto;
+    c.onchange = () => zmena(c.checked, c);
+    return c;
+  }
+  /* Řádek s vypínačem — klik kamkoli do řádku přepíná. */
+  function prep(nazev, popis, zapnuto, zmena) {
+    const r = el('label', 'set-row');
+    const l = el('div', 'set-row-text');
+    l.appendChild(el('div', 'set-row-name', nazev));
+    if (popis) l.appendChild(el('div', 'set-row-desc', popis));
+    r.append(l, vypinac(zapnuto, zmena));
+    return r;
+  }
+  /* Řádek vedoucí do podstránky (nebo kamkoli přes `akce`). */
+  function odkaz(nazev, popis, kam, hodnota) {
+    const r = el('button', 'set-row ns-odkaz');
+    r.type = 'button';
+    const l = el('span', 'set-row-text');
+    l.appendChild(el('span', 'set-row-name', nazev));
+    if (popis) l.appendChild(el('span', 'set-row-desc', popis));
+    const v = el('span', 'ns-hodnota', hodnota || '');
+    r.append(l, v);
+    r.insertAdjacentHTML('beforeend', '<svg class="ico ns-sipka"><use href="#i-back"/></svg>');
+    r.onclick = typeof kam === 'function' ? kam : () => { jdiNa(kam); render(); nahoru(); };
+    r.hodnota = v;
+    return r;
+  }
+  const nahoru = () => { const p = root && root.querySelector('.set-panel'); if (p) p.scrollTop = 0; };
+  /* Uloží bez překreslení stránky (vypínač nepřijde o zaměření). */
+  async function ulozTise(updates) {
+    if (state.config) Object.assign(state.config, updates);
+    try {
+      await io.api('config', updates);
+      await io.refreshState();
+      state = await io.api('state');
+    } catch (err) {
+      io.toast('Nepovedlo se uložit: ' + (err && err.message || 'hub neodpovídá, zkus to za chvíli.'));
+      if (root) render();
+    }
+  }
+  const naServeru = () => !!(state && state.config && state.config.gateway_user);
 
   function section(title, note) {
     const box = el('div', 'set-sec');
@@ -174,80 +249,45 @@
     return box;
   }
 
-  /* Přehled stavu: jedna karta na věc (Claude, Počítač, Oznámení, Hlas,
-   * Aktualizace) s ✓ / „chybí“ a tlačítkem do příslušné sekce. Každá karta
-   * se doplní sama, jak dorazí odpověď — pomalý zdroj ostatní nebrzdí. */
-  function prehled() {
-    const box = section('Přehled', 'Co v Aladinovi funguje a co ještě chybí.');
-    const mriz = el('div', 'prh-grid');
-    box.appendChild(mriz);
-    const karta = (nazev, sekce, tlacitko) => {
-      const k = el('div', 'prh-card');
-      const hlava = el('div', 'prh-head');
-      const tecka = el('span', 'prh-dot', '…');
-      hlava.appendChild(tecka);
-      hlava.appendChild(el('span', 'prh-name', nazev));
-      k.appendChild(hlava);
-      const text = el('div', 'set-dim', 'Zjišťuji…');
-      k.appendChild(text);
-      if (sekce) {
-        const b = el('button', 'btn ghost', tlacitko || 'Otevřít');
-        b.onclick = () => { active = sekce; render(); };
-        k.appendChild(b);
-      }
-      mriz.appendChild(k);
-      return (ok, popis) => {
-        tecka.textContent = ok === true ? '✓' : ok === false ? '!' : '–';
-        tecka.className = 'prh-dot ' + (ok === true ? 'ok' : ok === false ? 'warn' : 'off');
-        text.textContent = popis;
-      };
-    };
-
-    const claude = karta('Claude', 'ucet', 'Účet');
-    io.api('claude-ucet').then(({account: a}) => {
-      if (a && a.email) claude(true, a.email + ' · ' + (a.plan || 'předplatné neznámé'));
-      else claude(false, 'Aladin není přihlášený ke Claudovi — bez toho nepracuje.');
-    }).catch(() => claude(false, 'Účet se nepodařilo zjistit.'));
-
-    const pc = karta('Počítač', 'pocitac', 'Počítač');
-    io.api('pocitac').then((p) => {
-      if (p.state === 'online') pc(true, 'Připojený k ' + (p.server || 'serveru') + ' jako ' + (p.name || 'počítač') + '.');
-      else if (p.access === 'off' || !p.server) pc(null, 'Není propojený se serverem.');
-      else pc(false, p.note || 'Spojení se serverem se nedaří.');
-    }).catch(() => pc(null, 'Stav počítače není k dispozici.'));
-
-    const oz = karta('Oznámení', 'upozorneni', 'Oznámení');
+  /* Co chce pozornost: tečka u stránky v menu. Každý zdroj se doplní sám,
+     pomalý ostatní nebrzdí. Dřív na to byla zvláštní stránka Přehled. */
+  function zjistiVarovani() {
+    varovani = {};
+    const dej = (kde, text) => { if (root) { varovani[kde] = text; tecky(); } };
+    io.api('claude-ucet').then(({account: a}) => { if (!a || !a.email) dej('ucet', 'Aladin není přihlášený ke Claudovi'); }).catch(() => {});
+    if (!naServeru()) {
+      io.api('pocitac').then((p) => {
+        if (p.server && p.access !== 'off' && p.state !== 'online') dej('pocitac', p.note || 'Spojení se serverem se nedaří');
+      }).catch(() => {});
+      io.api('update-status').then((st) => {
+        if (st.result && st.result.ok === false) dej('aladin', st.result.detail || 'Poslední aktualizace se nepovedla');
+      }).catch(() => {});
+    }
     const U = global.HubUpozorneni;
-    if (!U) oz(null, 'Obnov stránku.');
-    else if (!U.umiSystem()) oz(null, 'Tohle zařízení umí jen oznámení v aplikaci.');
-    else if (U.povoleni() === 'granted') oz(true, 'Systémová oznámení jsou povolená.');
-    else if (U.povoleni() === 'denied') oz(false, 'Systémová oznámení jsou zakázaná v prohlížeči.');
-    else oz(false, 'Systémová oznámení ještě nejsou povolená.');
-
-    const hl = karta('Hlas', 'hlas', 'Hlas');
+    if (U && U.umiSystem() && U.nastaveni().system && U.povoleni() !== 'granted') dej('upozorneni', 'Systémová oznámení nejsou povolená');
     io.api('hlas-eleven').then((n) => {
-      if (n.ok === false && !n.connected) hl(null, 'ElevenLabs není napojený — diktování a předčítání zdarma nejsou zapnuté.');
-      else if (n.ok === false) hl(false, n.error || 'ElevenLabs neodpovídá.');
-      else hl(n.active ? true : null, n.active ? 'Hlas ' + (n.voice_name || '') + ' je zapnutý.' : 'Napojeno, ale hlas není vybraný.');
-    }).catch(() => hl(null, 'Stav hlasu není k dispozici.'));
-
-    const ak = karta('Aktualizace', 'aktualizace', 'Aktualizace');
-    ak(true, 'Verze ' + (state.version && state.version.version || '?'));
-    io.api('update-status').then((st) => {
-      const r = st.result || {};
-      if (st.running) ak(null, 'Právě se aktualizuje… ' + (st.step || ''));
-      else if (r.ok === false) ak(false, r.detail || 'Poslední aktualizace se nepovedla.');
+      if (n.ok === false && n.connected) dej('hlas', n.error || 'ElevenLabs neodpovídá');
     }).catch(() => {});
-    return box;
+  }
+  function tecky() {
+    for (const b of root.querySelectorAll('.set-tab')) {
+      const t = varovani[b.dataset.id];
+      b.classList.toggle('ns-varuje', !!t);
+      if (t) b.title = t; else b.removeAttribute('title');
+    }
   }
 
   async function open(opts) {
     io = opts;
     state = opts.state;
-    if (opts.tab === 'napojeni' || opts.tab === 'pluginy') opts.tab = 'rozsireni';
-    if (opts.tab === 'taby') opts.tab = 'panel';          // Tlačítka nových tabů jsou v Panelu a liště
-    // Otevřeno rovnou na sekci (Stažení z menu…): na úzkém okně hned ta sekce, ne seznam.
-    if (opts.tab && SECTIONS.some(([id]) => id === opts.tab)) { active = opts.tab; mobCtenar = true; }
+    navHledat = '';
+    skoc = '';
+    pod = '';
+    let posledni = '';
+    try { posledni = localStorage.getItem('hub-set-tab') || ''; } catch (_) { /* soukromé okno */ }
+    // Otevřeno rovnou na stránku (Stažení z menu…): na úzkém okně hned ta stránka, ne seznam.
+    if (opts.tab && jdiNa(opts.tab)) mobCtenar = true;
+    else jdiNa(posledni);
     root = el('div', 'onb set-modal okno-velke');
     root.innerHTML = `
       <div class="onb-box">
@@ -264,11 +304,6 @@
           <nav class="set-nav"></nav>
           <div class="set-panel"></div>
         </div>
-        <div class="onb-foot">
-          <button class="btn ghost set-wizard">Spustit průvodce znovu</button>
-          <span class="spacer"></span>
-          <button class="btn primary set-close">Zavřít</button>
-        </div>
       </div>`;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '17 25 1220 1220');
@@ -279,13 +314,8 @@
     svg.appendChild(use);
     root.querySelector('.onb-mark').appendChild(svg);
     root.querySelector('.onb-sub').textContent = 'Verze ' + state.version.version;
-    root.querySelector('.set-close').onclick = close;
     root.querySelector('.set-x').onclick = close;
     document.addEventListener('keydown', naEsc);
-    root.querySelector('.set-wizard').onclick = () => {
-      close();
-      io.openWizard();
-    };
     // Zavřít jen klikem, který na pozadí i začal: výběr textu tažením ven
     // z okna končí puštěním tlačítka na pozadí a prohlížeč to hlásí jako klik.
     let downOutside = false;
@@ -293,6 +323,7 @@
     root.addEventListener('click', (ev) => { if (ev.target === root && downOutside) close(); });
     document.body.appendChild(root);
     render();
+    zjistiVarovani();
   }
 
   /* Sekce, které se teď mají ukazovat.
@@ -300,12 +331,10 @@
    * Filtruje se až při kreslení, ne jednou při načtení: režim se přepíná
    * v nastavení samotném a panel se musí překreslit hned, ne po restartu. */
   function visibleSections() {
-    const dev = advanced();
     const u = (state && state.config && state.config.gateway_user) || null;
-    const admin = !!(u && u.role === 'admin');
-    return SECTIONS.filter(([, , , , flag]) => (flag !== 'dev' || dev) && (flag !== 'admin' || admin)
-                                              && (flag !== 'server' || !!u) && (flag !== 'pc' || !u)
-                                              && (flag !== 'tym' || (!!u && !u.verejny)));
+    const admin = !!(u && u.role === 'admin') && !state.guest;
+    return SECTIONS.filter(([, , , , komu]) => !komu || (komu === 'server' && !!u) || (komu === 'admin' && admin)
+                                               || (komu === 'tym' && !!u && !u.verejny));
   }
 
   // Pro pokročilé (config.dev_mode) — jinak jednoduchý režim bez techniky.
@@ -315,65 +344,128 @@
     const nav = root.querySelector('.set-nav');
     const panel = root.querySelector('.set-panel');
     const shown = visibleSections();
-    // Vypnutím režimu může zmizet sekce, ve které uživatel zrovna stojí.
-    if (!shown.some(([id]) => id === active)) active = shown[0][0];
+    if (!shown.some(([id]) => id === active)) { active = shown[0][0]; pod = ''; }
 
-    nav.textContent = '';
-    // Hledání v sekcích a skupiny s nadpisy jako v Nastavení na claude.ai.
-    const hledej = el('input', 'set-search');
-    hledej.type = 'search';
-    hledej.placeholder = 'Hledat';
-    hledej.value = navHledat;
-    bezDoplnovani(hledej);
-    // Chrome bere pole mimo <form> jako jeden formulář s heslem ze sekce Účet,
-    // hledání pak považuje za přihlašovací jméno a cpe do něj e-mail.
-    // Vlastní formulář ho od přihlášení oddělí.
-    const hledejForm = el('form', 'set-search-form');
-    hledejForm.setAttribute('autocomplete', 'off');
-    hledejForm.setAttribute('role', 'search');
-    hledejForm.onsubmit = (ev) => ev.preventDefault();
-    hledejForm.appendChild(hledej);
-    nav.appendChild(hledejForm);
-    const needle = navHledat.trim().toLowerCase();
-    let skupina = '';
-    for (const [id, label, ico] of shown) {
-      if (needle && !bezDiak(label).includes(bezDiak(needle))
-          && !bezDiak(KLICE[id] || '').includes(bezDiak(needle))) continue;
-      const g = SKUPINY[id] || 'Předvolby';
-      if (!needle && g !== skupina) { nav.appendChild(el('div', 'set-group', g)); skupina = g; }
-      const b = el('button', 'set-tab' + (id === active ? ' on' : ''));
-      b.innerHTML = '<svg class="ico"><use href="#' + ico + '"/></svg><span></span>';
-      b.querySelector('span').textContent = label;
-      b.onclick = () => {
-        active = id;
-        mobCtenar = true;
-        localStorage.setItem('hub-set-tab', id);
-        render();
-        panel.scrollTop = 0;
+    // Hledací pole zůstává (nepřijde o kurzor), překresluje se jen seznam pod ním.
+    if (!nav.querySelector('.set-search')) {
+      const hledej = el('input', 'set-search');
+      hledej.type = 'search';
+      hledej.placeholder = 'Hledat v nastavení';
+      hledej.setAttribute('aria-label', 'Hledat v nastavení');
+      bezDoplnovani(hledej);
+      // Chrome bere pole mimo <form> jako jeden formulář s heslem ze stránky Účet
+      // a cpe do něj e-mail. Vlastní formulář ho od přihlášení oddělí.
+      const hledejForm = el('form', 'set-search-form');
+      hledejForm.setAttribute('autocomplete', 'off');
+      hledejForm.setAttribute('role', 'search');
+      hledejForm.onsubmit = (ev) => {
+        ev.preventDefault();
+        const prvni = nav.querySelector('.ns-nalez, .set-tab');
+        if (navHledat.trim() && prvni) prvni.click();
       };
-      nav.appendChild(b);
+      hledejForm.appendChild(hledej);
+      nav.append(hledejForm, el('div', 'ns-seznam'));
+      hledej.oninput = () => {
+        // Firefox: Escape closes settings first (root = null), then clears the
+        // type=search field and fires `input` on the detached field.
+        if (!root) return;
+        navHledat = hledej.value;
+        menu(shown);
+      };
     }
-    hledej.oninput = () => {
-      // Firefox: Escape closes settings first (root = null), then clears the
-      // type=search field and fires `input` on the detached field.
-      if (!root) return;
-      navHledat = hledej.value;
-      const pos = hledej.selectionStart;
-      render();
-      const n = root.querySelector('.set-search');
-      if (n) { n.focus(); n.setSelectionRange(pos, pos); }
-    };
+    menu(shown);
 
+    const drzi = panel.dataset.cesta === active + '/' + pod ? panel.scrollTop : 0;
+    panel.dataset.cesta = active + '/' + pod;
     panel.textContent = '';
     root.classList.toggle('set-reading', mobCtenar);
+    root.classList.toggle('ns-pod', !!pod);
+    const stranka = shown.find(([id]) => id === active);
     const zpet = el('button', 'set-back');
     zpet.type = 'button';
     zpet.innerHTML = '<svg class="ico"><use href="#i-back"/></svg><span></span>';
-    zpet.querySelector('span').textContent = 'Nastavení';
-    zpet.onclick = () => { mobCtenar = false; render(); };
-    panel.appendChild(zpet);
-    const build = (shown.find(([id]) => id === active) || shown[0])[3];
-    panel.appendChild(build());
+    zpet.querySelector('span').textContent = pod ? stranka[1] : 'Nastavení';
+    zpet.onclick = () => {
+      if (pod) pod = ''; else mobCtenar = false;
+      render();
+      nahoru();
+    };
+    const obal = el('div', 'ns-stranka ns-' + active);
+    obal.append(zpet, pod ? PODSTRANKY[active + '/' + pod]() : stranka[3]());
+    const nadpis = obal.querySelector('.set-title');
+    if (nadpis) nadpis.classList.add('ns-h1');
+    panel.appendChild(obal);
+    panel.scrollTop = drzi;
+    if (skoc) doskoc(panel, skoc);
+    skoc = '';
+  }
+
+  function otevriStranku(cesta, nazev) {
+    jdiNa(cesta);
+    mobCtenar = true;
+    skoc = nazev || '';
+    try { localStorage.setItem('hub-set-tab', active); } catch (_) { /* soukromé okno */ }
+    render();
+    if (!nazev) nahoru();
+  }
+
+  /* Seznam stránek, při hledání nálezy: nejdřív konkrétní volby, pak stránky. */
+  function menu(shown) {
+    const seznam = root.querySelector('.ns-seznam');
+    seznam.textContent = '';
+    const q = bezDiak(navHledat.trim());
+    if (q) {
+      const slova = q.split(/\s+/);
+      const sedi = (t) => { const b = bezDiak(t); return slova.every((w) => b.includes(w)); };
+      const smi = (komu) => (komu !== 'pc' || !naServeru()) && (komu !== 'server' || naServeru()) && (komu !== 'dev' || advanced());
+      const jmeno = (cesta) => (SECTIONS.find(([id]) => id === cesta.split('/')[0]) || [])[1];
+      const volby = VOLBY.filter(([n, , k, komu]) => smi(komu) && sedi(n + ' ' + k));
+      volby.sort((a, b) => sedi(b[0]) - sedi(a[0]));
+      for (const [n, cesta] of volby.slice(0, 12)) {
+        const b = el('button', 'ns-nalez');
+        b.type = 'button';
+        b.append(el('span', null, n), el('small', null, jmeno(cesta)));
+        b.onclick = () => otevriStranku(cesta, n);
+        seznam.appendChild(b);
+      }
+      const stranky = shown.filter(([, l]) => sedi(l));
+      for (const s of stranky) seznam.appendChild(tlacitkoStranky(s));
+      if (!volby.length && !stranky.length) seznam.appendChild(el('div', 'ns-nic', 'Nic takového tu není.'));
+      return;
+    }
+    let skupinaMenu = '';
+    for (const s of shown) {
+      if (s[5] !== skupinaMenu) { seznam.appendChild(el('div', 'set-group', s[5])); skupinaMenu = s[5]; }
+      seznam.appendChild(tlacitkoStranky(s));
+    }
+    tecky();
+  }
+  function tlacitkoStranky([id, label, ico]) {
+    const b = el('button', 'set-tab' + (id === active ? ' on' : ''));
+    b.type = 'button';
+    b.dataset.id = id;
+    if (id === active) b.setAttribute('aria-current', 'page');
+    b.innerHTML = '<svg class="ico"><use href="#' + (document.getElementById(ico) ? ico : 'i-gear') + '"/></svg><span></span>';
+    b.querySelector('span').textContent = label;
+    b.onclick = () => otevriStranku(id);
+    return b;
+  }
+  /* Skok na nalezenou volbu; bloky se doplňují až po odpovědi serveru, tak chvíli čeká. */
+  function doskoc(panel, nazev) {
+    let zbyva = 12;
+    const hledam = panel.dataset.cesta;
+    const zkus = () => {
+      if (!root || panel.dataset.cesta !== hledam) return;
+      const n = bezDiak(nazev);
+      const cil = [...panel.querySelectorAll('.set-row-name, .ns-nadpis, .prz-f-popis, .pf-text strong')]
+        .find((x) => bezDiak(x.textContent).startsWith(n));
+      if (!cil) { if (zbyva-- > 0) setTimeout(zkus, 200); return; }
+      const r = cil.closest('.set-row, .prz-f, .pf-nastaveni') || cil.closest('.ns-sk') || cil;
+      r.scrollIntoView({block: 'center'});
+      r.classList.add('ns-tady');
+      setTimeout(() => r.classList.remove('ns-tady'), 1800);
+    };
+    zkus();
   }
 
   /* WhatsApp firmy (gateway/whatsapp.py, wa_provoz.py): každý si ověří své číslo
@@ -900,90 +992,38 @@
     return box;
   }
 
-  /* Panel a lišta: co je v panelu vlevo pod Novým chatem a co vedle tabů —
-     jedna sekce, každá věc jeden řádek. Obsidian a Projekty (ve firmě Klienti)
-     si do panelu dá každý sám a odsud se otevřou i bez toho; terminál a
-     tlačítka vedle tabů jsou jen ve vývojářském režimu. Výchozí hodnoty panelu
-     drží hub.js (PANEL_VYCHOZI), tlačítek `newtab` (dřív záložka Taby). */
+  /* Panel vlevo: co v něm je. Co v něm není, otevře se odsud. Terminál
+     a tlačítka vedle tabů jsou jen ve vývojářském režimu. Výchozí hodnoty
+     drží hub.js (PANEL_VYCHOZI). */
   function panelVlevo() {
-    const box = section('Panel a lišta',
-      'Co vidíš v panelu vlevo a vedle tabů. Co tam není, otevřeš tady.');
-    const rows = el('div', 'set-rows');
     const cfg = (state && state.config) || {};
     const ulozeno = cfg.panel || {};
     const newtab = cfg.newtab || {};
     const vychozi = {projekty: false, obsidian: false, terminal: true};
     const nav = (id) => document.getElementById(id);
-    const zaskrt = (text, zapnuto, zmena) => {
-      const lbl = el('label', 'set-panel-v');
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = zapnuto;
-      cb.onchange = () => zmena(cb.checked);
-      lbl.append(cb, el('span', null, text));
-      return lbl;
-    };
-    // Tlačítko vedle tabů (newtab). `claude` je jméno klíče z verzí do 1.6 —
-    // ukládá se do obou, ať se starý a nový konfig nerozejdou.
-    const vedleTabu = (klic) => zaskrt('Vedle tabů',
-      klic === 'agent' ? (newtab.agent !== false && newtab.claude !== false) : newtab[klic] !== false,
-      (on) => save({newtab: klic === 'agent' ? {...newtab, agent: on, claude: on} : {...newtab, [klic]: on}}));
-    const polozka = (klic, nazev, popis, otevrit, tab) => {
+    const polozka = (klic, nazev, popis, otevrit) => {
+      const je = typeof ulozeno[klic] === 'boolean' ? ulozeno[klic] : vychozi[klic];
       const ovl = el('div', 'set-panel-ovl');
-      if (otevrit) {
-        const b = el('button', 'btn ghost', 'Otevřít');
-        b.type = 'button';
-        b.onclick = () => { close(); otevrit(); };
-        ovl.appendChild(b);
-      }
-      if (klic) {
-        ovl.appendChild(zaskrt('V panelu',
-          typeof ulozeno[klic] === 'boolean' ? ulozeno[klic] : vychozi[klic],
-          (on) => save({panel: {[klic]: on}})));
-      }
-      if (tab) ovl.appendChild(vedleTabu(tab));
-      rows.appendChild(radek(nazev, popis, ovl));
+      const b = el('button', 'btn ghost', 'Otevřít');
+      b.type = 'button';
+      b.hidden = je;
+      b.onclick = () => { close(); otevrit(); };
+      ovl.append(b, vypinac(je, (on) => { b.hidden = on; ulozTise({panel: {...((state.config || {}).panel || {}), [klic]: on}}); }, nazev));
+      return radek(nazev, popis, ovl);
     };
-    if (advanced()) {
-      const def = (state.agents || []).find((a) => a.id === state.default_agent);
-      polozka('', 'Nový chat', 'Tlačítko „+ Nový chat“ vedle tabů' + (def ? ' (' + def.label + ')' : '') +
-        '. V panelu je vždycky.', null, 'agent');
-    }
+    const vedleTabu = (klic, nazev) => prep(nazev, null,
+      klic === 'agent' ? (newtab.agent !== false && newtab.claude !== false) : newtab[klic] !== false,
+      // `claude` je jméno klíče z verzí do 1.6 — ukládá se do obou, ať se starý a nový konfig nerozejdou.
+      (on) => { const n = (state.config || {}).newtab || {}; ulozTise({newtab: klic === 'agent' ? {...n, agent: on, claude: on} : {...n, [klic]: on}}); });
     // Ve firmě se Projekty jmenují Klienti (hub.js, applyProstor).
     const projekty = ((nav('nav-projekty') || {}).textContent || '').trim() || 'Projekty';
-    polozka('projekty', projekty, projekty === 'Klienti'
-      ? 'Klienti firmy a jejich podkategorie, do kterých vidíš.'
-      : 'Složky s projekty a chaty v nich.', () => nav('nav-projekty').click());
-    if (state.memory && state.memory.enabled) {
-      polozka('obsidian', 'Obsidian', 'Poznámky — osobní, firemní a sdílené.',
-        () => nav('btn-brain').click());
-    }
-    if (advanced()) {
-      polozka('terminal', 'Terminál', 'Holý terminál bez Clauda. Jen ve vývojářském režimu.',
-        () => nav('nav-terminal').click(), 'shell');
-    }
-    box.appendChild(rows);
-    return box;
-  }
-
-  /* Panel vpravo: sekce, pořadí a vlastní rychlé akce — úprava je v okně
-     z pravy-panel.js (stejné jako tlačítko Upravit nahoře v panelu). */
-  function panelVpravo() {
-    const box = section('Panel vpravo',
-      'Průběh, Rychlé akce a Stopky: co v panelu vidíš, v jakém pořadí a tvoje vlastní akce.');
-    const P = global.HubPravyPanel;
-    if (!P) { box.hidden = true; return box; }
-    const rows = el('div', 'set-rows');
-    rows.appendChild(radek('Sekce a rychlé akce', P.shrnuti(), P.tlacitko()));
-    box.appendChild(rows);
-    return box;
-  }
-
-  /* Panel a lišta + pole na psaní v jedné záložce. */
-  function panelAPole() {
-    const box = el('div');
-    box.append(panelVlevo(), panelVpravo(), menuAplikace(), poleNaPsani());
-    return box;
+    return [
+      polozka('projekty', projekty + ' v panelu vlevo', null, () => nav('nav-projekty').click()),
+      state.memory && state.memory.enabled ? polozka('obsidian', 'Obsidian v panelu vlevo', null, () => nav('btn-brain').click()) : null,
+      advanced() ? polozka('terminal', 'Terminál v panelu vlevo', null, () => nav('nav-terminal').click()) : null,
+      advanced() ? vedleTabu('agent', 'Tlačítko Nový chat vedle tabů') : null,
+      advanced() ? vedleTabu('shell', 'Tlačítko Terminál vedle tabů') : null,
+    ];
   }
 
   /* Menu samostatné appky (Soubor, Úpravy, Zobrazení, Okno, Nápověda): lišta nahoře
@@ -993,14 +1033,8 @@
     const box = section('Menu aplikace',
       'Soubor, Úpravy, Zobrazení, Okno a Nápověda. Lišta nahoře je schovaná, všechno z ní otevřeš tady.');
     if (!M || !(M.menus || []).length) { box.hidden = true; return box; }
-    const lbl = el('label', 'set-panel-v');
-    const cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = M.zapnuto();
-    cb.onchange = () => M.nastav(cb.checked);
-    lbl.append(cb, el('span', null, 'Zobrazit'));
-    const rows = el('div', 'set-rows');
-    rows.appendChild(radek('Lišta nahoře', 'Menu v řádku úplně nahoře okna. Alt ji ukáže i když je vypnutá.', lbl));
+    box.appendChild(skupina('', [prep('Lišta nahoře', 'Menu v řádku úplně nahoře okna. Alt ji ukáže, i když je vypnutá.', M.zapnuto(), (on) => M.nastav(on))]));
+    const rows = el('div', 'ns-karta');
     for (const m of M.menus) {
       const ovl = el('div', 'set-panel-ovl');
       for (const p of m.polozky || []) {
@@ -1017,56 +1051,52 @@
     return box;
   }
 
-  /* Pole na psaní: co v něm je vidět a automatické zhuštění kontextu. Platí jen
-     na tomhle zařízení (HubPole v composer.js) a hned. */
-  function poleNaPsani() {
-    const box = section('Pole na psaní',
-      'Co je vidět pod polem, kam píšeš Claudovi. Skryté věci pořád fungují, jen nejsou na očích.');
-    const rows = el('div', 'set-rows');
+  /* ── Chat ──────────────────────────────────────────────────────────────── */
+  function chat() {
+    const box = section('Chat', 'Co vidíš na úvodu, u pole na psaní a co se s chatem děje samo.');
+    if (global.HubPrizpusobit) box.appendChild(global.HubPrizpusobit.sekce(io, 'uvod'));
     const P = global.HubPole;
-    const prepinac = (klic, nazev, popis, jenPokrocili) => {
-      if (jenPokrocili && !advanced()) return;
-      const lbl = el('label', 'set-panel-v');
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = !!P.get(klic);
-      cb.onchange = () => P.set(klic, cb.checked);
-      lbl.append(cb, el('span', null, 'Zobrazit'));
-      rows.appendChild(radek(nazev, popis, lbl));
-    };
-    prepinac('priloha', 'Příloha', 'Tlačítko pro přiložení obrázku nebo souboru.');
-    prepinac('historie', 'Historie zadání', 'Ikona se seznamem toho, co jsi dřív psal.');
-    prepinac('kontext', 'Ukazatel kontextu', 'Kolik okna už konverzace zabírá („Kontext: 187k / 200k · 93 %“).');
-    prepinac('slash', '/ příkazy', 'Nabídka příkazů a skillů.', true);
-    prepinac('model', 'Model', 'Přepínač modelu a úsilí.', true);
-    prepinac('rezim', 'Režim', 'Jak moc se má Claude ptát, než něco udělá.');
-    prepinac('mic', 'Diktování', 'Mikrofon (jen kde je diktování zapnuté v záložce Hlas).');
-    if (advanced()) {
-      const lbl = el('label', 'set-panel-v');
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = !!P.get('bypass');
-      cb.onchange = () => P.set('bypass', cb.checked);
-      lbl.append(cb, el('span', null, 'Nabízet'));
-      rows.appendChild(radek('Režim bez ptaní (Bypass)',
-        'Claude pak sám spouští programy a mění soubory bez ptaní. Zapneš ho vždy s varováním.', lbl));
-    }
+    const vid = (klic, nazev, popis) => prep(nazev, popis, P.get(klic), (on) => P.set(klic, on));
+    box.appendChild(skupina('Tlačítka u pole na psaní', [
+      vid('priloha', 'Příloha'),
+      vid('mic', 'Diktování', 'Jen když je zapnutý Hlas.'),
+      vid('historie', 'Historie zadání', 'Seznam toho, co jsi už psal.'),
+      vid('rezim', 'Režim', 'Jak moc se má Claude ptát, než něco udělá.'),
+      advanced() ? vid('model', 'Model', 'Přepínač modelu a úsilí.') : null,
+      advanced() ? vid('slash', 'Příkazy', 'Nabídka příkazů a skillů po napsání /.') : null,
+      vid('kontext', 'Ukazatel kontextu', 'Kolik místa už chat zabírá.'),
+    ], 'Skryté věci fungují dál. Platí na tomhle zařízení.'));
+
     // Automatické zhuštění: po dokončení úkolu, když je kontext skoro plný.
-    const zh = el('label', 'set-panel-v');
-    const zcb = el('input');
-    zcb.type = 'checkbox';
-    zcb.checked = !!P.get('zhustit');
-    const prah = vyber([['70', 'od 70 %'], ['80', 'od 80 %'], ['90', 'od 90 %']], String(P.get('prah')),
-      (v) => P.set('prah', Number(v)));
-    prah.disabled = !zcb.checked;
-    zcb.onchange = () => { P.set('zhustit', zcb.checked); prah.disabled = !zcb.checked; };
-    zh.append(zcb, el('span', null, 'Zhustit samo'));
-    const ovl = el('div', 'set-panel-ovl');
-    ovl.append(zh, prah);
-    rows.appendChild(radek('Automatické zhuštění kontextu',
-      'Když Claude dokončí úkol a kontext je skoro plný, sám pošle /compact — jindy by tě zaskočil uprostřed další práce.', ovl));
-    box.appendChild(rows);
+    const prah = vyber([['0', 'Vypnuto'], ['70', 'Od 70 %'], ['80', 'Od 80 %'], ['90', 'Od 90 %']],
+      P.get('zhustit') ? String(P.get('prah')) : '0', (v) => {
+        P.set('zhustit', v !== '0');
+        if (v !== '0') P.set('prah', Number(v));
+      });
+    const cfg = state.config || {};
+    const usp = vyber([['', naServeru() ? 'Po 5 minutách (výchozí)' : 'Po 45 minutách (výchozí)'], ['5', 'Po 5 minutách'],
+                       ['15', 'Po 15 minutách'], ['30', 'Po 30 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']].filter(([v]) => !(v === '5' && naServeru())),
+      cfg.uspat_taby_min !== undefined && cfg.uspat_taby_min !== '' ? String(cfg.uspat_taby_min) : '',
+      (v) => ulozTise({uspat_taby_min: v === '' ? '' : Number(v)}));
+    box.appendChild(skupina('Průběh chatu', [
+      radek('Zhustit dlouhý chat', 'Když Claude dokončí úkol a chat je skoro plný, sám ho zkrátí.', prah),
+      radek('Uspat nečinný chat', 'Uvolní paměť počítače. Po otevření chat za pár vteřin pokračuje.', usp),
+      stavovyRadek(),
+      advanced() ? prep('Režim bez ptaní', 'Nabízet Bypass: Claude spouští programy a mění soubory bez ptaní. Zapneš ho vždy s varováním.',
+        P.get('bypass'), (on) => P.set('bypass', on)) : null,
+    ]));
     return box;
+  }
+
+  /* Stavový řádek nad konverzací (stavradek.js); se synchronizací patří profilu
+     vzhledu (počítač / telefon), jinak zařízení. */
+  function stavovyRadek() {
+    if (!global.HubStav) return null;
+    const S = global.HubSynchronizace && global.HubSynchronizace.vzhledHlavicka(io, radek, render);
+    const P = S && S.P;
+    return prep('Stavový řádek', 'Model, větev, odhad ceny a čas nad konverzací.',
+      P ? !!P.hodnota('stavradek', false) : HubStav.zapnuto(),
+      (on) => (P ? P.nastav('stavradek', on).catch((e) => io.toast(e.message)) : HubStav.nastav(on)));
   }
 
   /* Řádek nastavení jako na claude.ai: vlevo název (a popis), vpravo ovládání,
@@ -1077,6 +1107,7 @@
     l.appendChild(el('div', 'set-row-name', nazev));
     if (popis) l.appendChild(el('div', 'set-row-desc', popis));
     r.append(l, ovladani);
+    if (/^(SELECT|INPUT)$/.test(ovladani.tagName) && !ovladani.getAttribute('aria-label')) ovladani.setAttribute('aria-label', nazev);
     return r;
   }
   function vyber(moznosti, hodnota, zmena) {
@@ -1112,10 +1143,10 @@
      Import vrátí totéž na jiném zařízení; nic nemaže a přepsané soubory schová. */
   function zaloha() {
     const box = section('Záloha a přenos',
-      'Vyexportuj nastavení, skilly, napojení a konverzace do jednoho souboru a na jiném zařízení je zase vrať. Přihlášení k serveru se nepřenáší — po importu se přihlásíš znovu.');
-    const rows = el('div', 'set-rows');
+      'Všechno do jednoho souboru a na jiném zařízení zase zpátky. Přihlášení k serveru se nepřenáší.');
+    const rows = el('div', 'ns-karta');
     const CASTI = [
-      ['nastaveni', 'Nastavení', 'Vzhled, panely, tlačítka, přiblížení, nastavení asistenta a CLAUDE.md.'],
+      ['nastaveni', 'Nastavení', 'Vzhled, panely, odpovědi, rychlé zprávy a CLAUDE.md.'],
       ['skilly', 'Skilly a příkazy', 'Složky skills a commands.'],
       ['napojeni', 'Napojení (MCP)', 'Seznam napojení. Klíče se bez zaškrtnutí níž nepřenášejí.'],
       ['konverzace', 'Konverzace', 'Všechny chaty s Claudem. Může to být stovky MB.'],
@@ -1123,14 +1154,11 @@
     const zaskrt = {};
     const info = el('div', 'set-row-desc');
     for (const [id, nazev, popis] of CASTI) {
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = id !== 'konverzace';
+      const cb = vypinac(id !== 'konverzace', () => {}, nazev);
       zaskrt[id] = cb;
       rows.appendChild(radek(nazev, popis + ' ', cb));
     }
-    const klice = el('input');
-    klice.type = 'checkbox';
+    const klice = vypinac(false, () => {});
     rows.appendChild(radek('Včetně klíčů a hlaviček napojení',
       'Záloha pak obsahuje hesla k službám. Ulož ji bezpečně a nikomu ji neposílej.', klice));
     io.api('zaloha', {akce: 'prehled'}).then((d) => {
@@ -1140,8 +1168,10 @@
       info.textContent = [kus('skilly', 'soubory skillů'), kus('napojeni', 'napojení'), kus('konverzace', 'soubory konverzací')]
         .filter(Boolean).join(' · ');
     }).catch(() => {});
-    box.appendChild(rows);
-    box.appendChild(info);
+    const skV = skupina('Vytvořit zálohu', []);
+    skV.hidden = false;
+    skV.replaceChild(rows, skV.querySelector('.ns-karta'));
+    box.appendChild(skV);
 
     const vysl = el('div', 'set-note');
     const btnExp = el('button', 'btn primary', 'Exportovat do zipu');
@@ -1173,9 +1203,9 @@
     const cesta = el('input', 'set-input');
     cesta.type = 'text';
     cesta.placeholder = 'Cesta k zipu, např. ~/Downloads/aladin-zaloha-….zip';
-    const btnImp = el('button', 'btn', 'Importovat');
+    const btnImp = el('button', 'btn ghost', 'Importovat');
     btnImp.type = 'button';
-    const btnVyber = el('button', 'btn', 'Vybrat soubor…');
+    const btnVyber = el('button', 'btn ghost', 'Vybrat soubor…');
     btnVyber.type = 'button';
     btnVyber.onclick = () => soubor.click();
     const hotovo = (r) => {
@@ -1206,17 +1236,19 @@
       rd.onload = () => importuj({data: String(rd.result).split(',')[1] || ''});
       rd.readAsDataURL(f);
     };
-    const radExp = el('div', 'set-row');
-    radExp.appendChild(btnExp);
-    const radImp = el('div', 'set-row');
-    radImp.append(cesta, btnImp, btnVyber, soubor);
-    box.append(radExp, el('div', 'set-note', 'Import vrací jen to, co v zipu je. Konverzace, které tu už jsou, se nepřepisují. Přepsané soubory se schovají do ~/.claude/backups.'), radImp, vysl);
+    btnExp.textContent = 'Uložit zálohu';
+    rows.appendChild(radek('Uložit do složky Stažené', null, btnExp));
+    rows.lastChild.querySelector('.set-row-text').appendChild(info);
+    const ovl = el('div', 'ns-pole');
+    ovl.append(cesta, btnImp, btnVyber, soubor);
+    box.append(skupina('Obnovit ze zálohy', [ovl],
+      'Vrátí jen to, co v souboru je. Chaty, které tu už jsou, se nepřepisují a přepsané soubory se schovají do ~/.claude/backups.'), vysl);
     return box;
   }
 
   function vzhled() {
     const box = section('Vzhled');
-    const rows = el('div', 'set-rows');
+    let rows = el('div', 'ns-karta');
     // Vzhled zvlášť pro počítač a telefon (synchronizace.js): nahoře přepínač
     // profilu a „Stejný vzhled všude“; volby níž čtou a píšou vybraný profil.
     const S = global.HubSynchronizace ? global.HubSynchronizace.vzhledHlavicka(io, radek, render) : null;
@@ -1232,7 +1264,7 @@
     // Motiv: seznam se doplní, až se načte (přibalené i nainstalované).
     const motivSel = el('select', 'set-select');
     motivSel.appendChild(Object.assign(el('option', null, 'Výchozí Aladin'), {value: ''}));
-    rows.appendChild(radek('Motiv', 'Barvy, písmo a rozložení okna. Další najdeš v Aladin Marketu.', motivSel));
+    rows.appendChild(radek('Motiv', 'Další najdeš v Napojení a pluginy → Aladin Market.', motivSel));
     io.api('pluginy?jen=motivy').then((d) => {
       for (const m of (d && d.motivy) || []) {
         if (m.error) continue;
@@ -1275,9 +1307,11 @@
     // Barva zvýraznění místo neutrální bílé/černé (prizpusobit.js) — drží ji hub, platí všude.
     if (global.HubPrizpusobit) rows.appendChild(global.HubPrizpusobit.akcentRadek(radek));
 
-    rows.appendChild(radek('Písmo odpovědí', 'Čím se píše text Claudových odpovědí.',
+    const barvy = rows;
+    rows = el('div', 'ns-karta');
+    rows.appendChild(radek('Písmo odpovědí', null,
       vyber([['', 'Výchozí (patkové)'], ['sans', 'Bezpatkové'], ['serif', 'Patkové']], dnes('pismo', ''), (v) => nastavV('pismo', v))));
-    rows.appendChild(radek('Velikost textu konverzace', null,
+    rows.appendChild(radek('Velikost textu', null,
       vyber([['s', 'Menší'], ['', 'Střední'], ['l', 'Větší'], ['xl', 'Největší']], dnes('velikost', ''), (v) => nastavV('velikost', v))));
     rows.appendChild(radek('Šířka konverzace', null,
       vyber([['narrow', 'Úzká'], ['', 'Výchozí'], ['wide', 'Široká']], dnes('sirka', ''), (v) => nastavV('sirka', v))));
@@ -1286,148 +1320,146 @@
     if (window.HubZoom && (!P || P.zive())) {
       const vs = [];
       for (let z = 60; z <= 200; z += 10) vs.push([String(z / 100), z + ' %']);
+      const ovl = el('div', 'ns-zoom');
+      const kratce = {levy: 'Vlevo', stred: 'Střed', pravy: 'Vpravo'};
       for (const [k, c] of Object.entries(HubZoom.CASTI)) {
+        const l = el('label', 'ns-zoom-c');
         const sel = vyber(vs, String(Math.round(HubZoom.hodnota(k) * 10) / 10), (v) => HubZoom.nastav(k, parseFloat(v), false));
-        rows.appendChild(radek('Přiblížení: ' + c.nazev.toLowerCase(),
-          k === 'levy' ? 'Ctrl + kolečko myši nad panelem s chaty (nebo Ctrl + a Ctrl −, Ctrl 0 = výchozí). Pamatuje si to toto zařízení.' : null, sel));
+        sel.setAttribute('aria-label', 'Přiblížení: ' + c.nazev.toLowerCase());
+        l.append(el('small', null, kratce[k] || c.nazev), sel);
+        ovl.appendChild(l);
       }
+      rows.appendChild(radek('Přiblížení', 'Jde i Ctrl + kolečkem myši nad danou částí okna.', ovl));
     }
-    rows.appendChild(radek('Animace', 'Skřítci, plynulé přechody a pulzování.',
-      vyber([['', 'Podle systému'], ['off', 'Vypnuté'], ['on', 'Zapnuté']], dnes('pohyb', ''), (v) => nastavV('pohyb', v))));
+    const skB = skupina('Barvy', []);
+    skB.hidden = false;
+    skB.replaceChild(barvy, skB.querySelector('.ns-karta'));
+    const skT = skupina('Text', []);
+    skT.hidden = false;
+    skT.replaceChild(rows, skT.querySelector('.ns-karta'));
+    box.append(skB, skT);
 
-    // Stavový řádek nad konverzací (stavradek.js) — model, větev, odhad ceny, čas.
-    if (window.HubStav) {
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = P ? !!P.hodnota('stavradek', false) : HubStav.zapnuto();
-      cb.onchange = () => (P ? P.nastav('stavradek', cb.checked).catch(chyba) : HubStav.nastav(cb.checked));
-      const r = radek('Stavový řádek nad konverzací', 'Model, větev, odhad ceny a čas (na telefonu vedle názvu chatu). Výchozí je vypnuto.' + (P ? '' : ' Jen na tomhle zařízení.'), cb);
-      rows.appendChild(r);
-    }
-    box.appendChild(rows);
-    // Barvy a styl kreslení tabule (tabule.js) — totéž je na tabuli pod tlačítkem Vzhled.
-    if (global.HubTabule && global.HubTabule.vzhledEl && !state.guest) {
-      box.appendChild(el('div', 'set-title', 'Tabule'));
-      box.appendChild(global.HubTabule.vzhledEl());
-    }
+    const PP = global.HubPravyPanel;
+    const M = global.HubAppMenu;
+    box.appendChild(skupina('Okno', [
+      global.HubRozlozeni ? radek('Rozložení okna', 'Přesuň bloky, prohoď sloupce, změň velikosti.', HubRozlozeni.tlacitko(close)) : null,
+      PP ? radek('Panel vpravo', PP.shrnuti(), PP.tlacitko()) : null,
+      ...panelVlevo(),
+      M && (M.menus || []).length ? odkaz('Menu aplikace', 'Soubor, Úpravy, Zobrazení, Okno a Nápověda.', 'vzhled/menu') : null,
+      global.HubTabule && global.HubTabule.vzhledEl && !state.guest ? odkaz('Tabule', 'Barvy a styl kreslení.', 'vzhled/tabule') : null,
+    ]));
+
+    // Úsporný režim okna (hub.css html.usporny) — bez animací a rozmazání.
+    const slaby = !!(window.HubUsporny && window.HubUsporny.slaby());
+    box.appendChild(skupina('Pohyb a výkon', [
+      radek('Animace', 'Skřítci, plynulé přechody a pulzování.',
+        vyber([['', 'Podle systému'], ['off', 'Vypnuté'], ['on', 'Zapnuté']], dnes('pohyb', ''), (v) => nastavV('pohyb', v))),
+      radek('Úsporný režim', 'Bez animací a rozmazání, pro slabší počítač.',
+        vyber([['', 'Sám' + (slaby ? ' (teď zapnutý)' : ' (teď vypnutý)')], ['on', 'Zapnutý'], ['off', 'Vypnutý']],
+          (state.config && state.config.usporny) || '', async (v) => {
+            await ulozTise({usporny: v});
+            if (window.HubUsporny) window.HubUsporny.nastav();
+          })),
+    ]));
     return box;
   }
 
-  /* Jednoduchý režim je výchozí: aplikace se chová jako chat s Claudem a nic
-     technického neukazuje. Vývojářský režim se zapíná jen tady (ne v průvodci)
-     a ukáže všechno do detailu. */
-  function ostatni() {
-    const box = section('Ostatní');
-    box.appendChild(el('div', 'set-title', 'Vývojářský režim'));
-    box.appendChild(el('div', 'set-note',
-      'Aplikace je nastavená jednoduše — na psaní s Claudem, poznámky a soubory. ' +
-      'Vývojářský režim ukáže všechno do detailu. Běžně ho nepotřebuješ.'));
-    const row = el('label', 'onb-row');
-    const cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = advanced();
-    cb.onchange = () => save({dev_mode: cb.checked});
-    row.appendChild(cb);
-    row.appendChild(el('span', null, 'Zapnout vývojářský režim'));
-    box.appendChild(row);
-    box.appendChild(el('div', 'set-note',
-      'Přibude: projekty a jejich složky, terminál, výběr modelu a příkazy v poli ' +
-      'na psaní, nahrávání webů a GitHub, spotřeba tokenů, jiní AI pomocníci, ' +
-      'technické podrobnosti napojení, cesty na disku a záznam chyb. Vypnutím se ' +
-      'zase schová — nic se nesmaže.'));
-    box.appendChild(el('div', 'set-title', 'Běh na pozadí'));
-    const volba = (klic, text, popis) => {
-      const r = el('label', 'onb-row');
-      const c = el('input');
-      c.type = 'checkbox';
-      c.checked = !!(state.config && state.config[klic]);
-      c.onchange = () => { if (state.config) state.config[klic] = c.checked; save({[klic]: c.checked}); };
-      r.appendChild(c);
-      const col = el('span', 'onb-col');
-      col.appendChild(el('span', null, text));
-      col.appendChild(el('small', null, popis));
-      r.appendChild(col);
-      box.appendChild(r);
-    };
-    volba('na_pozadi', 'Nechat appku běžet na pozadí',
-      'Zavřením okna appka neskončí: chaty s Claudem běží dál a když ji spustíš znovu, ' +
-      'otevře se okno k té běžící.');
-    volba('tray', 'Ikonka v liště dole',
-      'Je vidět, že appka běží, i se zavřeným oknem. Klik na ni okno otevře, ' +
-      'v nabídce je i Ukončit.');
-    volba('maskot', 'Aladin na ploše',
-      'Malý džin pobíhá po spodku obrazovky, když Claude pracuje, a v bublině ukazuje, ' +
-      'na čem. Klik otevře okno, pravým tlačítkem ho schováš. Zatím jen Linux.');
-    volba('bez_spanku', 'Nenechat počítač usnout, dokud appka běží',
-      'I se zavřeným víkem, kde to systém dovolí. Spánek vyvolaný ručně (nabídka, tlačítko) ' +
-      'žádná aplikace zakázat nemůže.');
-    // Uspávání nečinných chatů (hub/uspavani.py) — každý chat drží Clauda
-    // a jeho napojení, klidně přes 1 GB. Uspaný se po kliknutí za chvilku vrátí.
-    box.appendChild(el('div', 'set-title', 'Úspora paměti'));
-    box.appendChild(el('div', 'set-note',
-      'Chat, ve kterém Claude nic nedělá, se po čase uspí — uvolní paměť, konverzace zůstane. ' +
-      'Když ho otevřeš nebo do něj napíšeš, za pár vteřin pokračuje.'));
-    const usp = el('select', 'set-input');
-    const uspNyni = state.config && state.config.uspat_taby_min !== undefined && state.config.uspat_taby_min !== ''
-      ? String(state.config.uspat_taby_min) : '';
-    for (const [v, t] of [['', (state.config && state.config.gateway_user) ? 'Výchozí (po 5 minutách)' : 'Výchozí (po 45 minutách)'], ['5', 'Po 5 minutách'], ['15', 'Po 15 minutách'],
-                          ['30', 'Po 30 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']]) {
-      const o = el('option', null, t);
-      o.value = v;
-      usp.appendChild(o);
+  /* Barvy a styl kreslení tabule (tabule.js) — totéž je na tabuli pod tlačítkem Vzhled. */
+  function tabule() {
+    const box = section('Tabule', 'Barvy a styl kreslení. Totéž je přímo na tabuli pod tlačítkem Vzhled.');
+    box.appendChild(global.HubTabule.vzhledEl());
+    return box;
+  }
+
+  /* ── Počítač ───────────────────────────────────────────────────────────── */
+  function pocitac() {
+    if (naServeru()) {
+      const b = section('Počítač', 'Aladin na serveru může sahat i na tvůj počítač, když mu to v appce povolíš.');
+      if (state.guest) b.appendChild(el('div', 'set-note', 'Jsi v cizím prostoru. Svůj počítač spravuješ ve vlastním.'));
+      else b.appendChild(blok(HubPocitac.serverBlock(io)));
+      return b;
     }
-    usp.value = uspNyni;
-    usp.onchange = () => {
-      const v = usp.value === '' ? '' : Number(usp.value);
-      if (state.config) state.config.uspat_taby_min = v;
-      save({uspat_taby_min: v});
-    };
-    const uspR = el('label', 'onb-row');
-    uspR.append(el('span', null, 'Uspat nečinný chat: '), usp);
-    box.appendChild(uspR);
-    // Úsporný režim okna (hub.css html.usporny) — bez animací a rozmazání,
-    // pro slabší notebooky. Výchozí: sám podle procesoru a paměti.
-    const usporny = el('select', 'set-input');
-    const slaby = !!(window.HubUsporny && window.HubUsporny.slaby());
-    for (const [v, t] of [['', 'Sám podle počítače' + (slaby ? ' (teď zapnutý)' : ' (teď vypnutý)')],
-                          ['on', 'Zapnutý'], ['off', 'Vypnutý']]) {
-      const o = el('option', null, t);
-      o.value = v;
-      usporny.appendChild(o);
-    }
-    usporny.value = (state.config && state.config.usporny) || '';
-    usporny.onchange = () => {
-      if (state.config) state.config.usporny = usporny.value;
-      save({usporny: usporny.value});
-      if (window.HubUsporny) window.HubUsporny.nastav();
-    };
-    const uspornyR = el('label', 'onb-row');
-    uspornyR.append(el('span', null, 'Úsporný režim (bez animací, pro slabší počítač): '), usporny);
-    box.appendChild(uspornyR);
-    // Napojení až při použití (hub/mcp_lina.py) — jen v appce na počítači.
-    if (!(state.config && state.config.gateway_user)) {
-      const lr = el('label', 'onb-row');
-      const lc = el('input');
-      lc.type = 'checkbox';
-      lc.checked = !(state.config && state.config.mcp_lina === false);
-      lc.onchange = () => { if (state.config) state.config.mcp_lina = lc.checked; save({mcp_lina: lc.checked}); };
-      const col = el('span', 'onb-col');
-      col.appendChild(el('span', null, 'Spouštět napojení až při použití'));
-      col.appendChild(el('small', null, 'Napojení (Google, Blender, prohlížeč…) se v chatu pustí, až je Claude opravdu ' +
-        'použije — ne v každém chatu hned. Šetří stovky MB na chat. Projeví se v nově otevřených chatech.'));
-      lr.append(lc, col);
-      box.appendChild(lr);
-    }
-    const konec = el('button', 'btn ghost', 'Ukončit appku úplně');
-    konec.title = 'Zavře i to, co běží na pozadí — chaty s Claudem se zastaví.';
+    const box = section('Počítač', 'Jak se Aladin chová na tomhle počítači.');
+    const cfg = state.config || {};
+    const volba = (klic, nazev, popis) => prep(nazev, popis, cfg[klic], (on) => ulozTise({[klic]: on}));
+    const konec = el('button', 'btn ghost', 'Ukončit');
+    konec.type = 'button';
     konec.onclick = async () => {
-      if (!(await HubDialog.confirm('Ukončit appku úplně? Chaty s Claudem, které běží na pozadí, se zastaví.',
-                                    {title: 'Ukončit appku', ok: 'Ukončit'}))) return;
+      if (!(await HubDialog.confirm('Ukončit Aladina úplně? Chaty, které běží na pozadí, se zastaví.',
+                                    {title: 'Ukončit Aladina', ok: 'Ukončit'}))) return;
       try { await io.api('quit', {}); } catch (_) { /* appka už neodpoví */ }
-      io.toast('Appka se ukončuje…');
+      io.toast('Aladin se ukončuje…');
     };
-    box.appendChild(konec);
-    box.appendChild(verxee());
+    box.appendChild(skupina('Běh aplikace', [
+      volba('na_pozadi', 'Nechat běžet na pozadí', 'Po zavření okna chaty pracují dál.'),
+      volba('tray', 'Ikonka v liště', 'Je vidět, že Aladin běží. Klik otevře okno.'),
+      volba('maskot', 'Aladin na ploše', 'Malý džin ukazuje, na čem Claude pracuje. Zatím jen Linux.'),
+      radek('Ukončit Aladina', 'Zavře i to, co běží na pozadí.', konec),
+    ]));
+
+    // Hlídač baterie (hub/baterie.py) — jen na počítači, který baterii má.
+    const bat = cfg.baterie;
+    const meze = [];
+    const mez = (klic, pole, nazev, hodnoty) => {
+      const s = vyber([...new Set([...hodnoty, bat[pole]])].sort((x, y) => y - x).map((v) => [String(v), v + ' %']),
+        String(bat[pole]), (v) => { bat[pole] = Number(v); ulozTise({[klic]: Number(v)}); });
+      s.disabled = !bat.hlidat;
+      meze.push(s);
+      return radek(nazev, null, s);
+    };
+    box.appendChild(skupina(bat ? 'Spánek a baterie' : 'Spánek', [
+      volba('bez_spanku', 'Nenechat počítač usnout', 'Dokud Aladin běží, i na baterii. Se zavřeným víkem, kde to systém dovolí.'),
+      bat ? prep('Hlídat baterii', 'Když dochází, uloží práci, zastaví chaty a dá vědět. Teď ' + bat.procent + ' %, ' +
+        (bat.vybiji ? 'běží na baterii.' : 'nabíječka je připojená.'), bat.hlidat, (on) => {
+        bat.hlidat = on;
+        for (const s of meze) s.disabled = !on;
+        ulozTise({baterie_hlidat: on});
+      }) : null,
+      bat ? mez('baterie_varovat', 'varovat', 'Upozornit při', [40, 30, 25, 20]) : null,
+      bat ? mez('baterie_zastavit', 'zastavit', 'Uložit a zastavit při', [15, 10, 7, 5]) : null,
+    ]));
+
+    box.appendChild(projekty());
+    const prog = odkaz('Programy v počítači', 'Git, Claude Code, Node a další, co Aladin potřebuje.', 'pocitac/programy', '…');
+    io.api('vybava').then((d) => {
+      const chybi = (d.polozky || []).filter((p) => p.povinne && !p.ok).length;
+      prog.hodnota.textContent = chybi ? 'Chybí ' + chybi : 'V pořádku';
+      prog.hodnota.classList.toggle('ns-spatne', !!chybi);
+    }).catch(() => { prog.hodnota.textContent = ''; });
+    box.appendChild(skupina('Programy', [prog]));
+    if (cfg.gw_logged_in) box.appendChild(blok(HubPocitac.panel(io)));
+    return box;
+  }
+
+  /* ── Data a synchronizace ──────────────────────────────────────────────── */
+  function data() {
+    const box = section('Data a synchronizace', 'Kde je tvoje nastavení a chaty a jak je přenést jinam.');
+    if (global.HubSynchronizace) box.appendChild(blok(global.HubSynchronizace.sekce(io)));
+    if (!naServeru() && (state.config || {}).gw_logged_in) box.appendChild(blok(ucet('zrcadlo')));
+    box.appendChild(skupina('Záloha', [
+      odkaz('Záloha a přenos', 'Nastavení, skilly, napojení a chaty do jednoho souboru a zpátky.', 'data/zaloha'),
+    ]));
+    return box;
+  }
+
+  /* ── O Aladinovi ───────────────────────────────────────────────────────── */
+  function oAladinovi() {
+    const box = section('O Aladinovi');
+    box.appendChild(blok(aktualizace(), 'Verze a aktualizace'));
+    const repo = (state.version && state.version.repo) || 'IT-Brno/aladin';
+    box.appendChild(skupina('Pomoc a aplikace', [
+      odkaz('Nápověda a tipy', 'Prohlídka, úvodní nastavení a co by ti ušetřilo práci.', 'aladin/napoveda'),
+      odkaz('Aplikace ke stažení', 'Počítač, telefon a rozšíření do prohlížeče.', 'aladin/stazeni'),
+      odkaz('Co je nového', 'Seznam vydaných verzí.', () => io.open('https://github.com/' + repo + '/releases')),
+    ]));
+    /* Jednoduchý režim je výchozí: aplikace se chová jako chat s Claudem a nic
+       technického neukazuje. Zapíná se jen tady (ne v průvodci). */
+    box.appendChild(skupina('Pro pokročilé', [
+      prep('Vývojářský režim', 'Přidá terminál, výběr modelu, příkazy, GitHub, jiné AI agenty, cesty na disku a logy. Vypnutím se jen schová.',
+        advanced(), (on) => save({dev_mode: on})),
+      advanced() ? odkaz('Hlášení chyb', 'Tlačítka Chyba a Návrh v horní liště.', 'aladin/chyby') : null,
+      advanced() ? odkaz('Logy', 'Co se v aplikaci dělo.', 'aladin/logy') : null,
+    ]));
     return box;
   }
 
@@ -1435,61 +1467,36 @@
      dokončil úkol, ptá se nebo narazil na problém. Ukládá se na zařízení. */
   function upozorneni() {
     const U = global.HubUpozorneni;
-    const box = section('Oznámení',
-      'Dám vědět, když Aladin dokončí úkol nebo na tebe čeká — i když se zrovna díváš jinam. ' +
-      'Nastavení platí pro tohle zařízení (počítač a telefon si nastavíš zvlášť).');
+    const box = section('Oznámení', 'Kdy a jak ti dám vědět. Platí pro tohle zařízení.');
     if (!U) { box.appendChild(el('div', 'set-note', 'Oznámení teď nejsou k dispozici — obnov stránku.')); return box; }
-    const volba = (klic, text, popis, poZmene) => {
-      const r = el('label', 'onb-row');
-      const c = el('input');
-      c.type = 'checkbox';
-      c.checked = !!U.nastaveni()[klic];
-      c.onchange = async () => {
-        U.uloz({[klic]: c.checked});
-        if (poZmene) await poZmene(c);
-      };
-      r.appendChild(c);
-      const col = el('span', 'onb-col');
-      col.appendChild(el('span', null, text));
-      if (popis) col.appendChild(el('small', null, popis));
-      r.appendChild(col);
-      box.appendChild(r);
-      return c;
-    };
+    const volba = (klic, nazev, popis) => prep(nazev, popis, U.nastaveni()[klic], (on) => U.uloz({[klic]: on}));
 
-    box.appendChild(el('div', 'set-title', 'Kdy'));
-    volba('hotovo', 'Aladin dokončil úkol', 'Když doběhne práce, která trvala déle než pár vteřin.');
-    volba('otazka', 'Aladin se ptá nebo chce povolení', 'Karta s volbami — bez tvé odpovědi nepokračuje.');
-    volba('chyba', 'Aladin narazil na problém', 'Chat spadl nebo se zasekl.');
-    volba('jenPryc', 'Jen když se na ten chat nedívám',
-      'Na chat, který máš otevřený před sebou, se upozorňovat nebude.');
+    box.appendChild(skupina('Kdy', [
+      volba('hotovo', 'Aladin dokončil úkol', 'Když práce trvala déle než pár vteřin.'),
+      volba('otazka', 'Aladin se ptá nebo chce povolení', 'Bez tvé odpovědi nepokračuje.'),
+      volba('chyba', 'Aladin narazil na problém', 'Chat spadl nebo se zasekl.'),
+      volba('jenPryc', 'Jen když se na chat nedívám', 'Na chat, který máš před sebou, se upozorňovat nebude.'),
+    ]));
 
-    box.appendChild(el('div', 'set-title', 'Jak'));
-    volba('aplikace', 'V aplikaci', 'Hláška dole a záznam ve zvonku nahoře. Klik na záznam otevře chat.');
-    const stavSystemu = el('div', 'set-note');
-    const kresliStav = () => {
-      const p = U.povoleni();
-      stavSystemu.textContent =
-        p === 'unsupported' ? 'Tenhle prohlížeč systémová oznámení neumí (na iPhonu jen v appce přidané na plochu).'
-        : p === 'denied' ? 'Systém oznámení pro Aladina zakázal. Povol je v nastavení prohlížeče (ikonka zámku vedle adresy) nebo systému a zapni znovu.'
-        : p === 'granted' ? 'Povoleno. Oznámení přijde, i když je okno schované nebo na pozadí — dokud appka běží.'
-        : 'Po zapnutí se prohlížeč (systém) zeptá na povolení.';
-    };
-    const sysCb = volba('system', 'Systémová oznámení (push)',
-      'Oznámení systému jako u zpráv — na počítači v rohu obrazovky, na telefonu v liště. Přijde, když je Aladin schovaný nebo na pozadí.',
-      async (c) => {
-        if (c.checked) {
-          const p = await U.pozadatOPovoleni();
-          if (p !== 'granted') { c.checked = false; U.uloz({system: false}); }
-        }
-        kresliStav();
+    const povoleni = U.povoleni();
+    const popisSys = (p) => (p === 'unsupported' ? 'Tenhle prohlížeč je neumí (na iPhonu jen v appce přidané na plochu).'
+      : p === 'denied' ? 'Systém je zakázal. Povol je v nastavení prohlížeče nebo systému a zapni znovu.'
+      : p === 'granted' ? 'Přijdou, i když je okno schované.'
+      : 'Přijdou, i když je okno schované. Po zapnutí se systém zeptá na povolení.');
+    const sys = prep('Systémová oznámení', popisSys(povoleni),
+      U.nastaveni().system && povoleni !== 'denied' && povoleni !== 'unsupported', async (on, c) => {
+        U.uloz({system: on});
+        if (on && await U.pozadatOPovoleni() !== 'granted') { c.checked = false; U.uloz({system: false}); }
+        sys.querySelector('.set-row-desc').textContent = popisSys(U.povoleni());
       });
-    if (U.povoleni() === 'denied' || U.povoleni() === 'unsupported') { sysCb.checked = false; }
-    box.appendChild(stavSystemu);
-    kresliStav();
-    volba('zvuk', 'Pípnout', 'Krátký tón — jiný pro hotovo, otázku a problém.');
+    const kresliStav = () => { sys.querySelector('.set-row-desc').textContent = popisSys(U.povoleni()); };
+    box.appendChild(skupina('Jak', [
+      volba('aplikace', 'V aplikaci', 'Hláška a záznam ve zvonku nahoře.'),
+      sys,
+      volba('zvuk', 'Zvuk', 'Krátký tón, jiný pro hotovo, otázku a problém.'),
+    ]));
 
-    const radek = el('div', 'onb-row');
+    const tl = el('div', 'ns-tl');
     const zkus = el('button', 'btn ghost', 'Vyzkoušet oznámení');
     zkus.onclick = async () => {
       const n = U.nastaveni();
@@ -1502,8 +1509,8 @@
         (n.system ? 'by mělo přijít taky.' : 'je vypnuté.'));
       if (!n.aplikace && !n.system) io.toast('Oznámení jsou vypnutá — zapni „V aplikaci“ nebo „Systémová oznámení“.');
     };
-    radek.appendChild(zkus);
-    box.appendChild(radek);
+    tl.appendChild(zkus);
+    box.appendChild(tl);
     return box;
   }
 
@@ -1511,8 +1518,7 @@
      veřejný (stejně skončí ve stránce), na serveru ho nastavuje správce. */
   function verxee() {
     const wrap = el('div');
-    wrap.style.marginTop = '18px';
-    wrap.appendChild(el('div', 'set-title', 'Nahlásit chybu / Podat návrh'));
+    wrap.appendChild(el('div', 'set-title', 'Hlášení chyb'));
     const klic = (state.config && state.config.verxee_debug_klic) || '';
     if (state.config && state.config.gateway_user) {
       wrap.appendChild(el('div', 'set-note', klic
@@ -1521,7 +1527,7 @@
       return wrap;
     }
     wrap.appendChild(el('div', 'set-note',
-      'Tlačítka v horní liště: červené Chyba, modré Návrh. Každé hlášení založí ticket ' +
+      'Tlačítka Chyba a Návrh v horní liště. Každé hlášení založí ticket ' +
       'v Pendulu v projektu Aladin a odpověď uvidíš v tomtéž okně. Vlastní klíč ptk_… ' +
       'najdeš v Pendulu u projektu v Tickety → Nasazení na web; mezi doménami klíče musí ' +
       'být 127.0.0.1 a localhost. Bez klíče se tlačítka neukážou.'));
@@ -1553,57 +1559,59 @@
     return wrap;
   }
 
+  /* Složky s projekty: odsud se plní Projekty v panelu vlevo. */
   function projekty() {
-    const box = section('Složky s projekty',
-      'Odsud se plní panel vlevo.');
     const dirs = (state.config.project_dirs || []).slice();
-    const list = el('div', 'onb-list');
-    if (!dirs.length) list.appendChild(el('div', 'empty', '(žádné)'));
-    for (const dir of dirs) {
-      const row = el('div', 'onb-row');
-      row.appendChild(el('span', null, dir));
-      const del = el('button', 'set-x', '×');
-      del.title = 'Odebrat';
-      del.onclick = async () => {
-        const next = dirs.filter(d => d !== dir);
-        await save({project_dirs: next});
-      };
-      row.appendChild(el('span', 'spacer'));
-      row.appendChild(del);
-      list.appendChild(row);
-    }
-    box.appendChild(list);
-    const add = el('button', 'actionbtn', '＋ Přidat složku…');
+    const radky = dirs.map((dir) => {
+      const del = el('button', 'btn ghost', 'Odebrat');
+      del.type = 'button';
+      del.setAttribute('aria-label', 'Odebrat složku ' + dir);
+      del.onclick = () => save({project_dirs: dirs.filter((d) => d !== dir)});
+      const r = radek(dir, null, del);
+      r.classList.add('ns-cesta');
+      return r;
+    });
+    const add = el('button', 'btn ghost', 'Přidat…');
+    add.type = 'button';
     add.onclick = async () => {
       const picked = await io.pickFolder();
       if (picked) await save({project_dirs: [...new Set([...dirs, picked])]});
     };
-    box.appendChild(add);
+    radky.push(radek(dirs.length ? 'Přidat další složku' : 'Přidat složku', null, add));
+    return skupina('Složky s projekty', radky, 'Co je v nich, najdeš v Projektech.');
+  }
+
+  /* ── Odpovědi a paměť ──────────────────────────────────────────────────── */
+  function osobni() {
+    const box = section('Odpovědi a paměť', 'Co o tobě Claude ví, jak ti odpovídá a co si pamatuje.');
+    if (global.HubPrizpusobit) box.appendChild(global.HubPrizpusobit.sekce(io, 'odpovedi'));
+    if (state.config.brain_dir || advanced()) box.appendChild(pamet());
     return box;
   }
 
   function pamet() {
-    const box = section('Paměť',
-      'Claude si pamatuje, na čem jste spolu pracovali — i v dalším rozhovoru. ' +
-      'Najdeš to v Mých poznámkách.');
-    if (advanced()) {
-      box.appendChild(Object.assign(el('div', 'onb-path'),
-        {textContent: state.config.brain_dir || '(vypnutá)'}));
-    }
+    const box = el('div');
     if (state.config.brain_dir) box.appendChild(autosave());
+    if (!advanced()) return box;
+    const misto = el('div', 'ns-karta ns-pamet');
+    const sk = skupina('Složka s pamětí', []);
+    sk.hidden = false;
+    sk.replaceChild(misto, sk.querySelector('.ns-karta'));
+    box.appendChild(sk);
 
-    // Záloha paměti do privátního repa je práce s GitHubem: chce `gh`, umí si
-    // říct o instalaci a o přihlášení. V základním režimu se o ní mlčí — i to
-    // varování „bez zálohy" je pro někoho, kdo git nepoužívá, jen otrava.
+    // Záloha paměti do privátního repa je práce s GitHubem (`gh`), proto jen
+    // ve vývojářském režimu.
     const git = state.vault_git || {};
     const line = el('div', 'set-row');
-    if (!state.config.dev_mode) {
-      // nic: ani stav, ani nabídka
-    } else if (git.is_repo && git.remote) {
-      line.appendChild(el('span', 'set-ok', '✓ zálohuje se do gitu'));
-      line.appendChild(el('small', null, git.remote));
+    const kdeJe = el('div', 'set-row-text');
+    kdeJe.appendChild(el('div', 'set-row-name ns-mono', state.config.brain_dir || 'Vypnutá'));
+    const zalohaTxt = el('div', 'set-row-desc');
+    kdeJe.appendChild(zalohaTxt);
+    line.appendChild(kdeJe);
+    if (git.is_repo && git.remote) {
+      zalohaTxt.textContent = 'Zálohuje se do ' + git.remote.replace(/^https?:\/\//, '').replace(/\.git$/, '');
     } else {
-      line.appendChild(el('span', 'set-warn', '! bez zálohy'));
+      zalohaTxt.textContent = 'Bez zálohy.';
       const b = el('button', 'btn ghost', 'Zálohovat do privátního repa');
       b.onclick = async () => {
         b.disabled = true;
@@ -1632,22 +1640,11 @@
       };
       line.appendChild(b);
     }
-    box.appendChild(line);
+    misto.appendChild(line);
 
-    // Jiná složka s pamětí a přesun — jen vývojářský režim.
-    if (!advanced()) return box;
     const vaults = (state.vaults || []).filter(v => v.path !== state.config.brain_dir);
     if (vaults.length) {
-      box.appendChild(el('div', 'set-note', 'Použít jinou složku s poznámkami:'));
-      const list = el('div', 'onb-list');
       for (const v of vaults) {
-        const row = el('div', 'onb-row');
-        const col = el('span', 'onb-col');
-        col.appendChild(el('span', null, v.name));
-        col.appendChild(el('small', null, v.path + ' · ' +
-          (v.has_memory ? v.notes + ' poznámek' : 'zatím bez paměti')));
-        row.appendChild(col);
-        row.appendChild(el('span', 'spacer'));
         const b = el('button', 'btn ghost', 'Napojit');
         b.onclick = async () => {
           try {
@@ -1658,13 +1655,12 @@
             render();
           } catch (err) { io.toast(err.message); }
         };
-        row.appendChild(b);
-        list.appendChild(row);
+        misto.appendChild(radek(v.name, v.path + ' · ' + (v.has_memory ? v.notes + ' poznámek' : 'zatím bez paměti'), b));
       }
-      box.appendChild(list);
     }
 
-    const move = el('button', 'actionbtn', 'Přesunout paměť do jiné složky…');
+    const move = el('button', 'btn ghost', 'Přesunout…');
+    move.type = 'button';
     move.onclick = async () => {
       const picked = await io.pickFolder();
       if (!picked) return;
@@ -1689,7 +1685,7 @@
         io.toast(err.message);
       }
     };
-    box.appendChild(move);
+    misto.appendChild(radek('Přesunout paměť do jiné složky', null, move));
     return box;
   }
 
@@ -1697,43 +1693,25 @@
      Claude na pozadí sám doplní poznámku k projektu a případný poznatek.
      Stojí to trochu z předplatného, tak to jde vypnout — a je vidět, co zapsal. */
   function autosave() {
-    const wrap = el('div');
-    const row = el('label', 'onb-row');
-    const cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = state.memory_autosave !== false;
-    cb.onchange = () => save({memory_autosave: cb.checked});
-    row.appendChild(cb);
-    // div, ne span: `.onb-body label > span` by z popisu udělal tučný nadpis.
-    const col = el('div', 'onb-col');
-    col.appendChild(el('span', null, 'Ukládat do paměti samo'));
-    col.appendChild(el('small', null,
-      'Když rozhovor skončí (zavřeš ho, nebo 20 minut nikdo nepíše), Claude si ' +
-      'sám zapíše, co stojí za zapamatování. Nemusíš nic ukládat.'));
-    row.appendChild(col);
-    wrap.appendChild(row);
-
+    const radky = [prep('Ukládat do paměti samo', 'Když rozhovor skončí nebo 20 minut nikdo nepíše, Claude si zapíše, co stojí za zapamatování.',
+      state.memory_autosave !== false, (on) => ulozTise({memory_autosave: on}))];
     const recent = state.autosave_recent || [];
     if (recent.length) {
-      wrap.appendChild(el('div', 'set-note', 'Naposledy uloženo:'));
-      const list = el('div', 'onb-list');
+      const d = el('details', 'ns-vic');
+      d.appendChild(el('summary', null, 'Naposledy uloženo'));
       for (const e of recent) {
-        const line = el('div', 'onb-row');
-        const c = el('span', 'onb-col');
-        const when = new Date(e.at).toLocaleString('cs-CZ',
-          {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'});
+        const when = new Date(e.at).toLocaleString('cs-CZ', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'});
         const what = e.status === 'saved'
-          ? (e.files || []).filter((f) => f !== 'MEMORY.md').join(', ')
+          ? (e.files || []).filter((f) => f !== 'MEMORY.md').map((f) => f.replace(/\.md$/, '')).join(', ')
           : 'nepovedlo se: ' + (e.detail || 'neznámá chyba');
-        c.appendChild(el('span', e.status === 'saved' ? null : 'set-warn', what));
-        c.appendChild(el('small', null,
-          [when, (e.projects || []).join(', ')].filter(Boolean).join(' · ')));
-        line.appendChild(c);
-        list.appendChild(line);
+        const r = el('div', 'ns-vic-r');
+        r.append(el('span', e.status === 'saved' ? null : 'set-warn', what),
+                 el('small', null, [when, (e.projects || []).join(', ')].filter(Boolean).join(' · ')));
+        d.appendChild(r);
       }
-      wrap.appendChild(list);
+      radky.push(d);
     }
-    return wrap;
+    return skupina('Paměť', radky);
   }
 
   /* Napojení (MCP) — na co Claude Code na tomhle stroji dosáhne.
@@ -1762,14 +1740,13 @@
 
   /* Agent pro nový chat (hub.js, newChatHere): zeptat se pokaždé, nebo vždy tenhle. Model řídí automatika. */
   function novyChatAgent() {
-    const rows = el('div', 'set-rows');
     const cfg = (state && state.config) || {};
     const ready = ((state && state.agents) || []).filter((a) => a.path);
-    if (ready.length < 2) return rows;
-    rows.appendChild(radek('AI agent pro nový chat', 'Nový chat se otevře rovnou s výchozím agentem (nebo se zvoleným). „Zeptat se pokaždé“ = při každém novém chatu výběr. Model se vybírá sám podle úkolu.',
-      vyber([['', 'Výchozí agent, bez ptaní'], ['zeptat', 'Zeptat se pokaždé'], ...ready.map((a) => [a.id, a.label])],
-        cfg.novy_chat_agent || '', (v) => save({novy_chat_agent: v}))));
-    return rows;
+    if (ready.length < 2) return null;
+    const def = ready.find((a) => a.id === state.default_agent);
+    return radek('Nový chat otevřít v', 'Model se vybírá sám podle úkolu.',
+      vyber([['', 'Výchozí' + (def ? ' (' + def.label + ')' : '')], ['zeptat', 'Zeptat se pokaždé'], ...ready.map((a) => [a.id, a.label])],
+        cfg.novy_chat_agent || '', (v) => ulozTise({novy_chat_agent: v})));
   }
 
   /* Kterou AI používat: jen Claude, jen Gemini, nebo obojí. Jedna volba místo
@@ -1815,7 +1792,7 @@
       };
       seg.appendChild(b);
     }
-    const r = radek('Kterou AI používat', '', seg);
+    const r = radek('Nový chat otevřít v', '', seg);
     r.querySelector('.set-row-text').appendChild(popis);
     if (!gemOk) {
       r.querySelector('.set-row-text').appendChild(el('div', 'set-row-desc set-dim',
@@ -1829,16 +1806,7 @@
      Který z nich se na úkol hodí, vybírá Claude sám z jejich seznamu (hub/pomocnici.py,
      tools/pomocnici_mcp.py). Pomocníci smějí měnit soubory v projektu; Ollama jen text. */
   function spoluprace() {
-    const wrap = el('div', 'svc-card');
-    const head = el('div', 'onb-row');
-    const col = el('span', 'onb-col');
-    col.appendChild(el('span', null, 'Spolupráce modelů'));
-    col.appendChild(el('small', null, 'Zaškrtni, koho smí Claude zavolat na pomoc. Na každý úkol si sám ' +
-      'vybere toho nejlepšího a jeho model. Codex, opencode a aider smějí měnit soubory v projektu; ' +
-      'Ollama (lokální modely) jen zpracuje text.'));
-    head.append(col);
-    const body = el('div', 'svc-form');
-    wrap.append(head, body);
+    const body = el('div', 'ns-radky');
     let aktualni = [];
     async function uloz() {
       try { draw(await io.api('pomocnici', {agenti: aktualni})); }
@@ -1847,54 +1815,40 @@
     function draw(st) {
       body.textContent = '';
       aktualni = (st.agenti || []).filter((a) => a.enabled).map((a) => a.id);
-      for (const a of st.agenti || []) {
-        const r = el('label', 'onb-row');
-        const cb = el('input');
-        cb.type = 'checkbox';
-        cb.checked = a.enabled;
-        cb.disabled = !a.installed;
-        cb.onchange = () => {
-          aktualni = cb.checked ? [...new Set([...aktualni, a.id])] : aktualni.filter((x) => x !== a.id);
+      const umi = {ollama: 'Lokální model, jen zpracuje text.'};
+      const jsou = (st.agenti || []).filter((a) => a.installed);
+      for (const a of jsou) {
+        body.appendChild(prep(a.nazev, umi[a.id] || 'Smí měnit soubory v projektu.', a.enabled, (on) => {
+          aktualni = on ? [...new Set([...aktualni, a.id])] : aktualni.filter((x) => x !== a.id);
           uloz();
-        };
-        const c = el('div', 'onb-col');
-        c.appendChild(el('span', null, 'Claude si smí zavolat: ' + a.nazev));
-        c.appendChild(el('small', a.installed ? null : 'set-dim',
-          a.installed ? 'nainstalovaný' : 'není nainstalovaný — nainstaluj ho níž v seznamu agentů'));
-        r.append(cb, c);
-        body.appendChild(r);
+        }));
       }
-      body.appendChild(el('div', 'set-note set-dim', 'Gemini si Claude volá zvlášť (karta Gemini níž). ' +
-        'Změna platí v nově načteném chatu.'));
     }
     io.api('pomocnici').then(draw, (err) => { body.textContent = 'nepodařilo se zjistit: ' + err.message; });
-    return wrap;
+    return body;
   }
 
   function agenti() {
+    const box = section('AI modely', 'V čem se otevírají chaty a koho si smí Claude vzít na pomoc.');
+    const pomoc = () => skupina('Pomocníci Clauda', [spoluprace(), gemini(), jev()],
+      'Claude si z povolených vybírá sám podle úkolu. Platí v nově otevřeném chatu.');
     if (!advanced()) {
-      const only = section('AI agenti',
-        'Claude, Gemini, nebo obojí — vyber nahoře. Gemini níž nainstaluješ a přihlásíš.');
-      only.appendChild(aiVolba());
-      only.appendChild(spoluprace());
-      only.appendChild(gemini());
-      only.appendChild(jev());
-      return only;
+      box.append(skupina('Nové chaty', [aiVolba()]), pomoc());
+      return box;
     }
-    const box = section('AI agenti',
-      'Každý tab se otevírá jedním z nich. Volba u projektu se pamatuje, ' +
-      'takže e-shop může jezdit v Claudeovi a experiment v něčem jiném.');
-    const summary = el('div', 'set-row');
+    const summary = el('div', 'set-row ns-souhrn');
     const list = el('div', 'onb-list');
     const ollama = el('div', 'set-note');
-    const btns = el('div', 'onb-btns');
     const check = el('button', 'btn ghost', 'Zkontrolovat znovu');
-    btns.appendChild(check);
-    box.append(aiVolba(), spoluprace(), novyChatAgent(), summary, list, ollama, btns);
+    check.type = 'button';
+    const prehled = el('div', 'ns-blok');
+    prehled.append(summary, list, ollama);
+    box.append(skupina('Nové chaty', [novyChatAgent()]), pomoc(),
+               skupina('Agenti v počítači', [prehled], 'Každý chat jede v jednom z nich. Volba u projektu se pamatuje.'));
 
     function busy(text) {
       summary.textContent = '';
-      summary.appendChild(el('span', 'set-dim', text));
+      summary.append(el('span', 'set-dim', text), check);
       check.disabled = true;
     }
 
@@ -1908,7 +1862,7 @@
       const dot = el('span', a.path ? 'set-ok' : 'set-dim', a.path ? '●' : '○');
       dot.style.color = a.path ? a.color : '';
       const col = el('span', 'onb-col');
-      const head = el('span', null, a.label + (a.version ? '  ' + a.version : ''));
+      const head = el('span', null, a.label + (/^[\w.+-]*\d[\w.+-]*$/.test(a.version || '') ? '  ' + a.version : ''));
       if (a.id === def) head.appendChild(el('b', 'set-dim', '  · výchozí'));
       col.appendChild(head);
       col.appendChild(el('small', null, a.path
@@ -1949,8 +1903,7 @@
       const all = data.agents || [];
       const ready = all.filter((a) => a.path);
       summary.textContent = '';
-      summary.appendChild(el('span', null,
-        ready.length + ' z ' + all.length + ' k dispozici'));
+      summary.append(el('span', null, 'Nainstalováno ' + ready.length + ' z ' + all.length), check);
       list.textContent = '';
       for (const a of all) list.appendChild(row(a, data.default));
       // Ollama je zvláštní: nainstalovaná nestačí, musí i běžet — bez toho
@@ -1990,8 +1943,6 @@
 
     check.onclick = () => load(true);
     if (agentsLast) draw(agentsLast); else load(false);
-    box.appendChild(gemini());
-    box.appendChild(jev());
     return box;
   }
 
@@ -2237,8 +2188,6 @@
      (pascaljura, Svobodici…). Na serveru jméno drží brána (účet), tam se tohle nekreslí. */
   function mojeJmeno() {
     const cfg = (state && state.config) || {};
-    const box = el('div', 'acc-jmeno');
-    const r = el('div', 'set-row');
     const inp = el('input', 'srv-input');
     inp.type = 'text';
     inp.maxLength = 60;
@@ -2259,67 +2208,54 @@
     };
     ok.onclick = uloz;
     inp.onkeydown = (ev) => { if (ev.key === 'Enter') uloz(); };
-    r.append(inp, ok);
-    box.append(el('div', 'set-title', 'Jméno na tomhle počítači'), r,
-      el('div', 'set-note', 'Ukazuje se vlevo dole místo jména ze systému. Prázdné = jméno ze systému. ' +
-        'Na serveru se jmenuješ podle účtu.'));
-    return box;
+    const ovl = el('div', 'ns-pole');
+    ovl.append(inp, ok);
+    return radek('Jméno', 'Jak ti Aladin říká tady v počítači. Prázdné = jméno ze systému.', ovl);
   }
 
-  function ucet() {
-    // Na serverovou instanci píše brána údaje o uživateli do konfigurace,
-    // takže se pozná podle nich — ne podle adresy, ta může být za proxy jaká chce.
-    const naServeru = !!(state.config && state.config.gateway_user);
+  const POSTA_PREDVOLBY = [
+    {k: 'wedos', nazev: 'WEDOS', host: 'wes1-smtp.wedos.net', port: 587},
+    {k: 'seznam', nazev: 'Seznam (Email Profi)', host: 'smtp.seznam.cz', port: 465},
+    {k: 'gmail', nazev: 'Gmail / Google Workspace', host: 'smtp.gmail.com', port: 587,
+     pozn: 'Gmail chce heslo aplikace (myaccount.google.com/apppasswords), ne běžné heslo.'},
+    {k: 'm365', nazev: 'Microsoft 365 / Outlook', host: 'smtp.office365.com', port: 587},
+    {k: 'jine', nazev: 'Jiný server', host: '', port: 587},
+  ];
 
-    const box = section('Účet',
-      naServeru
-        ? ''
-        : 'Na serveru máš vlastní prostor, který běží pořád a dostaneš se na ' +
-          'něj odkudkoli — z téhle appky i z telefonu.');
-
-    const body = el('div');
+  /* Účet. `cast` vrátí jen jeden blok pro jinou stránku (Členové, Weby lidí,
+     Chaty na serveru…) — pomocné funkce mají společné. */
+  function ucet(cast) {
+    const naSrv = naServeru();
+    if (cast) {
+      return ({clenove, posta: postaServeru, weby: webyLidi, zrcadlo: zrcadloBlok, napojeni: napojeniZeServeru})[cast]();
+    }
+    const box = section('Účet');
+    const body = el('div');            // kdo jsem
+    const srv = el('div');             // servery / karty prostoru
     box.appendChild(body);
     // Na serveru je účet a předplatné uvnitř bloku Claude (predplatne.js); na počítači samostatně.
-    if (!naServeru) box.appendChild(claudeUcet());
-    else {
+    if (!naSrv) box.appendChild(blok(claudeUcet()));
+    box.appendChild(srv);
+    if (naSrv && !state.guest) {
       const telefon = el('div');
       box.appendChild(telefon);
       fetch('/gw/whatsapp', {credentials: 'same-origin'}).then((r) => r.json()).then((d) => {
-        telefon.append(el('div', 'set-title', 'Telefon (WhatsApp)'), telefonUctu((d.moje || {}).telefon));
+        const t = telefonUctu((d.moje || {}).telefon);
+        telefon.append(blok(t, 'Telefon pro WhatsApp'));
       }).catch(() => {});
+    }
+    /* Kolečko, jméno, e-mail a tlačítka; pod tím profilovka a na počítači jméno. */
+    function profil(prof, inicialy) {
+      body.appendChild(skupina('', [prof, global.HubProfilovka ? HubProfilovka.nastaveni(inicialy) : null, naSrv ? null : mojeJmeno()]));
     }
 
     function busy(text) {
       body.textContent = '';
+      srv.textContent = '';
       body.appendChild(el('div', 'set-note', text));
     }
 
-    function who(u, extra) {
-      body.appendChild(el('div', 'acc-who', u.name || u.email || ''));
-      body.appendChild(el('div', 'set-note',
-        [u.name ? u.email : '',
-         u.role === 'admin' ? 'správce' : 'uživatel',
-         u.vault ? 'paměť „' + u.vault + '"' : '',
-         extra || ''].filter(Boolean).join(' · ')));
-    }
-
     // ---- hub na serveru ----
-    // Karta s ikonkou v nadpisu — Claude, počítač, zabezpečení vedle sebe
-    // přehledně, ne jako jeden dlouhý text pod sebou.
-    function card(block, ico) {
-      block.classList.add('acc-card');
-      const title = block.querySelector('.set-title');
-      if (title) {
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'ico');
-        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-        use.setAttribute('href', '#' + ico);
-        svg.appendChild(use);
-        title.prepend(svg);
-      }
-      return block;
-    }
-
     function drawServer() {
       const u = state.config.gateway_user || {};
       const zpet = HubServer.localBack();
@@ -2347,7 +2283,7 @@
       const name = u.name || u.email || '';
       const initials = name.split(/[\s.@]+/).filter(Boolean).slice(0, 2)
         .map((w) => w[0].toUpperCase()).join('');
-      prof.appendChild(el('span', 'acc-avatar', initials || '?'));
+      prof.appendChild(global.HubProfilovka ? HubProfilovka.vloz(el('span', 'acc-avatar'), initials) : el('span', 'acc-avatar', initials || '?'));
       const col = el('span', 'acc-id');
       col.appendChild(el('strong', null, name));
       col.appendChild(el('small', null, [u.name ? u.email : '',
@@ -2375,17 +2311,10 @@
       };
       acts.appendChild(out);
       prof.appendChild(acts);
-      body.appendChild(prof);
+      profil(prof, initials);
 
-      const cards = el('div', 'acc-cards');
-      cards.appendChild(card(HubPredplatne.serverBlock(io), 'i-hub'));
-      cards.appendChild(card(HubPocitac.serverBlock(io), 'i-laptop'));
-      cards.appendChild(card(zabezpeceni(), 'i-lock'));
-      cards.appendChild(card(pristup(), 'i-user'));
-      if (u.role === 'admin') cards.appendChild(card(clenove(), 'i-user'));
-      if (u.role === 'admin') cards.appendChild(card(postaServeru(), 'i-mail'));
-      if (u.role === 'admin') cards.appendChild(card(webyLidi(), 'i-folder'));
-      body.appendChild(cards);
+      srv.textContent = '';
+      srv.append(blok(HubPredplatne.serverBlock(io), 'Předplatné Claude'), blok(zabezpeceni()), blok(pristup()));
     }
 
     /* Členové serveru (gateway/tym.py, akce clen-pozvat / clen-znovu) — jen
@@ -2699,14 +2628,6 @@
        ze které brána posílá pozvánky. Jen správce. Heslo se stránce nikdy
        nevrací — prázdné pole při úpravě nechá uložené. Předvolby vyplní
        server a port u nejčastějších poskytovatelů. */
-    const POSTA_PREDVOLBY = [
-      {k: 'wedos', nazev: 'WEDOS', host: 'wes1-smtp.wedos.net', port: 587},
-      {k: 'seznam', nazev: 'Seznam (Email Profi)', host: 'smtp.seznam.cz', port: 465},
-      {k: 'gmail', nazev: 'Gmail / Google Workspace', host: 'smtp.gmail.com', port: 587,
-       pozn: 'Gmail chce heslo aplikace (myaccount.google.com/apppasswords), ne běžné heslo.'},
-      {k: 'm365', nazev: 'Microsoft 365 / Outlook', host: 'smtp.office365.com', port: 587},
-      {k: 'jine', nazev: 'Jiný server', host: '', port: 587},
-    ];
     function postaServeru() {
       const wrap = el('div', 'acc-sec');
       wrap.appendChild(el('div', 'set-title', 'E-mail serveru'));
@@ -3328,10 +3249,15 @@
     // ---- hub na počítači, nepřihlášený ----
     function drawLogin(data) {
       body.textContent = '';
-      body.appendChild(mojeJmeno());
-      if (data.note) body.appendChild(el('div', 'set-warn', '! ' + data.note));
-      if ((data.servers || []).length > 1) body.appendChild(serveryBlok(data));
-      body.appendChild(HubServer.panel(io, {
+      srv.textContent = '';
+      profil(null, (((state && state.user) || '?')[0] || '?').toUpperCase());
+      if (data.note) srv.appendChild(el('div', 'set-warn', '! ' + data.note));
+      if ((data.servers || []).length > 1) srv.appendChild(blok(serveryBlok(data)));
+      const prihl = el('div');
+      srv.appendChild(skupina('Přihlášení k serveru', [prihl],
+        'Na serveru máš vlastní prostor, který běží pořád a dostaneš se na něj i z telefonu.'));
+      prihl.className = 'ns-blok';
+      prihl.appendChild(HubServer.panel(io, {
         server: data.server || state.config.gw_server,
         email: (data.user && data.user.email) || state.config.gw_email,
         autoProbe: false,
@@ -3351,22 +3277,22 @@
     function drawIn(data) {
       const u = data.user || {};
       body.textContent = '';
-      body.appendChild(mojeJmeno());
+      srv.textContent = '';
 
       const prof = el('div', 'acc-profile');
       const name = u.name || u.email || '';
       const initials = name.split(/[\s.@]+/).filter(Boolean).slice(0, 2)
         .map((w) => w[0].toUpperCase()).join('');
-      prof.appendChild(el('span', 'acc-avatar', initials || '?'));
+      prof.appendChild(global.HubProfilovka ? HubProfilovka.vloz(el('span', 'acc-avatar'), initials) : el('span', 'acc-avatar', initials || '?'));
       const col = el('span', 'acc-id');
       col.appendChild(el('strong', null, name));
       col.appendChild(el('small', null, [u.name ? u.email : '', u.role === 'admin' ? 'správce' : '',
-        data.offline ? 'server teď neodpovídá' : '✓ přihlášeno k ' + (data.host || 'serveru')].filter(Boolean).join(' · ')));
+        data.offline ? 'server teď neodpovídá' : ''].filter(Boolean).join(' · ')));
       prof.appendChild(col);
       const acts = el('span', 'acc-acts');
       // Ne hlavní tlačítko: jde o přepnutí celého okna na rozhraní serveru. Zdroj Obsidianu a napojení
       // se přepíná dole u pole na psaní, okno přitom zůstává.
-      const open = el('button', 'btn ghost', 'Otevřít prostor na serveru (jiné rozhraní)');
+      const open = el('button', 'btn ghost', 'Otevřít prostor');
       open.title = 'Okno přejde do tvého prostoru na serveru (výkon serveru). Taby na počítači běží dál. ' +
         'Chceš jen Obsidian a napojení ze serveru? Přepni to dole u pole na psaní.';
       open.disabled = !!data.offline;
@@ -3380,10 +3306,9 @@
         err.textContent = '! ' + (res.error || 'Nepovedlo se.');
         err.hidden = false;
         open.disabled = false;
-        open.textContent = 'Otevřít prostor na serveru (jiné rozhraní)';
+        open.textContent = 'Otevřít prostor';
         if (res.kind === 'auth') load();
       };
-      acts.appendChild(open);
       const out = el('button', 'btn ghost', 'Odhlásit se');
       out.title = 'Zahodí přihlášení tohohle počítače k aktivnímu serveru. Ostatní zařízení zůstanou přihlášená.';
       out.onclick = async () => {
@@ -3401,23 +3326,14 @@
       };
       acts.appendChild(out);
       prof.appendChild(acts);
-      body.appendChild(prof);
-      body.appendChild(err);
+      profil(prof, initials);
       if (data.offline && data.note) {
-        body.appendChild(el('div', 'set-warn', '! ' + data.note + ' Zůstáváš přihlášený, jen se teď k serveru nedá.'));
+        srv.appendChild(el('div', 'set-warn', '! ' + data.note + ' Zůstáváš přihlášený, jen se teď k serveru nedá.'));
       }
-
-      const cards = el('div', 'acc-cards');
-      const sv = card(serveryBlok(data), 'i-hub');
-      sv.classList.add('acc-siroka');
-      cards.appendChild(sv);
-      cards.appendChild(card(zrcadloBlok(), 'i-book'));
-      cards.appendChild(card(napojeniZeServeru(), 'i-hub'));
-      cards.appendChild(card(HubPocitac.panel(io), 'i-laptop'));
-      cards.appendChild(card(HubPredplatne.panel(io), 'i-user'));
-      body.appendChild(cards);
-      body.appendChild(el('div', 'set-note',
-        'Heslo, záložní kódy a přístupy jiných lidí do tvého prostoru se mění v prostoru na serveru: Pracovat na serveru → Nastavení → Účet.'));
+      const servery = blok(serveryBlok(data));
+      servery.querySelector('.ns-karta').prepend(radek('Prostor na serveru', 'Okno přejde na server. Chaty v počítači běží dál. ' +
+        'Heslo a přístupy lidí se mění tam.', open), err);
+      srv.append(servery, blok(HubPredplatne.panel(io), 'Předplatné v prostoru na serveru'));
     }
 
     /* Počítač počítá, kopie chatů je na serveru (hub/zrcadlo.py): vypínač
@@ -3425,16 +3341,9 @@
     function zrcadloBlok() {
       const box = el('div', 'acc-sec');
       box.appendChild(el('div', 'set-title', 'Chaty na serveru'));
-      box.appendChild(el('div', 'set-note',
-        'Claude počítá na tomhle počítači a každý chat se po odpovědi sám zkopíruje do tvého ' +
-        'prostoru na serveru. Na telefonu ho hned vidíš a když ho tam otevřeš, převezme ho ' +
-        'telefon — tady Claude dopíše odpověď a pustí ho. Chat ze serveru si sem stejně vezmeš ' +
-        'klepnutím v seznamu. Kopírují se jen chaty, ne soubory.'));
-      const row = el('label', 'onb-row');
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = (state.config || {}).zrcadlo !== false;
-      row.append(cb, el('span', null, 'Kopírovat chaty na server'));
+      const cb = vypinac((state.config || {}).zrcadlo !== false, () => {});
+      const row = prep('Kopírovat chaty na server', 'Uvidíš je i na telefonu a můžeš v nich pokračovat. Kopírují se jen chaty, ne soubory.', true, () => {});
+      row.replaceChild(cb, row.lastChild);
       box.appendChild(row);
       const stav = el('div', 'set-note', 'zjišťuji…');
       box.appendChild(stav);
@@ -3460,15 +3369,9 @@
     function napojeniZeServeru() {
       const box = el('div', 'acc-sec');
       box.appendChild(el('div', 'set-title', 'Napojení ze serveru'));
-      box.appendChild(el('div', 'set-note',
-        'Napojení, která máš v prostoru na serveru (Todoist, GitHub, Ecomail, sdílená napojení, ' +
-        'firemní Obsidian…), používá Claude i tady na počítači. Přihlášení a klíče zůstávají na ' +
-        'serveru — sem se nic nekopíruje. Co máš i na počítači pod stejným jménem, použije Claude místní.'));
-      const row = el('label', 'onb-row');
-      const cb = el('input');
-      cb.type = 'checkbox';
-      cb.checked = (state.config || {}).server_napojeni !== false;
-      row.append(cb, el('span', null, 'Používat napojení ze serveru i tady'));
+      const cb = vypinac((state.config || {}).server_napojeni !== false, () => {});
+      const row = prep('Používat napojení ze serveru i tady', 'Todoist, GitHub, sdílená napojení, firemní Obsidian… Přihlášení a klíče zůstávají na serveru.', true, () => {});
+      row.replaceChild(cb, row.lastChild);
       box.appendChild(row);
       const list = el('div', 'set-note', 'zjišťuji…');
       box.appendChild(list);
@@ -3597,7 +3500,7 @@
         (err) => drawLogin({note: err.message}));
     }
 
-    if (naServeru) drawServer(); else load();
+    if (naSrv) drawServer(); else load();
     return box;
   }
 
@@ -4377,6 +4280,22 @@
   };
   const ROZ_STARE ={skilly: ['cc', 'skilly'], konektory: ['cc', 'mcp'], pluginy: ['cc', 'pluginy'], appka: ['paluba', 'pluginy']};
 
+  function napojeniStranka() {
+    const box = rozsireni();
+    const naPc = !naServeru();
+    const obal = el('div', 'ns-napojeni');
+    obal.appendChild(box);
+    if (naPc) {
+      // Napojení až při použití (hub/mcp_lina.py) — jen v appce na počítači.
+      obal.appendChild(skupina('Možnosti napojení', [
+        prep('Spouštět napojení až při použití', 'Šetří stovky MB paměti na chat. Platí v nově otevřených chatech.',
+          !(state.config && state.config.mcp_lina === false), (on) => ulozTise({mcp_lina: on})),
+      ]));
+      if ((state.config || {}).gw_logged_in) obal.appendChild(blok(ucet('napojeni')));
+    }
+    return obal;
+  }
+
   function rozsireni() {
     const box = section('Napojení a pluginy',
       'Claude Code Marketplace rozšiřuje Aladina v chatech — pluginy, napojení na služby a skilly. ' +
@@ -4887,30 +4806,18 @@
 
       const umi = el('div', 'set-note hlas-umi');
       umi.textContent = ev.connected
-        ? 'Zapnuté: 🎙 diktování do pole, 🔊 předčítání odpovědí a 🎧 hovor s Claudem — ' +
-          'klikni na vlnku vedle mikrofonu, mluv, po chvilce ticha se to pošle a odpověď se přečte.'
+        ? 'Zapnuté je diktování, předčítání odpovědí i hovor (vlnka vedle mikrofonu).'
         : 'Bez ElevenLabs mikrofon, hovor ani předčítání nejsou. Napoj ho vlastním API klíčem ' +
           '(platí se kredity tvého účtu ElevenLabs).';
       cteniWrap.appendChild(umi);
 
       if (!ev.connected && elevenForm) cteniWrap.appendChild(elevenPripojit(s));
-      if (ev.connected) cteniWrap.appendChild(elevenPanel(s));
-
       if (ev.connected) {
-        const row = el('label', 'onb-row hlas-auto');
-        const cb = el('input');
-        cb.type = 'checkbox';
-        cb.checked = !!(window.HubHlas && HubHlas.auto.get());
-        cb.disabled = !s.cteni;
-        cb.onchange = () => { if (window.HubHlas) HubHlas.auto.set(cb.checked); };
-        row.append(cb, el('span', null, 'Číst nové odpovědi nahlas'));
-        row.title = 'Jen v tabu, na který se díváš, a jen na tomhle zařízení.';
-        cteniWrap.appendChild(row);
-        // Na telefonu se title neukáže — co platí, musí být vidět.
-        cteniWrap.appendChild(el('div', 'set-note',
-          'Zaškrtnuté: odpovědi se čtou samy. Nezaškrtnuté: jen když klepneš na 🔊 u zprávy — nebo když zprávu nadiktuješ mikrofonem: pár minut potom se odpovědi čtou samy. ' +
-          'Při hovoru s Claudem (vlnka) se čtou vždycky. Tón si řekni přímo Claudovi ' +
-          '(„mluv pomaleji“, „klidněji“, „živěji“) — přeladí si hlas sám.'));
+        const cist = prep('Číst nové odpovědi nahlas', 'Vypnuté: přečtou se, jen když klepneš na reproduktor u zprávy nebo zprávu nadiktuješ. ' +
+          'Tón si řekni přímo Claudovi („mluv pomaleji“). Platí na tomhle zařízení.',
+          window.HubHlas && HubHlas.auto.get(), (on) => { if (window.HubHlas) HubHlas.auto.set(on); });
+        cist.querySelector('input').disabled = !s.cteni;
+        cteniWrap.append(skupina('', [cist]), skupina('Hlas a model', [elevenPanel(s)]));
         // Jak si Claude hlas na přání přeladil (hlas.js, značka [[hlas: …]]).
         const lad = window.HubHlas && HubHlas.ladeni ? HubHlas.ladeni.get() : {};
         const jm = {speed: 'rychlost', stability: 'stabilita', style: 'výraz'};
@@ -5025,7 +4932,12 @@
         }
         model.onchange = () => elevenVyber({model_id: model.value}, s);
         seznam.textContent = '';
-        for (const v of n.voices || []) {
+        // Nejdřív vybraný, vlastní a české; cizí hlasy až na požádání.
+        const blizke = (v) => v.id === ev.voice_id || v.own || v.cs;
+        const hlasy = (n.voices || []).slice().sort((a, b) => (b.id === ev.voice_id) - (a.id === ev.voice_id));
+        const dalsi = hlasy.filter((v) => !blizke(v));
+        const vse = dalsi.length === hlasy.length || seznam.dataset.vse === '1';
+        for (const v of vse ? hlasy : hlasy.filter(blizke)) {
           const r = el('div', 'eleven-voice' + (v.id === ev.voice_id ? ' on' : '') + (v.ok ? '' : ' off'));
           r.setAttribute('role', 'button');
           r.tabIndex = 0;
@@ -5045,6 +4957,12 @@
           const vyber = () => { if (v.id !== ev.voice_id) elevenVyber({voice_id: v.id, active: true}, s); };
           r.onclick = vyber;
           r.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vyber(); } };
+        }
+        if (!vse && dalsi.length) {
+          const b = el('button', 'btn ghost', 'Ukázat dalších ' + dalsi.length + ' hlasů');
+          b.type = 'button';
+          b.onclick = () => { seznam.dataset.vse = '1'; kresli(n); };
+          seznam.appendChild(b);
         }
         if (!(n.voices || []).length) seznam.appendChild(el('div', 'set-note', 'Na účtu nejsou žádné hlasy.'));
       }
@@ -5077,33 +4995,21 @@
 
   function aktualizace() {
     if (state.config && state.config.gateway_user) return aktualizaceServer();
-    const box = section('Aktualizace aplikace',
-      'Stáhne novou verzi aplikace a nainstaluje ji. Otevřené rozhovory se po ' +
-      'restartu vrátí.');
-    const info = el('span', 'set-ver', 'Nainstalováno: ' + state.version.version);
-    const infoRow = el('div', 'set-row');
-    infoRow.appendChild(info);
+    const box = section('Verze a aktualizace');
+    const infoRow = radek('Aladin ' + state.version.version, 'Otevřené chaty se po aktualizaci vrátí.', el('span'));
+    const info = infoRow.querySelector('.set-row-name');
+    infoRow.lastChild.className = 'ns-tl';
     box.appendChild(infoRow);
 
-    const autoRow = el('label', 'onb-row');
-    const autoCb = el('input');
-    autoCb.type = 'checkbox';
-    autoCb.checked = !(state.config && state.config.auto_update === false);
-    autoCb.onchange = () => { if (state.config) state.config.auto_update = autoCb.checked; save({auto_update: autoCb.checked}); };
-    autoRow.appendChild(autoCb);
-    const autoCol = el('span', 'onb-col');
-    autoCol.appendChild(el('span', null, 'Aktualizovat automaticky při spuštění'));
-    autoCol.appendChild(el('small', null, 'Při každém startu se podívá, jestli je novější verze, stáhne ji a nainstaluje. ' +
-      'Otevřené rozhovory se po restartu vrátí.'));
-    autoRow.appendChild(autoCol);
-    box.appendChild(autoRow);
+    box.appendChild(prep('Aktualizovat automaticky při spuštění', null,
+      !(state.config && state.config.auto_update === false), (on) => ulozTise({auto_update: on})));
 
     const status = el('div', 'set-status');
     box.appendChild(status);
 
-    const btns = el('div', 'onb-btns');
-    const check = el('button', 'actionbtn', 'Zjistit, jestli je novější');
-    const doIt = el('button', 'actionbtn', 'Aktualizovat');
+    const btns = infoRow.lastChild;
+    const check = el('button', 'btn ghost', 'Zkontrolovat');
+    const doIt = el('button', 'btn primary', 'Aktualizovat');
     doIt.hidden = true;
 
     check.onclick = async () => {
@@ -5155,7 +5061,7 @@
         } else if (r.changed) {
           status.className = 'set-status ok';
           doIt.hidden = true;
-          info.textContent = 'Nainstalováno: ' + r.now;
+          info.textContent = 'Aladin ' + r.now;
           /* Nová verze se projeví až po startu, tak si hub sáhne na restart
              sám. Otevřené taby se před tím uloží a nové okno je zase otevře —
              u Clauda se pokračuje v téže konverzaci (`--resume`). */
@@ -5220,16 +5126,7 @@
       if (start && !doIt.hidden) doIt.onclick();
     }).catch(() => {});
 
-    // Co v které verzi přibylo — vydání na GitHubu.
-    const gh = el('button', 'actionbtn', 'Co je nového');
-    gh.hidden = !advanced();
-    gh.onclick = () => io.open('https://github.com/' +
-      ((state.version && state.version.repo) || 'IT-Brno/aladin') + '/releases');
-
-    btns.appendChild(check);
-    btns.appendChild(doIt);
-    btns.appendChild(gh);
-    box.appendChild(btns);
+    btns.append(check, doIt);
     return box;
   }
 
@@ -5241,10 +5138,10 @@
     box.appendChild(view);
 
     const btns = el('div', 'onb-btns');
-    const refresh = el('button', 'actionbtn', 'Načíst znovu');
-    const copy = el('button', 'actionbtn', 'Zkopírovat hlášení');
-    const save = el('button', 'actionbtn', 'Uložit hlášení do souboru');
-    const clear = el('button', 'actionbtn', 'Vymazat log');
+    const refresh = el('button', 'btn ghost', 'Načíst znovu');
+    const copy = el('button', 'btn ghost', 'Zkopírovat hlášení');
+    const save = el('button', 'btn ghost', 'Uložit hlášení do souboru');
+    const clear = el('button', 'btn ghost', 'Vymazat log');
 
     const load = async () => {
       view.textContent = 'Načítám…';

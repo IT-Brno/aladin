@@ -1,5 +1,5 @@
 """
-Synchronizace osobního nastavení přes server (Nastavení → Synchronizace).
+Synchronizace osobního nastavení přes server (Nastavení → Data a synchronizace).
 
 Kdo má appku přihlášenou k serveru (Nastavení → Účet), má svoje nastavení
 uložené i tam (gateway/nastaveni_sync.py): na novém počítači se po přihlášení
@@ -52,7 +52,7 @@ SERVER_KAZDYCH = 60      # jak často se zeptá serveru, i když se tu nic nezm�
 SKUPINY = {
     "vzhled": ("Vzhled", "Motiv, světlý a tmavý režim, barva, písmo, velikost a šířka textu — pro počítač i telefon."),
     "osobni": ("O mně a odpovědi", "O mně, jak ti má Claude odpovídat, věta na úvodu a rychlé zprávy."),
-    "panel": ("Panel a lišta", "Co je v panelu vlevo a vedle tabů a agent pro nový chat."),
+    "panel": ("Okno a nové chaty", "Co je v panelu vlevo a vedle tabů a v čem se otevírá nový chat."),
     "hlas": ("Hlas", "Vybraný hlas a předčítání. Klíč k ElevenLabs zůstává jen na zařízení."),
     "agenti": ("Agenti", "Tvoji agenti a jejich pokyny. Paměť, podklady a složky zůstávají na zařízení."),
     "upozorneni": ("Oznámení", "Kdy a jak tě Aladin upozorní — zvlášť na počítači a na telefonu."),

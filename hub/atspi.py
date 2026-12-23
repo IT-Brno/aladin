@@ -108,9 +108,14 @@ def pick(rows, name="", role="", index=None):
     name = (name or "").strip().lower()
     if not name:
         raise UiError("Chybí název prvku (nebo jeho číslo ze seznamu).")
-    pool = [r for r in rows if not role or r["role"] == role]
+    # Novější AT-SPI hlásí „button“ tam, kde starší „push button“ — platí obojí.
+    same = lambda x: "button" if x == "push button" else x
+    pool = [r for r in rows if not role or same(r["role"]) == same(role)]
     exact = [r for r in pool if r["name"].lower() == name]
     near = exact or [r for r in pool if name in r["name"].lower()]
+    if len(near) > 1 and not role:
+        # Odkaz a jeho text se jmenují stejně — popisek se klikat ani přepisovat nedá.
+        near = [r for r in near if r["role"] not in LABELS] or near
     if not near:
         raise UiError(f"Prvek „{name}“ jsem na obrazovce nenašel. Nejdřív zavolej ui_prvky a vyber z něj.")
     if len(near) > 1:

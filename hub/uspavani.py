@@ -235,6 +235,19 @@ def ma_konverzaci(path):
     return False
 
 
+def naposled(session, path):
+    """Kdy se v chatu naposled něco dělo: psal nebo díval se člověk, přibylo
+    v konverzaci, nebo Claude naběhl. Překreslení obrazovky se nepočítá — Claude
+    Code ji občas obnoví sám (velikost okna, připojení stránky, vypršelá
+    mezipaměť) a chat stojící čtyři hodiny kvůli tomu nikdy neusnul."""
+    casy = [session.started, getattr(session, "_clovek_at", 0.0) or 0.0]
+    try:
+        casy.append(os.path.getmtime(path))
+    except (OSError, TypeError):
+        casy.append(session.posledni)            # bez konverzace platí i obrazovka
+    return max(casy)
+
+
 def muze_spat(session, klid):
     """(ano/ne, id konverzace k obnově nebo '')."""
     from . import cteni, restart
@@ -246,17 +259,19 @@ def muze_spat(session, klid):
         return False, ""
     if getattr(session, "ukol", None):
         return False, ""
-    if time.time() - session.posledni < klid:
+    path = core.transcript_for(session)
+    if time.time() - naposled(session, path) < klid:
         return False, ""
     if not bezi_claude(session):
         return False, ""
-    path = core.transcript_for(session)
     if not path or not os.path.isfile(path):
         # Nový tab bez jediné zprávy: Claude se po probuzení pustí znovu čistý.
         return True, ""
     od_ms = int(session.started * 1000)
     try:
         if restart._uprostred_prace(path, od_ms) or cteni.pozadi(path, od_ms):
+            return False, ""
+        if cteni.nejde_uspat(path, od_ms):
             return False, ""
         fronta, _ = restart._fronta_a_prace(path, od_ms)
         if fronta:

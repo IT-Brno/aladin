@@ -63,7 +63,7 @@ def _info(s):
                        "v Napojení tlačítko Sdílet).", "odkaz": ""}
     if name in ("server",) or "server_napojeni_mcp" in target or "server_mcp.py" in target:
         return {"lze": False, "kde": "Napojení ze serveru",
-                "jak": "Aladin ho drží podle přihlášení k serveru. Vypnout jde v Nastavení → Účet → "
+                "jak": "Aladin ho drží podle přihlášení k serveru. Vypnout jde v Nastavení → Napojení a pluginy → "
                        "Napojení ze serveru, odebrat ho na serveru, kde je nastavené.", "odkaz": ""}
     if name in APP_JMENA or APP_SKRIPTY.search(target):
         return {"lze": False, "kde": "Součást appky",

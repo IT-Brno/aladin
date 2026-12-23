@@ -119,7 +119,7 @@
 
   const TRUST_NOTE =
     'Platí jen pro tvůj prostor a jen dokud je tady aplikace otevřená. Každý přístup se ' +
-    'zapíše do přehledu a posledních pár uvidíš v Nastavení → Účet. Na počítač tak ' +
+    'zapíše do přehledu a posledních pár uvidíš v Nastavení → Počítač. Na počítač tak ' +
     'dosáhne i ten, kdo spravuje server — zapínej jen u serveru, kterému věříš.';
 
 
@@ -548,7 +548,7 @@
       const choice = tiles(level, (id) => { level = id; choice.set(id); });
       body.appendChild(choice);
       body.appendChild(el('p', 'onb-note pc-trust', TRUST_NOTE +
-        ' Změníš to kdykoli v Nastavení → Účet.'));
+        ' Změníš to kdykoli v Nastavení → Počítač.'));
       const err = el('div', 'srv-status err');
       err.hidden = true;
       body.appendChild(err);
@@ -649,7 +649,7 @@
     drop.onclick = () => act('ukol-zahodit', () => io.toast('Úkol zahozen.'));
     later.onclick = () => {
       root.remove();
-      io.toast('Úkol počká — najdeš ho v Nastavení → Účet.');
+      io.toast('Úkol počká — najdeš ho v Nastavení → Počítač.');
     };
   }
 
@@ -829,7 +829,7 @@
       } else {
         body.appendChild(el('div', 'set-note',
           'Claude v prostoru teď na žádný tvůj počítač nedosáhne. Zapíná se v aplikaci ' +
-          'Aladin na počítači (Nastavení → Účet → Claude ze serveru na tomhle ' +
+          'Aladin na počítači (Nastavení → Počítač → Claude ze serveru na tomhle ' +
           'počítači) a funguje, dokud je aplikace otevřená. Co má počkat, než se počítač ' +
           'připojí, řekni Claudovi — nechá mu úkol a Claude na počítači ho pak dodělá.'));
       }
@@ -896,7 +896,7 @@
         .sort((x, y) => Number(!!(y.online && y.access)) - Number(!!(x.online && x.access)));
       const items = [{heading: vsechny.length > 1 ? 'Počítače' : 'Počítač'}];
       if (!vsechny.length) {
-        items.push({icon: 'i-laptop', label: 'Žádný počítač — v appce na PC zapni Nastavení → Účet → Claude ze serveru',
+        items.push({icon: 'i-laptop', label: 'Žádný počítač — v appce na PC zapni Nastavení → Počítač → Claude ze serveru',
                     color: 'var(--red)', run: () => {}});
       }
       for (const c of vsechny) {
@@ -927,7 +927,7 @@
         const titulek = list.length
           ? list.map((c) => 'Připojený počítač ' + c.name + ' (' + c.access_label + ')').join('\n')
           : bezPristupu.length
-            ? 'Počítač ' + bezPristupu[0].name + ' je zapnutý, ale v appce na PC má vypnutý přístup (Nastavení → Účet)'
+            ? 'Počítač ' + bezPristupu[0].name + ' je zapnutý, ale v appce na PC má vypnutý přístup (Nastavení → Počítač)'
             : 'Žádný počítač není připojený';
         // Zvýraznit, když Claude na počítači právě něco dělá; mezitím se
         // ptát častěji, ať ikona nezaostává.

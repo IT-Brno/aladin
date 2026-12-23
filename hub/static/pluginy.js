@@ -953,7 +953,7 @@
         r.style.animationDelay = Math.min(i, 20) * 30 + 'ms';
         if (bezVaultu && !x.installed) {
           r.classList.add('plg-zasedle');
-          r.title = 'Tenhle skill pracuje s Obsidian vaultem — nejdřív si ho nastav (Nastavení → Paměť).';
+          r.title = 'Tenhle skill pracuje s Obsidian vaultem — nejdřív si ho nastav (Nastavení → Odpovědi a paměť).';
         } else if (x.installed) {
           tlacitka.appendChild(tlacitko('Odebrat', async () => {
             if (await HubDialog.confirm('Odebrat skill /' + x.name + '? Příkaz pak v chatech nebude.',

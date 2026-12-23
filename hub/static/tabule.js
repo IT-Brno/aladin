@@ -1,17 +1,21 @@
 /* Tabule — společná kreslicí plocha člověka a Clauda u jednoho chatu (hub/tabule.py).
  *
  * Vlevo plátno: člověk kreslí perem, obdélníky, elipsy, šipky, text, lístečky
- * a sekce; výběrem je přesouvá, gumou maže, Ctrl+Z vrací. „Poslat Aladinovi“
- * udělá z tabule PNG, server k němu složí přesný popis (co je kde, co vede
- * kam) a zpráva odejde do chatu jako od člověka. „Zeptat se na část“ pošle jen
- * označený výřez (jako „Comment on an area“ u Claude Whiteboards).
+ * a sekce; výběrem je přesouvá, gumou maže, Ctrl+Z vrací. Dole je pole na
+ * zprávu s diktováním a hovorem. S novou kresbou se k ní přiloží PNG a server
+ * složí přesný popis (co je kde, co vede kam), beze změny odejde jen text.
+ * „Zeptat se na část“ pošle jen označený výřez.
+ *
+ * Písmena vždycky píšou: do otevřeného textu, do vybraného tvaru, jinak do
+ * zprávy. Nástroje proto mají zkratky s Altem — holé písmeno dřív místo psaní
+ * tiše přepnulo nástroj.
  *
  * Claude kreslí blokem ```tabule {"prvky":[…]} ve své odpovědi. Tabule ho
  * najde ve čtení přepisu a nakreslí postupně: Claudík (u agenta jeho postavička
  * v jeho barvě) jede s perem po čáře, obrys se odkrývá, text se dopisuje a nad
  * ním je popisek, co zrovna kreslí. Omezení pohybu = hotový obrázek hned.
  *
- * Vpravo „Co Aladin dělá“: nástroje z přepisu jako karty (čte, píše, spouští,
+ * Vpravo „Rozhovor“: zprávy z chatu a mezi nimi nástroje jako karty (čte, píše, spouští,
  * hledá, prohlížeč), podagenti jako postavičky, které při práci poskakují
  * a po dokončení se zaradují, a kliky ve vestavěném prohlížeči jako snímek
  * karty se značkou místa, kam Claude klikl (br-akce → /api/tabule-snimek).
@@ -25,16 +29,16 @@
   const LISTKY = ['#fde68a', '#bbf7d0', '#bfdbfe', '#fbcfe8'];
   const AGENT_BARVY = {Explore: '#0891b2', Plan: '#7c3aed', 'general-purpose': '#ea580c', 'claude-code-guide': '#16a34a'};
   const NASTROJE = [
-    ['vyber', 'Výběr a přesun (V)', 'v', '<path d="M5 3l12 7-5.5 1.5L14 18l-2.5 1-2.5-6L5 16z"/>'],
-    ['pero', 'Pero (P)', 'p', '<path d="M4 20c3-1 5-4 8-8l4-4 2 2-4 4c-4 3-7 5-10 6z"/><path d="M15 6l3 3"/>'],
-    ['box', 'Obdélník (R)', 'r', '<rect x="4" y="6" width="16" height="12" rx="2"/>'],
-    ['elipsa', 'Elipsa (O)', 'o', '<ellipse cx="12" cy="12" rx="8" ry="6"/>'],
-    ['sipka', 'Šipka (A)', 'a', '<path d="M4 18L19 6"/><path d="M12 6h7v7"/>'],
-    ['text', 'Text (T)', 't', '<path d="M5 6h14M12 6v13"/>'],
-    ['listek', 'Lísteček (N)', 'n', '<path d="M5 4h14v10l-5 6H5z"/><path d="M14 20v-6h5"/>'],
-    ['sekce', 'Sekce (S)', 's', '<rect x="3" y="5" width="18" height="15" rx="2" stroke-dasharray="3 2"/><path d="M3 9h8"/>'],
-    ['guma', 'Guma (E)', 'e', '<path d="M8 20h12"/><path d="M4 15l8-8 6 6-6 6H8z"/>'],
-    ['ruka', 'Posun plochy (H, nebo mezerník)', 'h', '<path d="M8 12V6a1.5 1.5 0 013 0v5M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 12.5a1.5 1.5 0 012.5-1.5z"/>'],
+    ['vyber', 'Výběr a přesun (Alt+V)', 'v', '<path d="M5 3l12 7-5.5 1.5L14 18l-2.5 1-2.5-6L5 16z"/>'],
+    ['pero', 'Pero (Alt+P)', 'p', '<path d="M4 20c3-1 5-4 8-8l4-4 2 2-4 4c-4 3-7 5-10 6z"/><path d="M15 6l3 3"/>'],
+    ['box', 'Obdélník (Alt+R)', 'r', '<rect x="4" y="6" width="16" height="12" rx="2"/>'],
+    ['elipsa', 'Elipsa (Alt+O)', 'o', '<ellipse cx="12" cy="12" rx="8" ry="6"/>'],
+    ['sipka', 'Šipka (Alt+A)', 'a', '<path d="M4 18L19 6"/><path d="M12 6h7v7"/>'],
+    ['text', 'Text (Alt+T)', 't', '<path d="M5 6h14M12 6v13"/>'],
+    ['listek', 'Lísteček (Alt+N)', 'n', '<path d="M5 4h14v10l-5 6H5z"/><path d="M14 20v-6h5"/>'],
+    ['sekce', 'Sekce (Alt+S)', 's', '<rect x="3" y="5" width="18" height="15" rx="2" stroke-dasharray="3 2"/><path d="M3 9h8"/>'],
+    ['guma', 'Guma (Alt+E)', 'e', '<path d="M8 20h12"/><path d="M4 15l8-8 6 6-6 6H8z"/>'],
+    ['ruka', 'Posun plochy (Alt+H, nebo mezerník)', 'h', '<path d="M8 12V6a1.5 1.5 0 013 0v5M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-4L4 12.5a1.5 1.5 0 012.5-1.5z"/>'],
     ['oblast', 'Zeptat se na část tabule', 'q', '<rect x="4" y="4" width="11" height="11" stroke-dasharray="3 2"/><path d="M14 14l6 6"/>'],
   ];
 
@@ -316,6 +320,16 @@
     ta.onchange = () => { VZHLED.pokyn = ta.value.trim(); uloz(); };
     l.appendChild(ta);
     box.appendChild(l);
+    const auto = el('label', 'tb-vz-auto');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.checked = samo();
+    cb.onchange = () => {
+      try { localStorage.setItem('hub-tabule-auto', cb.checked ? '1' : '0'); } catch (_) { /* soukromé okno */ }
+      if (D) naplanujAuto();
+    };
+    auto.append(el('span', null, 'Poslat kresbu samo, když přestanu kreslit'), cb);
+    box.appendChild(auto);
     ta.value = VZHLED.pokyn;
     nactiVzhled().then(() => { u1(); u2(); if (document.activeElement !== ta) ta.value = VZHLED.pokyn; });
     return box;
@@ -574,7 +588,7 @@
     if (t.typ === 'ruka') { ulozit(); return; }
     if (t.typ === 'guma') { if (t.smazano) { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); } return; }
     if (t.typ === 'presun') { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); return; }
-    if (t.typ === 'oblast') { if (t.el) t.el.remove(); if (t.r && t.r[2] - t.r[0] > 12) zeptatSeNa(t.r); return; }
+    if (t.typ === 'oblast') { if (t.r && t.r[2] - t.r[0] > 12) zeptatSeNa(t.r, t.el); else if (t.el) t.el.remove(); return; }
     const p = t.p;
     const r = ram(p);
     const malo = p.body ? (p.typ === 'sipka' ? Math.hypot(r[2] - r[0], r[3] - r[1]) < 8 : false) : Math.abs(p.w) < 6 && Math.abs(p.h) < 6;
@@ -609,7 +623,8 @@
     const [sx, sy] = naObrazovku(r[0], r[1]);
     const ta = el('textarea', 'tb-edit');
     ta.value = p.text || '';
-    ta.placeholder = p.typ === 'sekce' ? 'Název sekce' : 'Napiš…';
+    ta.placeholder = p.typ === 'sekce' ? 'Název sekce' : mamHlas ? 'Napiš, nebo namluv…' : 'Napiš…';
+    ta._prvek = p;
     const plocha = svg.getBoundingClientRect(), base = root.querySelector('.tb-plocha').getBoundingClientRect();
     Object.assign(ta.style, {left: (sx + plocha.left - base.left) + 'px', top: (sy + plocha.top - base.top) + 'px',
       width: Math.max(140, (r[2] - r[0]) * D.view.z) + 'px', height: Math.max(40, Math.min(160, (r[3] - r[1]) * D.view.z)) + 'px'});
@@ -618,6 +633,7 @@
     let hotovo = false;
     const konec = (ulozit_) => {
       if (hotovo) return;
+      if (ta._diktuje) return;                 // přepis se teprve doplní
       hotovo = true;
       const text = ta.value.trim();
       ta.remove();
@@ -632,7 +648,8 @@
       if (ev.key === 'Escape') konec(false);
     });
     ta.addEventListener('blur', () => konec(true));
-    setTimeout(() => ta.focus(), 0);
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
+    return ta;
   }
 
   /* ── export do PNG a odeslání ──────────────────────────────────────────── */
@@ -671,48 +688,78 @@
       return q;
     });
   }
-  async function poslat(poznamka, oblast) {
-    if (!D) return;
-    const tab = D.tab;
-    if (!tab || !tab.composer || !tab.id) { toast('Chat teď neběží — tabuli nemá komu poslat.'); return; }
-    const lidske = D.prvky.filter((p) => !p.odClauda);
-    if (!lidske.length && !poznamka) { toast('Na tabuli zatím nic nenakreslil(a) jsi.'); return; }
+  /* Pošle zprávu z tabule. `sama` = odchází z hovoru nebo po pauze: rozepsaný text v poli nechá být. */
+  let odesila = false;
+  async function poslat(poznamka, oblast, sama) {
+    if (!D || odesila) return false;
+    const d = D, tab = d.tab, pole = root.querySelector('.tb-pozn');
+    if (!tab || !tab.composer || !tab.id) { toast('Chat teď neběží, tabuli nemá komu poslat.'); return false; }
+    const lidske = JSON.stringify(d.prvky.filter((p) => !p.odClauda));
+    const kresba = !!oblast || (lidske !== '[]' && lidske !== d.poslano);
+    if (!kresba && !poznamka) {
+      toast(lidske === '[]' ? 'Napiš zprávu, nebo něco nakresli.' : 'Tuhle kresbu už Aladin má. Napiš, co s ní.');
+      pole.focus();
+      return false;
+    }
+    odesila = true;
     const tl = root.querySelector('.tb-poslat');
     tl.disabled = true;
     try {
-      const f = await png(oblast);
-      const out = await api('tabule-poslat', {png: f.png, prvky: proPopis(D.prvky, f.x, f.y, oblast), w: f.w, h: f.h,
-        poznamka: (oblast ? 'Otázka k označené části tabule: ' : '') + (poznamka || ''), navod: !D.poucen});
-      const ok = IO.posli ? IO.posli(tab, out.text) : false;
-      if (ok === false) throw new Error('Pole zprávy teď není vidět — přepni na chat a zkus to znovu.');
-      D.poucen = true;
-      // Popis i obrázek mají souřadnice od levého horního rohu výřezu — Claude
-      // v nich odpoví, tak se jeho kresba posune zpátky na tabuli.
-      D.pocatek = [f.x, f.y];
-      D.poslano = JSON.stringify(lidske);
+      let text = poznamka, f = null;
+      if (kresba) {
+        f = await png(oblast);
+        text = (await api('tabule-poslat', {png: f.png, prvky: proPopis(d.prvky, f.x, f.y, oblast), w: f.w, h: f.h,
+          poznamka: (oblast ? 'Otázka k označené části tabule: ' : '') + (poznamka || (oblast ? 'Co si o téhle části myslíš?' : '')),
+          navod: !d.poucen})).text;
+      } else if (!d.poucen) text = (await api('tabule-poslat', {poznamka})).text;
+      const ok = IO.posli ? IO.posli(tab, text) : false;
+      if (ok === false) throw new Error('Zprávu teď nejde odeslat. Vrať se do chatu a zkus to tam.');
+      d.poucen = true;
+      if (f) {
+        // Popis i obrázek mají souřadnice od levého horního rohu výřezu — Claude
+        // v nich odpoví, tak se jeho kresba posune zpátky na tabuli.
+        d.pocatek = [f.x, f.y];
+        if (!oblast) d.poslano = lidske;
+      }
       ulozit();
-      root.querySelector('.tb-pozn').value = '';
-      stavRadek('Odesláno Aladinovi — čeká se na odpověď.');
+      if (!sama) { pole.value = ''; vyskaPole(); }
+      zrusOblast();
+      d.posledni = {co: 'premysli', text: 'čte tvou zprávu', at: Date.now()};
+      schovejBublinu();
+      kresliRail();
+      return true;
     } catch (e) {
       toast(e.message || String(e));
+      return false;
     } finally {
+      odesila = false;
       tl.disabled = false;
     }
   }
-  function zeptatSeNa(oblast) {
-    const otazka = global.prompt ? global.prompt('Na co se chceš u označené části zeptat?', '') : '';
-    if (otazka === null) return;
-    poslat(otazka || 'Co si o téhle části myslíš?', oblast);
+  /* Označená část: zůstane vyznačená a dotaz se píše dole do pole. */
+  let oblast = null, oblastEl = null;
+  function zeptatSeNa(r, ram_) {
+    zrusOblast();
+    oblast = r; oblastEl = ram_;
+    root.querySelector('.tb-oblast').hidden = false;
+    root.querySelector('.tb-pozn').focus();
+    vyberNastroj('vyber');
+  }
+  function zrusOblast() {
+    if (oblastEl) oblastEl.remove();
+    oblast = null; oblastEl = null;
+    if (root) root.querySelector('.tb-oblast').hidden = true;
   }
   /* „Poslat sám po pauze“: když člověk přestane kreslit, Claude to dostane. */
   let autoT = null;
+  const samo = () => { try { return localStorage.getItem('hub-tabule-auto') === '1'; } catch (_) { return false; } };
   function naplanujAuto() {
     clearTimeout(autoT);
-    if (!D || !root.querySelector('.tb-auto input').checked) return;
+    if (!D || !samo()) return;
     autoT = setTimeout(() => {
       if (!D || tah || root.querySelector('.tb-edit')) return naplanujAuto();
       const lidske = JSON.stringify(D.prvky.filter((p) => !p.odClauda));
-      if (lidske !== D.poslano && lidske !== '[]') poslat(root.querySelector('.tb-pozn').value.trim());
+      if (lidske !== D.poslano && lidske !== '[]' && !root.querySelector('.tb-pozn').value.trim()) poslat('', null, true);
     }, 4000);
   }
   async function stahnout() {
@@ -845,7 +892,8 @@
       const post = postava(z.kdo);
       if (z.smazat) d.prvky = d.prvky.filter((p) => !p.odClauda);
       const celek = z.popis || '';
-      stavRadek(post.jmeno + ' kreslí na tabuli' + (celek ? ': ' + celek : '…'));
+      d.posledni = {co: 'pise', text: 'kreslí na tabuli' + (celek ? ': ' + celek : ''), at: Date.now()};
+      kresliRail();
       if (bezPohybu() || d.preskoc) {
         d.prvky.push(...z.prvky);
         kresli();
@@ -864,7 +912,7 @@
     d.kresli = false;
     d.preskoc = false;
     schovejKreslice();
-    stavRadek('');
+    
   }
   function dokresliHned() { if (D) D.preskoc = true; }
   function ukazNa(r) {
@@ -945,6 +993,11 @@
     const ts = Date.now();
     if (b.kind === 'say') {
       for (const blok of bloky(b.text)) prijmiKresbu(blok, '', zivy);
+      if (String(b.text || '').trim()) {
+        const z = {zprava: true, od: 'aladin', text: String(b.text), at: ts, stav: 'hotovo'};
+        d.karty.push(z);
+        if (zivy) ukazBublinu(z);
+      }
       if (zivy) d.posledni = {co: 'premysli', text: 'píše odpověď', at: ts};
     } else if (b.kind === 'tool') {
       const [cls, sloveso, ik] = druh(b);
@@ -974,14 +1027,41 @@
         if (zivy && d.posledni) d.posledni = {co: 'premysli', text: 'přemýšlí', at: ts};
       }
     } else if (b.kind === 'me') {
+      const t = mojeZprava(b);
+      if (t) d.karty.push({zprava: true, od: 'ja', text: t, at: ts, stav: 'hotovo'});
       if (zivy) d.posledni = {co: 'premysli', text: 'čte tvou zprávu', at: ts};
     }
-    if (d.karty.length > 80) d.karty.splice(0, d.karty.length - 80);
+    if (d.karty.length > 120) d.karty.splice(0, d.karty.length - 120);
   }
-  function stavRadek(text) {
-    const n = root && root.querySelector('.tb-stav');
-    if (n) { n.textContent = text; n.hidden = !text; }
+  /* Moje zpráva do rozhovoru: u zprávy z tabule jen to, co člověk napsal — cestu
+     k obrázku, popis prvků a návod čte Claude, ne on. */
+  function mojeZprava(b) {
+    const t = String(b.text || '').trim();
+    if (!t || b.tichy || b.prikaz || /^\[hub\] /.test(t)) return '';
+    return (/^\[Tabule\] /.test(t) ? t.slice(9).split('\n')[0] : t).slice(0, 1500);
   }
+  function zpravaEl(k) {
+    if (k._el) return k._el;
+    const n = el('div', 'tb-zpr ' + k.od);
+    const V_ = global.HubVault;
+    let html = '';
+    if (k.od === 'aladin' && V_ && V_.render) {
+      let t = bezZnacky(k.text);
+      if (global.HubHlas && global.HubHlas.bezZnacky) t = global.HubHlas.bezZnacky(t, false);
+      try { html = V_.render(t, {resolve: () => '', image: () => '', breaks: true}).html; } catch (_) { /* holý text */ }
+    }
+    if (html) n.innerHTML = html; else n.textContent = k.text;
+    k._el = n;
+    return n;
+  }
+  /* Zavřený rozhovor (telefon): odpověď se ukáže jako bublina nad polem. */
+  function ukazBublinu(z) {
+    const n = root && root.querySelector('.tb-odpoved');
+    if (!n || !root.classList.contains('bez-railu')) return;
+    n.querySelector('.tb-odp-tx').replaceChildren(zpravaEl({...z, _el: null}));
+    n.hidden = false;
+  }
+  function schovejBublinu() { const n = root && root.querySelector('.tb-odpoved'); if (n) n.hidden = true; }
 
   /* ── kliky ve vestavěném prohlížeči (br-akce) ──────────────────────────── */
   function naAkce(msg) {
@@ -1159,8 +1239,11 @@
       seznam.addEventListener('scroll', () => { if (D) D.railDole = seznam.scrollHeight - seznam.scrollTop - seznam.clientHeight < 60; });
     }
     const dole = d.railDole !== false;
-    const posl = d.karty.filter((k) => !k.agent && !k.sloucena).slice(-40);
-    const karty = posl.length ? posl.map(kartaEl) : [el('div', 'tb-nic', 'Až Aladin něco udělá (přečte soubor, spustí příkaz, klikne v prohlížeči), objeví se to tady.')];
+    const posl = d.karty.filter((k) => !k.agent && !k.sloucena).slice(-60);
+    const karty = posl.length ? posl.map((k) => (k.zprava ? zpravaEl(k) : kartaEl(k)))
+      : [el('div', 'tb-nic', 'Tady uvidíš rozhovor a co Aladin právě dělá.')];
+    const cekaNaMe = root.querySelector('.tb-ceka');
+    cekaNaMe.hidden = !(d.tab && d.tab.ceka);
     if (karty.length !== seznam.children.length || karty.some((n, i) => seznam.children[i] !== n)) seznam.replaceChildren(...karty);
     if (dole) seznam.scrollTop = seznam.scrollHeight;
   }
@@ -1172,21 +1255,25 @@
     root.innerHTML =
       '<div class="tb-hlava"><div class="tb-nazev"><b>Tabule</b><span class="tb-chat"></span></div>' +
       '<div class="tb-hl-akce"><button class="tb-btn tb-vz-prep" title="Barva plátna, tvary a jak má Aladin kreslit" aria-expanded="false">Vzhled</button>' +
-      '<button class="tb-btn tb-rail-prep" title="Co Aladin dělá">Průběh</button>' +
+      '<button class="tb-btn tb-rail-prep" title="Rozhovor a co Aladin dělá">Rozhovor</button>' +
       '<button class="tb-btn tb-export" title="Stáhnout tabuli jako PNG">PNG</button>' +
       '<button class="tb-x" title="Zavřít (Esc)" aria-label="Zavřít">×</button></div></div>' +
       '<div class="tb-telo"><div class="tb-plocha">' +
       '<div class="tb-nastroje" role="toolbar"></div>' +
-      '<div class="tb-prazdno">Kresli, piš, lep lístečky. Aladin to uvidí, až klepneš na <b>Poslat Aladinovi</b>' +
-      ' — a umí ti na tabuli odpovědět kresbou.</div>' +
-      '<div class="tb-stav" hidden></div>' +
+      '<div class="tb-prazdno">Kresli, lep lístečky, nebo rovnou piš. Zpráva jde do pole dole a Aladin umí odpovědět i kresbou.</div>' +
       '<div class="tb-kreslic" hidden><div class="tb-kr-fig"></div><svg class="tb-kr-pero" viewBox="0 0 24 24" width="16" height="16">' +
       '<path d="M3 21l3-1 12-12-2-2L4 18z" fill="currentColor"/></svg>' +
       '<div class="tb-kr-bublina"><b class="tb-kr-jmeno"></b> <span class="tb-kr-co"></span></div></div>' +
-      '<div class="tb-dole"><input class="tb-pozn" placeholder="Poznámka k tabuli (nepovinné)…" maxlength="2000">' +
-      '<label class="tb-auto" title="Když přestaneš na pár vteřin kreslit, tabule odejde sama"><input type="checkbox"> sám po pauze</label>' +
-      '<button class="tb-poslat">Poslat Aladinovi</button></div>' +
-      '</div><aside class="tb-rail"><div class="tb-rail-h">Co Aladin dělá</div>' +
+      '<div class="tb-dole"><div class="tb-odpoved" hidden><div class="tb-odp-tx"></div>' +
+      '<button class="tb-odp-x" title="Schovat" aria-label="Schovat odpověď">×</button></div>' +
+      '<button class="tb-ceka" hidden>Aladin čeká na tvoji volbu. Otevřít chat</button>' +
+      '<div class="tb-pole"><button class="tb-oblast" hidden title="Zrušit označení">Označená část <span aria-hidden="true">×</span></button>' +
+      '<textarea class="tb-pozn" rows="1" placeholder="Napiš Aladinovi…" aria-label="Zpráva Aladinovi" maxlength="4000"></textarea>' +
+      '<button class="composer-hovor tb-hovor" title="Hovor s Aladinem: mluv, po pauze se to pošle a odpověď se přečte" aria-label="Hovor s Aladinem" hidden><svg class="ico"><use href="#i-hovor"/></svg></button>' +
+      '<button class="composer-mic tb-mic" title="Diktovat: klikni, mluv, klikni znovu" aria-label="Diktovat" hidden><svg class="ico"><use href="#i-mic"/></svg></button>' +
+      '<button class="tb-mic-zap" title="Zapnout diktování a hovor" aria-label="Zapnout diktování a hovor" hidden><svg class="ico"><use href="#i-mic"/></svg></button>' +
+      '<button class="tb-poslat" title="Poslat (Enter)" aria-label="Poslat"><svg class="ico"><use href="#i-up"/></svg></button></div></div>' +
+      '</div><aside class="tb-rail"><div class="tb-rail-h">Rozhovor</div>' +
       '<div class="tb-scena co-klid"><div class="tb-sc-fig"></div><div class="tb-sc-tx"><b class="tb-sc-jmeno">Aladin</b>' +
       '<span class="tb-sc-co"></span></div><div class="tb-sc-rekv"><i></i><i></i><i></i></div></div>' +
       '<div class="tb-tlupa" hidden></div><div class="tb-karty"></div></aside></div>';
@@ -1217,7 +1304,9 @@
     const akce = [['Zpět (Ctrl+Z)', '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>', () => zpet()],
       ['Znovu (Ctrl+Shift+Z)', '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>', () => vpred()],
       ['Smazat vše', '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', () => {
-        if (D.prvky.length && (!global.confirm || global.confirm('Smazat celou tabuli?'))) zmena(() => { D.prvky = []; });
+        if (!D.prvky.length) return;
+        zmena(() => { D.prvky = []; });
+        toast('Tabule je prázdná. Ctrl+Z ji vrátí.');
       }]];
     for (const [title, path, fn] of akce) {
       const b = el('button', 'tb-n');
@@ -1241,9 +1330,16 @@
     svg.addEventListener('pointermove', onMove);
     svg.addEventListener('pointerup', onUp);
     svg.addEventListener('pointercancel', onUp);
+    // Dvojklik: do tvaru se píše, na prázdném místě vznikne text.
     svg.addEventListener('dblclick', (ev) => {
       const p = prvekPod(ev);
       if (p && p.typ !== 'cara' && p.typ !== 'tabulka') upravText(p);
+      else if (!p && nastroj === 'vyber') {
+        const [x, y] = naSvet(ev);
+        const novy = {id: nid(), typ: 'text', x, y: y - 12, vel: 20, text: '', barva};
+        zmena(() => D.prvky.push(novy));
+        upravText(novy, true);
+      }
     });
     svg.addEventListener('wheel', (ev) => {
       ev.preventDefault();
@@ -1253,16 +1349,18 @@
       ulozit();
     }, {passive: false});
     root.querySelector('.tb-x').onclick = zavri;
-    root.querySelector('.tb-poslat').onclick = () => poslat(root.querySelector('.tb-pozn').value.trim());
-    root.querySelector('.tb-pozn').addEventListener('keydown', (ev) => {
+    const pole = root.querySelector('.tb-pozn');
+    root.querySelector('.tb-poslat').onclick = () => poslat(pole.value.trim(), oblast);
+    root.querySelector('.tb-oblast').onclick = zrusOblast;
+    root.querySelector('.tb-odp-x').onclick = schovejBublinu;
+    root.querySelector('.tb-ceka').onclick = zavri;
+    pole.addEventListener('input', vyskaPole);
+    pole.addEventListener('keydown', (ev) => {
       ev.stopPropagation();
-      if (ev.key === 'Enter') { ev.preventDefault(); poslat(ev.target.value.trim()); }
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); poslat(pole.value.trim(), oblast); }
+      else if (ev.key === 'Escape' && !hlasBezi()) { ev.preventDefault(); if (oblast) zrusOblast(); else if (pole.value) pole.blur(); else zavri(); }
     });
-    root.querySelector('.tb-auto input').onchange = (ev) => {
-      try { localStorage.setItem('hub-tabule-auto', ev.target.checked ? '1' : '0'); } catch (_) { /* nic */ }
-      naplanujAuto();
-    };
-    try { root.querySelector('.tb-auto input').checked = localStorage.getItem('hub-tabule-auto') === '1'; } catch (_) { /* nic */ }
+    pripojHlas(pole);
     root.querySelector('.tb-export').onclick = stahnout;
     root.querySelector('.tb-vz-prep').onclick = (ev) => {
       const stary = root.querySelector('.tb-vz-okno');
@@ -1276,7 +1374,7 @@
       const okno = root.querySelector('.tb-vz-okno');
       if (okno) { ev.stopImmediatePropagation(); okno.remove(); root.querySelector('.tb-vz-prep').setAttribute('aria-expanded', 'false'); }
     }, true);
-    root.querySelector('.tb-rail-prep').onclick = () => root.classList.toggle('bez-railu');
+    root.querySelector('.tb-rail-prep').onclick = () => { root.classList.toggle('bez-railu'); schovejBublinu(); kresliRail(); };
     root.querySelector('.tb-sc-fig').innerHTML = claudikSvg('');
     kreslicEl.querySelector('.tb-kr-fig').innerHTML = claudikSvg('');
     if (global.matchMedia && global.matchMedia('(max-width: 760px)').matches) root.classList.add('bez-railu');
@@ -1285,7 +1383,7 @@
       if (!D || root.hidden) return;
       const t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (ev.key === 'Escape') { if (tah) tah = null; else zavri(); ev.preventDefault(); return; }
+      if (ev.key === 'Escape') { if (hlasBezi()) return; if (tah) tah = null; else if (oblast) zrusOblast(); else zavri(); ev.preventDefault(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) vpred(); else zpet(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); vpred(); return; }
       if ((ev.key === 'Delete' || ev.key === 'Backspace') && vybrane) {
@@ -1294,12 +1392,58 @@
         return;
       }
       if (ev.key === ' ') { mezernik = true; ev.preventDefault(); return; }
+      if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+        const n = NASTROJE.find((x) => 'Key' + x[2].toUpperCase() === ev.code);
+        if (n) { vyberNastroj(n[0]); ev.preventDefault(); }
+        return;
+      }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-      const n = NASTROJE.find((x) => x[2] === ev.key.toLowerCase());
-      if (n) { vyberNastroj(n[0]); ev.preventDefault(); }
+      if (ev.key === 'Enter' && t && t.tagName === 'BUTTON') return;      // tlačítko si Enter zpracuje samo
+      const p = vybrane && D.prvky.find((q) => q.id === vybrane);
+      const jdePsat = p && p.typ !== 'cara' && p.typ !== 'tabulka';
+      if (ev.key === 'Enter') { if (jdePsat) { ev.preventDefault(); upravText(p); } return; }
+      if (ev.key.length !== 1) return;
+      // Písmeno píše: do vybraného tvaru, jinak do zprávy (znak doputuje do pole, které dostalo zaměření).
+      if (jdePsat) { ev.preventDefault(); const ta = upravText(p); ta.value += ev.key; ta.focus(); } else pole.focus();
     }, true);
     document.addEventListener('keyup', (ev) => { if (ev.key === ' ') mezernik = false; });
     global.addEventListener('resize', () => { if (D && !root.hidden) pohled(); });
+  }
+  function vyskaPole() {
+    const p = root.querySelector('.tb-pozn');
+    p.style.height = 'auto';
+    p.style.height = Math.min(140, p.scrollHeight) + 'px';
+  }
+
+  /* ── hlas: diktování a hovor (hlas.js) ─────────────────────────────────── */
+  let mamHlas = false;
+  const hlasBezi = () => !!root.querySelector('.tb-mic.rec, .tb-hovor.on');
+  /* Diktuje se tam, kde člověk zrovna píše: do otevřeného lístečku, jinak do zprávy. */
+  function pripojHlas(pole) {
+    const H = global.HubHlas, micB = root.querySelector('.tb-mic'), hov = root.querySelector('.tb-hovor'), zap = root.querySelector('.tb-mic-zap');
+    if (!H) return;
+    let cil = pole;
+    const zivy = () => (cil.isConnected ? cil : pole);
+    for (const b of [micB, hov]) b.addEventListener('mousedown', (ev) => ev.preventDefault());   // otevřený text se nezavře
+    micB.addEventListener('click', () => {
+      if (micB.classList.contains('rec')) return;
+      cil = root.querySelector('.tb-edit') || pole;
+      if (cil !== pole) cil._diktuje = true;
+    }, true);
+    const vstup = {
+      get placeholder() { return zivy().placeholder; }, set placeholder(t) { zivy().placeholder = t; },
+      get value() { return zivy().value; }, set value(t) { zivy().value = t; },
+      dispatchEvent: (e) => zivy().dispatchEvent(e), focus: () => zivy().focus(),
+      setSelectionRange: (a, b) => zivy().setSelectionRange(a, b),
+    };
+    H.mic(micB, vstup, {notice: toast});
+    // Konec nahrávání i přepisu: text se zase smí zavřít kliknutím jinam.
+    new MutationObserver(() => {
+      if (!micB.classList.contains('rec') && !micB.classList.contains('busy') && cil !== pole) cil._diktuje = false;
+    }).observe(micB, {attributes: true, attributeFilter: ['class']});
+    H.hovor(hov, pole, {notice: toast, odeslat: (t) => poslat(t, oblast, true), pracuje: () => !!(D && D.tab && D.tab.pracuje)});
+    H.ready().then((ok) => { mamHlas = !!ok; zap.hidden = !!ok || !IO.nastaveni; }).catch(() => {});
+    zap.onclick = () => { zavri(); IO.nastaveni('hlas'); };
   }
   function vyberNastroj(id) {
     nastroj = id;
@@ -1335,6 +1479,8 @@
     }
     kresli();
     kresliRail();
+    // Na počítači se dá hned psát; na telefonu by vyjela klávesnice přes plátno.
+    if (!global.matchMedia || global.matchMedia('(hover: hover) and (pointer: fine)').matches) root.querySelector('.tb-pozn').focus();
     nactiCteni(true);
     clearInterval(cteniT);
     sleduj(true);
@@ -1354,6 +1500,10 @@
   }
   function zavri() {
     if (!root) return;
+    const hov = root.querySelector('.tb-hovor.on');
+    if (hov) hov.click();
+    zrusOblast();
+    schovejBublinu();
     if (D) { dokresliHned(); ulozit(); sleduj(false); }
     root.hidden = true;
     document.body.classList.remove('ma-tabuli');
@@ -1373,6 +1523,7 @@
       .replace('width="18" height="18"', 'class="ico"');
     b.onclick = () => { const t = IO.aktivni && IO.aktivni(); if (t) otevri(t); else toast('Otevři nejdřív chat.'); };
     kam.parentNode.insertBefore(b, kam);
+    if (global.HubRozlozeni) global.HubRozlozeni.aplikuj();      // může mít svoje místo
   }
 
   global.HubTabule = {

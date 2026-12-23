@@ -406,7 +406,9 @@ def hlidej(hub):
     time.sleep(20)                 # ať start hubu doběhne (obnova tabů)
     while True:
         try:
-            for uid in _splatne(datetime.datetime.now()):
+            from . import baterie
+            # Dochází baterie: úlohy počkají na nabíječku (do DOHNAT_S se doženou).
+            for uid in [] if baterie.stoji() else _splatne(datetime.datetime.now()):
                 try:
                     spust(uid, hub, rucne=False)
                 except Chyba as exc:

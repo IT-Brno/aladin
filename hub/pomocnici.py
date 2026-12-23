@@ -2,7 +2,7 @@
 
 MCP server tools/pomocnici_mcp.py (nástroje mcp__pomocnici__seznam a zeptat).
 Tenhle modul drží registraci v Claude Code v souladu s tím, koho člověk povolil
-v Nastavení → AI agenti → Spolupráce modelů (hub-config `pomocnici`): aspoň
+v Nastavení → AI modely → Spolupráce modelů (hub-config `pomocnici`): aspoň
 jeden povolený = server je napojený, nikdo = odpojený. Hlavní model si z
 nabídky vybírá sám. Gemini má vlastní kartu (hub/gemini.py).
 """

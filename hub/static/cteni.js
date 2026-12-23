@@ -26,11 +26,13 @@
   // stovky nástrojů za hodinu a při desítkách tabů pak stránka tuhne;
   // první načtení je stejně jen konec přepisu (hub/cteni.py, MAX_BLOCKS).
   const MAX_RADKU = 500;
-  const FMT = {
-    hm: new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit'}),
-    dm: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric'}),
-    cely: new Intl.DateTimeFormat('cs-CZ', {dateStyle: 'short', timeStyle: 'medium'}),
-  };
+  // Formátovače vzniknou až s první zprávou, ne při startu okna (jazyková data něco stojí).
+  const FMT = {};
+  for (const [k, v] of [['hm', {hour: '2-digit', minute: '2-digit'}], ['dm', {day: 'numeric', month: 'numeric'}],
+    ['cely', {dateStyle: 'short', timeStyle: 'medium'}]]) {
+    let f = null;
+    Object.defineProperty(FMT, k, {get: () => f || (f = new Intl.DateTimeFormat('cs-CZ', v))});
+  }
 
   const ZNAK = {
     Read: '◉', Edit: '✎', Write: '✎', NotebookEdit: '✎',
@@ -4113,7 +4115,7 @@
       tlZapnout.textContent = puvodni;
     };
     const tlPokracovat = el('button', 'relace-btn', 'Pokračovat u sebe');
-    tlPokracovat.hidden = !io.pokracovat;
+    tlPokracovat.hidden = !io.pokracovat || share.kopie === false;
     tlPokracovat.title = 'Zkopíruje chat do tvého prostoru a otevře ho jako tvůj vlastní — Claude v něm naváže, ' +
       'kde skončil, a ty v něm můžeš psát dál. Chat ' + share.majitel + ' se nijak nezmění.';
     tlPokracovat.onclick = async () => {

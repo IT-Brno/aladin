@@ -15,7 +15,7 @@
 #     žádný prostor: restart brány by prostory zastavil.
 #
 # Jak to dopadlo, zapíše do /etc/claude-hub/update.json (`ready` = nejnovější
-# připravená verze) — prostor to ukáže v Nastavení → Aktualizace.
+# připravená verze) — prostor to ukáže v Nastavení → O Aladinovi.
 #
 # Ručně: claude-hub-update
 #        claude-hub-update --hned   # nečekat: zastavit prostory a bránu přepnout

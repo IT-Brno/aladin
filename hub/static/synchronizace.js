@@ -14,7 +14,7 @@
  *     se `zaklad` (co bylo naposledy společné): změna tady se pošle, změna
  *     v hubu se sem zapíše. Moduly, které ty volby čtou, se nemusely měnit.
  *
- *  3. Nastavení → Synchronizace: stav, vypínač, co se posílá, historie a
+ *  3. Nastavení → Data a synchronizace: stav, vypínač, co se posílá, historie a
  *     první otázka „Stáhnout / Nahrát / Sloučit“.
  */
 'use strict';
@@ -211,7 +211,7 @@
     });
     if (!volba) return null;
     try {
-      // Mezitím to mohl vyřešit někdo v Nastavení → Synchronizace.
+      // Mezitím to mohl vyřešit někdo v Nastavení → Data a synchronizace.
       const ted = await io.api('synchronizace');
       if (ted && !ted.rozhodnout) return ted;
       const r = await io.api('synchronizace', {akce: 'rozhodnout', volba});
@@ -364,7 +364,7 @@
     return {frag, P};
   }
 
-  /* ── Nastavení → Synchronizace ───────────────────────────────────────── */
+  /* ── Nastavení → Data a synchronizace ───────────────────────────────────────── */
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;

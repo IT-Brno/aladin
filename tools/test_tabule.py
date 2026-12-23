@@ -69,6 +69,16 @@ class Popis(unittest.TestCase):
         self.assertIn("```tabule", text)
         self.assertNotIn("```tabule", tabule.zprava("/tmp/t.png", LOGIN, navod=False))
 
+    def test_zprava_bez_kresby(self):
+        """Napsaná nebo namluvená zpráva z prázdné tabule: bez obrázku, s návodem, jak na ni kreslit."""
+        out, kod = tabule.api("tabule-poslat", {}, {"poznamka": "nakresli mi košík"})
+        self.assertEqual(kod, 200)
+        self.assertTrue(out["text"].startswith("[Tabule] nakresli mi košík\n"))
+        self.assertNotIn("Obrázek tabule", out["text"])
+        self.assertIn("```tabule", out["text"])
+        for prazdne in ({}, {"poznamka": "  "}, {"png": ""}):
+            self.assertEqual(tabule.api("tabule-poslat", {}, prazdne)[1], 400)
+
 
 class Ulozeni(unittest.TestCase):
     def test_uloz_a_nacti(self):

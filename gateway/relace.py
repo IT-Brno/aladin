@@ -25,6 +25,8 @@ odešel nebo má prostor vypnutý. Nic se neukládá samo, jen na pokyn.
 """
 import contextlib
 import fcntl
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -139,9 +141,20 @@ def _public(rid, entry, user):
             "skupiny": [{"id": g, "nazev": firmy.skupina_nazev(g),
                          "pise": g in (entry.get("skupiny_psat") or [])}
                         for g in entry.get("skupiny") or []],
-            # Veřejný odkaz vidí jen majitel (token = přístup do chatu).
-            **({"odkaz": {"token": entry["odkaz"].get("token", ""), "psat": bool(entry["odkaz"].get("psat"))}}
-               if uid == entry.get("owner") and isinstance(entry.get("odkaz"), dict) else {})}
+            # Veřejný odkaz vidí jen majitel (token = přístup do chatu); z hesla jen to, že je.
+            **({"odkaz": _odkaz_ven(entry["odkaz"])}
+               if uid == entry.get("owner") and isinstance(entry.get("odkaz"), dict) else {}),
+            # K čemu se ostatní přes Clauda dostanou (hub/sdileni.py); None = všechno jako majitel.
+            **({"omezeni": entry.get("omezeni")} if uid == entry.get("owner") else {}),
+            # Kdo přišel přes odkaz a co smí — taky jen pro majitele.
+            **({"hoste": hoste_ven(rid, entry)}
+               if uid == entry.get("owner") and isinstance(entry.get("odkaz"), dict) else {}),
+            "kopie": entry.get("omezeni") is None}
+
+
+def _odkaz_ven(o):
+    return {"token": o.get("token", ""), "psat": bool(o.get("psat")), "heslo": bool(o.get("heslo")),
+            "do": int(o.get("do") or 0), "vyprsel": vyprsel(o)}
 
 
 _NAHLEDY = {}                 # cesta k přepisu → (mtime, velikost, posledni, kdo)
@@ -225,7 +238,8 @@ def seznam(user):
             except Exception:              # náhled je navíc, seznam bez něj taky jde
                 pass
             semnou.append(pub)
-    return {"moje": moje, "semnou": semnou, "ulozene": ulozene(user)}
+    # `umi`: appka na počítači podle toho pozná, že server hesla a omezení opravdu hlídá.
+    return {"moje": moje, "semnou": semnou, "ulozene": ulozene(user), "umi": ["heslo", "platnost", "omezeni", "hoste"]}
 
 
 def _uklid_tise():
@@ -257,9 +271,20 @@ def _chat_id(chat):
     return chat
 
 
-def zalozit(user, chat, titulek, emails, psat_emails=(), skupiny=(), skupiny_psat=()):
+BEZE_ZMENY = object()
+
+
+def _nastav_omezeni(entry, omezeni):
+    if omezeni is BEZE_ZMENY:
+        return
+    from hub import sdileni
+    entry["omezeni"] = sdileni.cisti(omezeni)
+
+
+def zalozit(user, chat, titulek, emails, psat_emails=(), skupiny=(), skupiny_psat=(), omezeni=BEZE_ZMENY):
     """Nová sdílená relace nad chatem majitele (nebo změna členů, když už je).
-    Příjemci jsou lidé (`emails`) i podkategorie firem (`skupiny`)."""
+    Příjemci jsou lidé (`emails`) i podkategorie firem (`skupiny`). Prázdný výběr
+    u chatu s odkazem nechá jen odkaz, u chatu bez odkazu sdílení zruší."""
     chat = _chat_id(chat)
     ids, neznami = shared._resolve(emails)
     psat, _ = shared._resolve(psat_emails)
@@ -267,12 +292,18 @@ def zalozit(user, chat, titulek, emails, psat_emails=(), skupiny=(), skupiny_psa
     ids = [m for m in ids if m != uid]
     groups = _skupiny(user, skupiny)
     groups_psat = [g for g in _skupiny(user, skupiny_psat) if g in groups]
-    if not ids and not groups:
-        raise ValueError("Vyber aspoň jednoho kolegu nebo podkategorii, se kterými chat sdílíš.")
     psat = [m for m in psat if m in ids]
     with _locked():
         rel = _load()
         rid = next((r for r, e in rel.items() if e.get("owner") == uid and e.get("chat") == chat), None)
+        if not ids and not groups:
+            if rid is None:
+                raise ValueError("Vyber aspoň jednoho kolegu nebo podkategorii, se kterými chat sdílíš.")
+            if not rel[rid].get("odkaz"):
+                del rel[rid]
+                _save(rel)
+                _log(user, "zruseno", rid)
+                return {"ok": True, "id": "", "message": "Sdílení je zrušené."}
         novy = rid is None
         if novy:
             rid = secrets.token_urlsafe(9)
@@ -283,6 +314,7 @@ def zalozit(user, chat, titulek, emails, psat_emails=(), skupiny=(), skupiny_psa
             rel[rid]["oznameno"] = list(rel[rid].get("members", []))
         rel[rid].update(members=ids, psat=psat, titulek=str(titulek or "")[:120],
                         skupiny=groups, skupiny_psat=groups_psat)
+        _nastav_omezeni(rel[rid], omezeni)
         _save(rel)
     _log(user, "zalozeno" if novy else "zmeneno", rid, clenove=len(ids), psat=len(psat),
          podkategorie=[firmy.skupina_nazev(g) for g in groups])
@@ -330,8 +362,74 @@ def kanonicky(token):
     return m.group(0) if m else ""
 
 
-def odkaz(user, chat, titulek, psat=True, novy=False):
-    """Založí / upraví veřejný odkaz na chat majitele. → {ok, id, token, psat}."""
+# Heslo k odkazu: ukládá se jen scrypt. Kdo ho zadá, dostane cookie podepsanou klíčem
+# odkazu — změna hesla nebo nový odkaz klíč vymění a všechna přihlášení tím skončí.
+_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
+HESLO_MIN = 4
+PLATNOST_MAX = 366 * 86400
+
+
+def _hash_hesla(heslo, sul):
+    return hashlib.scrypt(heslo.encode("utf-8"), salt=bytes.fromhex(sul), **_SCRYPT).hex()
+
+
+def _nove_heslo(heslo):
+    heslo = str(heslo).strip()
+    if len(heslo) < HESLO_MIN:
+        raise ValueError(f"Heslo k odkazu musí mít aspoň {HESLO_MIN} znaky.")
+    if len(heslo) > 200:
+        raise ValueError("Heslo je moc dlouhé.")
+    sul = secrets.token_hex(16)
+    return {"sul": sul, "hash": _hash_hesla(heslo, sul), "klic": secrets.token_hex(32)}
+
+
+def vyprsel(o):
+    return bool(o.get("do")) and time.time() > float(o["do"])
+
+
+def odkaz_vstupenka(o):
+    """Hodnota cookie pro toho, kdo zadal správné heslo."""
+    return hmac.new(bytes.fromhex(o["heslo"]["klic"]), str(o.get("token")).encode(), hashlib.sha256).hexdigest()
+
+
+def odkaz_pusti(o, cookie):
+    """Smí host s touhle cookie dovnitř? (odkaz bez hesla pustí každého)"""
+    return not o.get("heslo") or hmac.compare_digest(str(cookie or "").encode(), odkaz_vstupenka(o).encode())
+
+
+_HESLO_POKUSY = {}            # (odkaz, ip) i (odkaz, "") → [časy špatných pokusů]
+
+
+def odkaz_over_heslo(o, heslo, ip):
+    """True / False, nebo ValueError, když se zkouší moc často: 8 pokusů za 10 minut
+    z jedné adresy, 60 za hodinu na odkaz (proti zkoušení z mnoha adres)."""
+    ted, t = time.time(), str(o.get("token"))
+    for k, strop, okno in (((t, str(ip)), 8, 600), ((t, ""), 60, 3600)):
+        _HESLO_POKUSY[k] = [x for x in _HESLO_POKUSY.get(k, []) if ted - x < okno]
+        if len(_HESLO_POKUSY[k]) >= strop:
+            raise ValueError("Moc pokusů. Zkus to za chvíli.")
+    if hmac.compare_digest(_hash_hesla(str(heslo or "").strip()[:200], o["heslo"]["sul"]), o["heslo"]["hash"]):
+        _HESLO_POKUSY.pop((t, str(ip)), None)
+        return True
+    for k in ((t, str(ip)), (t, "")):
+        _HESLO_POKUSY[k].append(ted)
+    if len(_HESLO_POKUSY) > 5000:
+        for k in list(_HESLO_POKUSY)[:2500]:
+            _HESLO_POKUSY.pop(k, None)
+    return False
+
+
+def odkaz(user, chat, titulek, psat=True, novy=False, heslo=None, platnost=None, omezeni=BEZE_ZMENY):
+    """Založí / upraví veřejný odkaz na chat majitele. → {ok, id, token, psat, heslo, do}.
+
+    `heslo`: None = beze změny, "" = bez hesla, jinak nové. `platnost` (s): None =
+    beze změny, 0 = bez konce."""
+    nove = _nove_heslo(heslo) if heslo else None
+    if platnost is not None:
+        try:
+            platnost = max(0, min(int(platnost), PLATNOST_MAX))
+        except (TypeError, ValueError):
+            raise ValueError("Neplatná platnost odkazu.") from None
     chat = _chat_id(chat)
     uid = int(user["id"])
     with _locked():
@@ -355,10 +453,19 @@ def odkaz(user, chat, titulek, psat=True, novy=False):
                 dalsi["stary"] = stary["token"]
             elif stary.get("stary"):
                 dalsi["stary"] = stary["stary"]
+        dalsi["heslo"] = nove or (stary.get("heslo") if heslo is None else None)
+        if dalsi["heslo"] and novy and not nove:
+            dalsi["heslo"] = {**dalsi["heslo"], "klic": secrets.token_hex(32)}
+        dalsi["do"] = (int(stary.get("do") or 0) if platnost is None
+                       else int(time.time()) + platnost if platnost else 0)
         rel[rid]["odkaz"] = dalsi
+        if novy:
+            rel[rid].pop("hoste", None)          # nový odkaz = noví lidé
+            _HOSTE_TED.pop(rid, None)
+        _nastav_omezeni(rel[rid], omezeni)
         _save(rel)
-    _log(user, "odkaz", rid, psat=bool(psat), novy=bool(novy))
-    return {"ok": True, "id": rid, "token": token, "psat": bool(psat)}
+    _log(user, "odkaz", rid, psat=bool(psat), novy=bool(novy), heslo=bool(dalsi["heslo"]), do=dalsi["do"])
+    return {"ok": True, "id": rid, **_odkaz_ven(dalsi)}
 
 
 def odkaz_zrusit(user, rid):
@@ -369,6 +476,8 @@ def odkaz_zrusit(user, rid):
         if not entry or (entry.get("owner") != uid and not _je_spravce(user)):
             raise ValueError("Tenhle odkaz už neexistuje.")
         entry.pop("odkaz", None)
+        entry.pop("hoste", None)
+        _HOSTE_TED.pop(rid, None)
         if not entry.get("members") and not entry.get("skupiny"):
             del rel[rid]                         # sdílené bylo jen odkazem
         _save(rel)
@@ -396,7 +505,153 @@ def podle_odkazu(token):
     return None, None
 
 
+# ── kdo přišel přes odkaz ────────────────────────────────────────────────────
+# Host nemá účet, pozná se podle náhodného čísla v cookie svého prohlížeče. Bez něj
+# mu brána chat neukáže, takže v seznamu je každý, kdo ho opravdu otevřel. V registru
+# je jen otisk čísla a otisk sítě s prohlížečem, adresa ne.
+HOST_COOKIE = re.compile(r"[0-9a-f]{32}")
+HOST_PRAVA = ("pise", "cte", "blok")
+HOSTU_MAX = 300
+HOSTU_Z_ADRESY = 30          # nových lidí za hodinu z jedné adresy
+HOST_ZAPIS_S = 60            # „naposledy“ se na disk píše nejvýš jednou za minutu
+_HOSTE_TED = {}               # id relace → {id hosta: čas posledního dotazu}
+_NOVI_HOSTE = {}              # ip → [časy]
+
+
+def _otisk(*kusy):
+    return hashlib.sha256("\0".join(str(k) for k in kusy).encode()).hexdigest()[:16]
+
+
+def _prohlizec(ua):
+    """„Chrome, Windows“ — ať majitel rozezná dva hosty beze jména."""
+    ua = str(ua or "")
+    kde = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Windows"),
+                               ("Mac OS", "Mac"), ("Linux", "Linux")) if k in ua), "")
+    cim = next((n for k, n in (("Edg", "Edge"), ("OPR/", "Opera"), ("SamsungBrowser", "Samsung Internet"), ("Firefox", "Firefox"),
+                               ("FxiOS", "Firefox"), ("Chrome", "Chrome"), ("CriOS", "Chrome"), ("Safari", "Safari")) if k in ua), "")
+    return ", ".join(x for x in (cim, kde) if x)
+
+
+def host_smi(entry, hid):
+    """Co smí tenhle host: pise | cte | blok. Bez vlastního nastavení platí to, co má odkaz."""
+    h = (entry.get("hoste") or {}).get(hid) or {}
+    if h.get("prava") in HOST_PRAVA:
+        return h["prava"]
+    return "pise" if (entry.get("odkaz") or {}).get("psat") else "cte"
+
+
+def host_prisel(rid, cookie, ip, ua, jmeno=""):
+    """Host otevřel chat (nebo se na něj dál dívá). → (id hosta, co smí). ValueError,
+    když přišlo moc nových lidí najednou."""
+    hid, ted, jmeno = _otisk("host", cookie), time.time(), str(jmeno or "")[:40]
+    entry = _load().get(rid) or {}
+    h = (entry.get("hoste") or {}).get(hid)
+    if h is None or (jmeno and h.get("jmeno") != jmeno) or ted - h.get("naposled", 0) >= HOST_ZAPIS_S:
+        with _locked():
+            rel = _load()
+            entry = rel.get(rid)
+            if not entry or not isinstance(entry.get("odkaz"), dict):
+                raise ValueError("Odkaz už neplatí.")
+            hoste = entry.setdefault("hoste", {})
+            h = hoste.get(hid)
+            if h is None:
+                casy = [t for t in _NOVI_HOSTE.get(str(ip), []) if ted - t < 3600]
+                if len(casy) >= HOSTU_Z_ADRESY:
+                    raise ValueError("Z tvojí sítě teď přišlo moc nových lidí. Zkus to za hodinu.")
+                if len(hoste) >= HOSTU_MAX:
+                    volni = [k for k, x in hoste.items() if not x.get("prava")]
+                    if not volni:
+                        raise ValueError("Odkaz už otevřelo moc lidí.")
+                    del hoste[min(volni, key=lambda k: hoste[k].get("naposled", 0))]
+                if len(_NOVI_HOSTE) > 2000:
+                    _NOVI_HOSTE.clear()
+                _NOVI_HOSTE[str(ip)] = casy + [ted]
+                h = hoste[hid] = {"poprve": int(ted), "sit": _otisk(rid, ip, ua), "zarizeni": _prohlizec(ua)}
+                # Kdo dostal zákaz a přišel znovu z anonymního okna, si ho nese s sebou.
+                for x in hoste.values():
+                    if x is not h and x.get("sit") == h["sit"] and x.get("prava") in ("cte", "blok"):
+                        h.update(prava=x["prava"], jako=x.get("jmeno") or x.get("jako") or "")
+                        if x["prava"] == "blok":
+                            break
+            if jmeno:
+                h["jmeno"] = jmeno
+            h["naposled"] = int(ted)
+            _save(rel)
+    smi = host_smi(entry, hid)
+    if smi != "blok":
+        _HOSTE_TED.setdefault(rid, {})[hid] = ted
+    return hid, smi
+
+
+def host_napsal(rid, hid):
+    with _locked():
+        rel = _load()
+        h = ((rel.get(rid) or {}).get("hoste") or {}).get(hid)
+        if h:
+            h["zprav"] = int(h.get("zprav") or 0) + 1
+            _save(rel)
+
+
+def host_nastav(user, rid, hid, prava):
+    """Majitel u jednoho hosta: píše / jen čte / nemá přístup."""
+    if prava not in HOST_PRAVA:
+        raise ValueError("Neznámé nastavení.")
+    with _locked():
+        rel = _load()
+        entry = rel.get(rid)
+        if not entry or entry.get("owner") != int(user["id"]):
+            raise ValueError("Tohle sdílení už neexistuje.")
+        h = (entry.get("hoste") or {}).get(hid)
+        if not h:
+            raise ValueError("Tenhle člověk už v seznamu není.")
+        h["prava"] = prava
+        h.pop("jako", None)
+        _save(rel)
+        if prava == "blok":
+            (_HOSTE_TED.get(rid) or {}).pop(hid, None)
+        ven = hoste_ven(rid, entry)
+    _log(user, "host", rid, jmeno=h.get("jmeno", ""), prava=prava)
+    return {"ok": True, "id": rid, "hoste": ven}
+
+
+def hoste_ven(rid, entry):
+    """Seznam hostů pro majitele: kdo je tu teď první, pak podle toho, kdy tu byl naposled."""
+    ted, zive = time.time(), _HOSTE_TED.get(rid) or {}
+    out = [{"id": hid, "jmeno": h.get("jmeno", ""), "zarizeni": h.get("zarizeni", ""), "poprve": h.get("poprve", 0),
+            "naposled": h.get("naposled", 0), "zprav": int(h.get("zprav") or 0), "jako": h.get("jako", ""),
+            "smi": host_smi(entry, hid), "ted": ted - zive.get(hid, 0) < DIVA_S}
+           for hid, h in (entry.get("hoste") or {}).items()]
+    return sorted(out, key=lambda x: (not x["ted"], -x["naposled"]))
+
+
 _HOST_POSLAL = {}             # (token, ip) → [časy odeslání]
+
+
+_KROKY = {}                   # id relace → {id kroku: ostatní ho vidí} (hub/sdileni.skryj)
+
+
+def pro_ostatni(rid, entry, bloky):
+    """Bloky chatu bez kroků, ke kterým majitel ostatním nedal přístup."""
+    if entry.get("omezeni") is None:
+        return bloky
+    from hub import sdileni
+    if rid not in _KROKY and len(_KROKY) > 300:
+        _KROKY.clear()
+    return sdileni.skryj(bloky, sdileni.cisti(entry["omezeni"]) or sdileni.cisti({}), _KROKY.setdefault(rid, {}))
+
+
+def soubor_pro_ostatni(entry, cesta):
+    """Smí si ostatní otevřít tenhle soubor z chatu? Obrázky vložené do chatu a
+    soubory z pracovní složky Clauda ano, zbytek podle omezení."""
+    if entry.get("omezeni") is None:
+        return True
+    from hub import sdileni
+    c = str(cesta or "").replace("\\", "/")
+    if ".." in c.split("/"):
+        return False
+    if any(k in c for k in ("/.claude/hub-images/", "/.cache/claude-tmp/", "/tmp/claude-")):
+        return True
+    return sdileni.smi_cestu(sdileni.cisti(entry["omezeni"]) or sdileni.cisti({}), c)
 
 
 def host_smi_poslat(token, ip):
@@ -439,7 +694,7 @@ def odejit(user, rid):
                              if entry and role(user, entry) else "V téhle relaci nejsi.")
         entry["members"] = [m for m in entry["members"] if m != uid]
         entry["psat"] = [m for m in entry.get("psat", []) if m != uid]
-        if not entry["members"] and not entry.get("skupiny"):
+        if not entry["members"] and not entry.get("skupiny") and not entry.get("odkaz"):
             del rel[rid]
         _save(rel)
     _log(user, "odchod", rid)
@@ -510,7 +765,7 @@ def forget_user(uid):
                 entry["members"] = [m for m in entry["members"] if m != uid]
                 entry["psat"] = [m for m in entry.get("psat", []) if m != uid]
                 zmena = True
-                if not entry["members"] and not entry.get("skupiny"):
+                if not entry["members"] and not entry.get("skupiny") and not entry.get("odkaz"):
                     del rel[rid]
         if zmena:
             _save(rel)

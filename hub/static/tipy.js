@@ -3,7 +3,7 @@
  * Tři místa, nikde nevotíravě:
  *  - úvodní obrazovka: jedna malá karta pod polem na psaní (Později = 3 dny,
  *    Už ne = napořád, šipka = další tip),
- *  - Nastavení → Průvodce a prohlídka a Statistiky: „Tipy pro tebe“ se všemi
+ *  - Nastavení → O Aladinovi a Statistiky: „Tipy pro tebe“ se všemi
  *    tipy a tlačítkem „Rozbor mého používání“ (vlastní Claude přes claude -p).
  * Rozhoduje hub (pravidla nad historií, přepisy a nastavením); tady se jen
  * kreslí a tlačítko tipu provede svou akci (agent s plánem, nový chat, …).
@@ -211,7 +211,15 @@
     box.hidden = false;
   }
 
+  /* Kam tip patří, se pozná měřením stránky. Hned při kreslení úvodu by si vynutilo
+     rozvržení navíc (100 ms při startu) — počká se, až je snímek hotový. */
+  const poSnimku = () => new Promise((hotovo) => {
+    const t = setTimeout(hotovo, 250);                    // skryté okno snímky nekreslí
+    requestAnimationFrame(() => setTimeout(() => { clearTimeout(t); hotovo(); }, 0));
+  });
+
   async function naUvodu() {
+    await poSnimku();
     if (!uvodBox()) return;
     if (DATA) kresliUvod();
     await nacti(false);
@@ -249,7 +257,7 @@
       const kolik = opts.kompaktni ? 3 : tipy.length;
       for (const t of tipy.slice(0, kolik)) seznam.appendChild(karta(t, {maly: true, zavrit: opts.zavrit, zeStatistik: opts.zeStatistik}));
       const pata = el('div', 'tip-pata');
-      if (opts.kompaktni && tipy.length > kolik) pata.appendChild(el('span', 'tip-pozn', `a ${tipy.length - kolik} další v Nastavení → Průvodce a prohlídka`));
+      if (opts.kompaktni && tipy.length > kolik) pata.appendChild(el('span', 'tip-pozn', `a ${tipy.length - kolik} další v Nastavení → O Aladinovi`));
       if (DATA && DATA.skrytych) {
         pata.appendChild(tl(`Ukázat skryté tipy (${DATA.skrytych})`, 'linkbtn', async () => {
           try { await api({akce: 'obnov'}); } catch (e) { return toast(e.message); }

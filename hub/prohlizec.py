@@ -853,6 +853,7 @@ class _WS:
         if not m:
             raise ValueError("divná adresa " + url)
         self.sock = socket.create_connection((m.group(1), int(m.group(2))), timeout=5)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # myš a klávesy hned
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET {m.group(3)} HTTP/1.1\r\nHost: {m.group(1)}:{m.group(2)}\r\n"
                            f"Upgrade: websocket\r\nConnection: Upgrade\r\n"

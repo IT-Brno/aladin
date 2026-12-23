@@ -5,7 +5,7 @@ MCP server „pomocnici" — Claude si přes něj volá jiné AI agenty na pomoc
 Nástroje mcp__pomocnici__*: `seznam` (kdo je k dispozici, v čem je dobrý, jaké
 má modely) a `zeptat` (zadá úkol vybranému pomocníkovi a vrátí odpověď).
 Pomocníci: Codex, opencode, aider a Ollama (lokální modely). Koho Claude smí
-volat, určuje člověk v Nastavení → AI agenti (hub-config.json, `pomocnici`);
+volat, určuje člověk v Nastavení → AI modely (hub-config.json, `pomocnici`);
 hlavní model si z seznamu vybere sám, kdo se na úkol hodí nejlíp.
 Gemini má vlastní server (gemini_mcp.py). Jen standardní knihovna.
 
@@ -72,7 +72,7 @@ si nech.
 Pomocníci smějí v projektu měnit soubory (kromě Ollamy, která soubory nevidí). Dej jim jasné
 zadání s tvarem odpovědi, po nich výsledek zkontroluj (git diff, přečti soubor), než ho předáš
 dál. Když pomocník hlásí chybu (nepřihlášený, bez modelu), řekni to uživateli i s cestou
-v Nastavení → AI agenti a pokračuj sám."""
+v Nastavení → AI modely a pokračuj sám."""
 
 TOOLS = [
     {"name": "seznam",
@@ -153,13 +153,13 @@ def t_seznam(_a):
     povolene = _povoleni()
     if not povolene:
         return ("Uživatel zatím žádného pomocníka nepovolil. Může to udělat v Aladinovi: "
-                "Nastavení → AI agenti → Spolupráce modelů. Pokračuj sám.")
+                "Nastavení → AI modely → Spolupráce modelů. Pokračuj sám.")
     casti = []
     for agent in povolene:
         p = POPIS[agent]
         cesta = _najdi(p["bin"])
         if not cesta:
-            casti.append(f"## {agent} — {p['nazev']}\nNení nainstalovaný (Nastavení → AI agenti).")
+            casti.append(f"## {agent} — {p['nazev']}\nNení nainstalovaný (Nastavení → AI modely).")
             continue
         modely = _modely(agent, cesta)
         radek = [f"## {agent} — {p['nazev']}", p["umi"],
@@ -208,10 +208,10 @@ def t_zeptat(a):
     if not zadani:
         raise Chyba("Chybí zadání.")
     if agent not in _povoleni():
-        raise Chyba(f"{POPIS[agent]['nazev']} uživatel nepovolil (Nastavení → AI agenti → Spolupráce modelů).")
+        raise Chyba(f"{POPIS[agent]['nazev']} uživatel nepovolil (Nastavení → AI modely → Spolupráce modelů).")
     cesta = _najdi(POPIS[agent]["bin"])
     if not cesta:
-        raise Chyba(f"{POPIS[agent]['nazev']} není nainstalovaný (Nastavení → AI agenti).")
+        raise Chyba(f"{POPIS[agent]['nazev']} není nainstalovaný (Nastavení → AI modely).")
     slozka = str(a.get("slozka") or "").strip() or os.getcwd()
     if not os.path.isdir(slozka):
         raise Chyba(f"Složka neexistuje: {slozka}")
@@ -232,7 +232,7 @@ def t_zeptat(a):
     if r.returncode != 0 and not text:
         tip = ""
         if any(x in chyba.lower() for x in ("401", "unauthorized", "login", "api key", "api_key", "not logged")):
-            tip = (" Nejspíš není přihlášený nebo nemá klíč — Nastavení → AI agenti → Přihlásit. "
+            tip = (" Nejspíš není přihlášený nebo nemá klíč — Nastavení → AI modely → Přihlásit. "
                    "Řekni to uživateli a pokračuj sám.")
         raise Chyba(f"{POPIS[agent]['nazev']} skončil chybou ({r.returncode}): {chyba[-500:] or 'bez hlášky'}{tip}")
     paticka = f"\n\n— {POPIS[agent]['nazev']}" + (f", model {model}" if model else "") + \

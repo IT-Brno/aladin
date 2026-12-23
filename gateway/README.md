@@ -84,7 +84,7 @@ konverzace začne na nové verzi.
 
 Starší verze se mažou (nechávají se tři poslední a každá, ze které ještě jede
 prostor). Výsledek je v `/etc/claude-hub/update.json` a v prostoru v Nastavení
-→ Aktualizace.
+→ O Aladinovi.
 
 **Claude přes klíč API.** `claude-hub-admin apikey set` uloží společný klíč
 (ověří ho u Anthropicu) a prostory na `central` ho při startu dostanou jako
@@ -445,7 +445,7 @@ dál nosí Claude návrhem; soubory nahrává **jen člověk v prohlížeči**.
 - **Sdílené poznámky** v panelu: `POST /gw/sdilene` s `akce` zalozit / clenove /
   odejit / smazat — stejná pravidla jako přes Clauda (`shared.py`).
 - **Jednoduchý režim:** v prostorech je výchozí `dev_mode` vypnutý (hub/core.py),
-  technické věci ukáže vývojářský režim (jen v Nastavení → Ostatní, průvodce se na něj neptá).
+  technické věci ukáže vývojářský režim (jen v Nastavení → O Aladinovi, průvodce se na něj neptá).
 
 ## Napojení z appky Claude (MCP)
 
@@ -941,8 +941,19 @@ píše — zpráva dojde do chatu majitele s jeho jménem v hranatých závorká
   hubu (`hub/mcp_tools.py`) — kolegův prohlížeč se k cizímu hubu nedostane.
 * Čte se, jen když majiteli prostor běží (dívání se prostor neprobouzí). Odchod
   z týmu (`admin.py`) sdílení smaže.
-* **Právo psát je právo zadávat práci majitelovu Claudovi s jeho oprávněními** (i v režimu
-  bez ptaní). Výchozí je jen čtení; psát dávej jen lidem, kterým to svěříš.
+* **Právo psát je právo zadávat práci majitelovu Claudovi.** K čemu se přitom dostane, určuje
+  `omezeni` u relace (`null` = všechno jako majitel). Brána ho posílá s každou zprávou ostatních
+  (`sdilet_poslat_omezene`; starší hub zprávu odmítne) a při čtení skryje kroky se zamčenými věcmi
+  (`relace.pro_ostatni`). Vynucuje ho hook v tabu majitele (`hub/sdileni.py`). Appka na počítači hlásí
+  v `/gw/zrcadlo/sync` `umi: ["omezeni"]`; bez toho jí brána omezenou zprávu nepošle (409).
+* **Odkaz `/s/<token>`** může mít heslo (v registru jen scrypt) a platnost (`do`). Po zadání hesla
+  (`POST /gw/verejne/heslo`) dostane prohlížeč podepsanou cookie; do té doby stránka neřekne ani název
+  chatu. 8 špatných pokusů za 10 minut z adresy, 60 za hodinu na odkaz. Změna hesla nebo nový odkaz
+  všechny odhlásí.
+* **Hosté odkazu** (`hoste` u relace, vidí je jen majitel): prohlížeč dostane při prvním dotazu náhodné číslo
+  v cookie `aladin_h_…` a bez něj brána chat nevydá. V registru je jen otisk čísla a otisk adresy s prohlížečem.
+  Kdo má zákaz a přijde znovu z anonymního okna stejného prohlížeče a sítě, zákaz si nese. Nejvýš 30 nových hostů
+  za hodinu z adresy. Práva mění `akce: "host"` (`pise`, `cte`, `blok`).
 
 Reakce na zprávy (👍 ❤️ …) jdou přes `POST /gw/relace/reakce` a smí je každý, kdo
 chat smí číst. Brána je píše do `~/.claude/hub-reakce.json` v domově majitele,

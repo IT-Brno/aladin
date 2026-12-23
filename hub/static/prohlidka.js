@@ -2,7 +2,7 @@
  *
  * Spouští se po úvodním průvodci v prostoru (onboarding.js uloží objednávku
  * do localStorage a stránka se načte znovu), z menu vpravo nahoře nebo
- * z Nastavení → Průvodce a prohlídka. Každý krok míří na prvek stránky
+ * z Nastavení → O Aladinovi. Každý krok míří na prvek stránky
  * (první viditelný z několika selektorů — na telefonu je rozložení jiné);
  * když žádný vidět není, ukáže se bublina uprostřed. Nic se tu nemění,
  * jen ukazuje. */

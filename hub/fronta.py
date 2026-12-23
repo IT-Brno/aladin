@@ -26,7 +26,7 @@ import re
 import threading
 import time
 
-from . import citace
+from . import baterie, citace
 from . import core, cteni
 
 SOUBOR = os.path.join(core.CLAUDE_DIR, "hub-fronta.json")
@@ -104,8 +104,9 @@ def _cisti(text):
     return text
 
 
-def pridej(chat, text, id_):
-    """Uloží zprávu do fronty konverzace. Stejné `id` podruhé nic nepřidá."""
+def pridej(chat, text, id_, baterie=False):
+    """Uloží zprávu do fronty konverzace. Stejné `id` podruhé nic nepřidá.
+    `baterie` = zpráva hlídače baterie, projde i při zastavené práci."""
     _nacti()
     text = _cisti(text)
     id_ = re.sub(r"[^A-Za-z0-9_-]", "", str(id_ or ""))[:40] or f"z{int(time.time() * 1000)}"
@@ -117,6 +118,8 @@ def pridej(chat, text, id_):
             raise ValueError("Ve frontě je moc zpráv — počkej, až je Claude převezme.")
         p = {"id": id_, "chat": chat, "text": text, "ts": int(time.time() * 1000),
              "stav": "ceka", "typed": 0, "enter": 0, "pokusy": 0}
+        if baterie:
+            p["baterie"] = True
         _polozky.append(p)
         _uloz()
     _probud.set()
@@ -438,6 +441,9 @@ def _pripraven(s, cesta):
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]")
+_POSUN = re.compile(r"\x1b\[[0-9;]*[CGHf]")          # posun kurzoru = mezi slovy, která se nepřekreslila
+_SPINNER = re.compile(r"\b[A-Z][A-Za-z'-]{2,}…")      # „✽ Bloviating…“ — při práci bliká pořád
+_SPINNER_S = 1.5
 _DIALOG = ("esc to cancel", "do you want", "enter to select", "❯ 1.", "❯1.", "(y/n)")
 
 
@@ -446,16 +452,23 @@ def _lze_za_behu(s, cesta, text):
     napsanou za běhu zařadí do své fronty a vezme ji u nejbližšího nástroje,
     stejně jako při psaní do okna přímo. Jde to jen tehdy, když na obrazovce
     není dialog (povolení, otázka, plán) — tam by se text trefil do něj.
-    Dialog se pozná z konce výstupu terminálu: poslední „esc to interrupt“
-    musí být novější než jakákoli nabídka k potvrzení."""
+    Dialog se pozná z konce výstupu terminálu: poslední známka práce musí být
+    novější než jakákoli nabídka k potvrzení. Známka práce je „esc to interrupt“,
+    nebo blikající spinner: od Claude Code 2.1.3xx se překresluje jen to, co se
+    změnilo, takže nápověda se vypíše jednou na začátku tahu a z konce výstupu
+    zmizí (zprávy pak čekaly až na konec práce). Při dialogu spinner nestojí na
+    obrazovce a výstup ztichne — proto musí být čerstvý."""
     if text.lstrip().startswith("/"):
         return False                                 # slash příkaz fronta nebere
     try:
         konec = bytes(s.buffer[-6000:]).decode("utf-8", "replace")
     except Exception:
         return False
-    obraz = _ANSI.sub("", konec).lower()
+    cely = _ANSI.sub("", _POSUN.sub(" ", konec))
+    obraz = cely.lower()
     beh = obraz.rfind("to interrupt")
+    if time.time() - (getattr(s, "_vystup_at", 0.0) or 0.0) < _SPINNER_S:
+        beh = max([beh] + [m.start() for m in _SPINNER.finditer(cely)])
     if beh < 0:
         return False
     return all(obraz.rfind(m) < beh for m in _DIALOG)
@@ -506,7 +519,7 @@ def _krok():
     zmena = False
     cekaji_ted = {}
     for p in polozky:
-        if p["chat"] in pauzy:
+        if p["chat"] in pauzy or not baterie.smi_dorucit(p):
             continue
         s = _session(p["chat"])
         if not s:

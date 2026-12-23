@@ -1,6 +1,6 @@
 /* Přizpůsobení — osobní nastavení (hub/prizpusobeni.py, /api/prizpusobeni).
  *
- * - Nastavení → Osobní (`sekce`): O mně, tykání, délka a jazyk odpovědí, další
+ * - Nastavení → Odpovědi a paměť (`sekce`): O mně, tykání, délka a jazyk odpovědí, další
  *   přání (jde Claudovi do každého chatu), věta a rychlé zprávy na úvodu,
  *   export / import do souboru.
  * - Nastavení → Vzhled (`akcentRadek`): barva zvýraznění okna.
@@ -180,17 +180,16 @@
       ovl);
   }
 
-  /* ── Nastavení → Osobní ────────────────────────────────────────────── */
+  /* ── Nastavení → Odpovědi a paměť ────────────────────────────────────────────── */
 
-  function sekce(io) {
-    const box = el('div', 'set-sec prz');
-    box.appendChild(el('div', 'set-title', 'Osobní'));
-    box.appendChild(el('div', 'set-note',
-      'Co o tobě Claude ví, jak ti má odpovídat a co vidíš na úvodní obrazovce. Platí pro tebe na všech zařízeních s tímhle Aladinem.'));
+  /* `cast`: 'odpovedi' (O mně a jak mi odpovídat), nebo 'uvod' (věta a rychlé
+     zprávy na úvodu) — každá je v Nastavení na jiné stránce. Ukládají se spolu. */
+  function sekce(io, cast) {
+    const box = el('div', 'prz');
     const telo = el('div', 'prz-telo');
     telo.appendChild(el('div', 'set-dim', 'Načítám…'));
     box.appendChild(telo);
-    volej('prizpusobeni').then((d) => { prevezmi(d); formular(io, telo); })
+    volej('prizpusobeni').then((d) => { prevezmi(d); formular(io, telo, cast); })
       .catch((err) => { telo.textContent = 'Nastavení se nenačetlo: ' + err.message; });
     return box;
   }
@@ -226,22 +225,24 @@
     return c;
   }
 
-  function formular(io, telo) {
+  function formular(io, telo, cast) {
     const n = NAST;
     telo.textContent = '';
     const toast = (t) => (io && (io.toast || io.notice) ? (io.toast || io.notice)(t) : null);
-    const stav = el('div', 'prz-stav', 'Ukládá se samo, hned jak něco změníš.');
-    telo.appendChild(stav);
+    const stav = el('div', 'prz-stav');
+    stav.setAttribute('role', 'status');
 
     /* O mně a jak mi odpovídat */
     const sk1 = el('div', 'prz-skupina');
-    sk1.appendChild(el('div', 'prz-skupina-nazev', 'O mně a jak mi odpovídat'));
-    const zap = el('label', 'set-panel-v prz-zap');
-    const zapCb = el('input');
+    const zap = el('label', 'set-row prz-zap');
+    const zapCb = el('input', 'ns-sw');
     zapCb.type = 'checkbox';
+    zapCb.setAttribute('role', 'switch');
     zapCb.checked = n.pokyny_zapnute !== false;
-    zap.append(zapCb, el('span', null, 'Posílat Aladinovi v každém chatu'));
-    sk1.appendChild(zap);
+    const zapT = el('div', 'set-row-text');
+    zapT.append(el('div', 'set-row-name', 'Posílat Claudovi v každém chatu'),
+      el('div', 'set-row-desc', 'Platí pro nové a znovu otevřené chaty. Pokyny vlastního agenta mají přednost.'));
+    zap.append(zapT, zapCb);
 
     const oMne = el('textarea', 'set-input prz-text');
     oMne.rows = 4;
@@ -279,13 +280,11 @@
     };
     kresliNahled();
     sk1.appendChild(nahled);
-    sk1.appendChild(el('div', 'prz-f-pozn',
-      'Platí pro nové chaty a pro chaty, které znovu otevřeš. Vlastní agent má navíc své pokyny a ty mají přednost.'));
-    telo.appendChild(sk1);
+    sk1.appendChild(zap);
+    if (cast !== 'uvod') telo.append(el('div', 'ns-nadpis', 'Jak ti má Claude odpovídat'), sk1);
 
     /* Úvodní obrazovka */
     const sk2 = el('div', 'prz-skupina');
-    sk2.appendChild(el('div', 'prz-skupina-nazev', 'Úvodní obrazovka'));
     const vetaIn = el('input', 'set-input prz-text');
     vetaIn.type = 'text';
     vetaIn.maxLength = LIMITY.veta;
@@ -341,21 +340,8 @@
     rychleF.append(rh, seznam, pridatBtn, el('small', 'prz-f-pozn',
       'Tlačítka pod polem na úvodu. Klepnutím se zpráva pošle do nového chatu; končí-li dvojtečkou nebo „…“, jen se vloží do pole k dopsání. Nejvýš ' + LIMITY.rychle + '.'));
     sk2.appendChild(rychleF);
-    telo.appendChild(sk2);
-
-    /* Panel vpravo: sekce, pořadí a vlastní rychlé akce (pravy-panel.js). */
-    if (global.HubPravyPanel) {
-      const skP = el('div', 'prz-skupina');
-      skP.appendChild(el('div', 'prz-skupina-nazev', 'Panel vpravo'));
-      const dovetek = 'Sekce si můžeš schovat a seřadit, rychlé akce doplnit o vlastní.';
-      const shrn = el('div', 'prz-f-pozn', global.HubPravyPanel.shrnuti() + ' ' + dovetek);
-      shrn.dataset.pvpShrnuti = dovetek;     // pravy-panel.js ho po úpravě přepíše
-      skP.appendChild(shrn);
-      const tlP = el('div', 'prz-tlacitka');
-      tlP.appendChild(global.HubPravyPanel.tlacitko());
-      skP.appendChild(tlP);
-      telo.appendChild(skP);
-    }
+    if (cast !== 'odpovedi') telo.append(el('div', 'ns-nadpis', 'Úvodní obrazovka'), sk2);
+    telo.appendChild(stav);
 
     /* Ukládá se samo jako zbytek Nastavení: výběr hned, psaní chvíli po
        posledním znaku a při opuštění pole. Formulář se po uložení nepřekresluje,
@@ -393,69 +379,23 @@
     }
     for (const x of [osl, delka, jazyk, zapCb]) x.addEventListener('change', () => { oznacZmenu(); ulozHned(); });
 
-    /* Přenos */
-    const sk3 = el('div', 'prz-skupina');
-    sk3.appendChild(el('div', 'prz-skupina-nazev', 'Přenos a obnovení'));
-    sk3.appendChild(el('div', 'prz-f-pozn',
-      'Tohle všechno (i barvu zvýraznění) si můžeš uložit do souboru a vrátit na jiném počítači nebo v prostoru na serveru.'));
-    const tl = el('div', 'prz-tlacitka');
-    const exp = el('button', 'btn ghost', 'Exportovat do souboru');
-    exp.type = 'button';
-    exp.onclick = async () => {
-      try {
-        const d = await volej('prizpusobeni?export=1');
-        const blob = new Blob([JSON.stringify(d.export, null, 2) + '\n'], {type: 'application/json'});
-        const a = el('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'aladin-prizpusobeni.json';
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-        toast('Uloženo jako aladin-prizpusobeni.json');
-      } catch (err) { toast('Export se nepovedl: ' + err.message); }
-    };
-    const soubor = el('input');
-    soubor.type = 'file';
-    soubor.accept = '.json,application/json';
-    soubor.hidden = true;
-    const imp = el('button', 'btn ghost', 'Importovat ze souboru…');
-    imp.type = 'button';
-    imp.onclick = () => soubor.click();
-    soubor.onchange = () => {
-      const f = soubor.files && soubor.files[0];
-      soubor.value = '';
-      if (!f) return;
-      const rd = new FileReader();
-      rd.onload = async () => {
+    /* Vymazání jen toho, co je na téhle stránce. Přenos jinam dělá Záloha
+       (Data a synchronizace) a synchronizace — vlastní export tu byl potřetí. */
+    if (cast === 'odpovedi') {
+      const reset = el('button', 'btn ghost prz-reset', 'Vymazat odpovědi');
+      reset.type = 'button';
+      reset.onclick = async () => {
+        const ok = !global.HubDialog || await global.HubDialog.confirm('Vymaže, co jsi o sobě napsal, i volby odpovědí. Paměť zůstane.',
+          {title: 'Vymazat odpovědi', ok: 'Vymazat'});
+        if (!ok) return;
         try {
-          const data = JSON.parse(String(rd.result));
-          const d = await volej('prizpusobeni', {akce: 'import', data});
-          if (d.error) throw new Error(d.error);
-          prevezmi(d);
-          formular(io, telo);
-          toast('Přizpůsobení vráceno ze souboru.');
-        } catch (err) { toast('Import se nepovedl: ' + (err instanceof SyntaxError ? 'soubor není JSON.' : err.message)); }
+          await uloz({o_mne: '', jak_odpovidat: '', osloveni: '', delka: '', jazyk: '', pokyny_zapnute: true});
+          formular(io, telo, cast);
+          toast('Vymazáno.');
+        } catch (err) { toast(err.message); }
       };
-      rd.readAsText(f);
-    };
-    const reset = el('button', 'btn ghost', 'Vrátit vše na výchozí');
-    reset.type = 'button';
-    reset.onclick = async () => {
-      if (!reset.dataset.jiste) {
-        reset.dataset.jiste = '1';
-        reset.textContent = 'Opravdu? Smaže i texty výš';
-        setTimeout(() => { delete reset.dataset.jiste; reset.textContent = 'Vrátit vše na výchozí'; }, 4000);
-        return;
-      }
-      try {
-        await uloz({}, true);
-        formular(io, telo);
-        toast('Přizpůsobení je zase výchozí.');
-      } catch (err) { toast(err.message); }
-    };
-    tl.append(exp, imp, reset, soubor);
-    sk3.appendChild(tl);
-    telo.appendChild(sk3);
+      sk1.appendChild(reset);
+    }
   }
 
   global.HubPrizpusobit = {sekce, akcentRadek, uvod, veta, nacti, aplikujAkcent,

@@ -61,7 +61,7 @@ READ_OPS = frozenset({"info", "ls", "read", "find", "download", "sessions", "ses
 SAFE_OPS = frozenset({"ps", "notify"})
 # Mění počítač nebo vidí obrazovku a schránku — při „ptát se“ jen po souhlasu člověka.
 ASK_OPS = frozenset({"write", "edit", "upload", "run", "session_send", "screenshot", "clipboard_get",
-                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type"})
+                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type", "obrazovka"})
 ALL_OPS = READ_OPS | SAFE_OPS | ASK_OPS
 ALLOWED = {"cteni": READ_OPS | SAFE_OPS, "ptat": ALL_OPS, "vse": ALL_OPS}
 MCP_NAME = "pocitac"
@@ -462,6 +462,7 @@ def _remember(op, args, reply, started):
                args.get("target") if op == "open" else
                args.get("message") if op == "notify" else
                str(args.get("name") or args.get("app") or "") if op in ("ui_click", "ui_type") else
+               _obr_popis(args) if op == "obrazovka" else
                args.get("path") or ("" if op in ("screenshot", "ps", "clipboard_get", "clipboard_set", "ui_list") else "~"))
     if reply["ok"] and op == "run" and reply["result"].get("timed_out"):
         reply = {"ok": False, "error": "přerušeno po časovém limitu"}   # jen pro výpis
@@ -483,8 +484,8 @@ def execute(op, args, rid=""):
             raise TaskError("Na tomhle počítači je přístup pro Clauda ze serveru vypnutý.")
         raise TaskError("Na tomhle počítači je povolené jen čtení — zapisovat, spouštět příkazy, "
                         "dívat se na obrazovku ani na schránku nejde. Uživatel to může změnit "
-                        "v appce na počítači (Nastavení → Účet) nebo v prostoru na serveru "
-                        "(Nastavení → Účet → Tvůj počítač); doporučená je volba „ptát se na souhlas“.")
+                        "v appce na počítači (Nastavení → Počítač) i v prostoru na serveru; "
+                        "doporučená je volba „ptát se na souhlas“.")
     if level == "ptat" and op in ASK_OPS:
         _need_approval(op, args, rid)
     if op not in OPS:
@@ -512,10 +513,22 @@ def _preview(op, args):
     if op in ("ui_click", "ui_type"):
         what = f"{args.get('name') or ('prvek č. ' + str(args.get('index')))} v {args.get('app') or 'okně'}"
         return what + (f"\n„{str(args.get('text') or '')[:300]}“" if op == "ui_type" else "")
+    if op == "obrazovka":
+        return _obr_popis(args)
     return ""
 
 
-_OP_TEXT = {"ui_list": "podívat se, jaká tlačítka a pole jsou v oknech", "ui_click": "kliknout v okně aplikace",
+def _obr_popis(args):
+    akce = {"otevrit": "otevřít", "klik": "kliknout", "psat": "napsat", "klavesa": "klávesa", "rolovat": "rolovat",
+            "prvky": "přečíst prvky", "snimek": "vyfotit", "zavrit": "zavřít", "okna_uzivatele": "seznam tvých oken",
+            "okno_uzivatele": "vyfotit tvoje okno"}.get(str(args.get("akce")), "?")
+    co = args.get("co") or args.get("text") or args.get("nazev") or args.get("klavesa") or ""
+    if not co and args.get("x") is not None:
+        co = f"{args.get('x')},{args.get('y')}"
+    return f"{akce} {str(co)[:300]}".strip()
+
+
+_OP_TEXT = {"obrazovka": "pracovat na vlastní obrazovce Aladina", "ui_list": "podívat se, jaká tlačítka a pole jsou v oknech", "ui_click": "kliknout v okně aplikace",
             "ui_type": "psát do pole v okně aplikace", "session_send": "napsat do běžící session", "run": "spustit příkaz", "write": "zapsat soubor", "edit": "upravit soubor",
             "upload": "nahrát soubor na počítač", "open": "otevřít",
             "screenshot": "udělat snímek obrazovky", "clipboard_get": "přečíst schránku",
@@ -559,7 +572,7 @@ def _need_approval(op, args, rid):
         return
     key = rid or secrets.token_hex(8)
     summary = (str(args.get("command") or args.get("path") or args.get("target") or "")
-               if op != "screenshot" else "snímek obrazovky")[:160] or _OP_TEXT.get(op, op)
+               if op not in ("screenshot", "obrazovka") else _obr_popis(args) if op == "obrazovka" else "snímek obrazovky")[:160] or _OP_TEXT.get(op, op)
     entry = {"op": op, "summary": summary, "preview": _preview(op, args)[:600],
              "at": time.time(), "event": threading.Event(), "volba": ""}
     with _LOCK:
@@ -584,7 +597,7 @@ def _need_approval(op, args, rid):
                         "udělej jinak.")
     raise TaskError(f"Uživatel to do {APPROVE_WAIT} s nepotvrdil (možná u počítače nesedí). "
                     "Řekni mu, že čekáš na jeho souhlas — ukáže se jako karta v aplikaci na počítači a "
-                    "v prostoru v Nastavení → Účet → Tvůj počítač — a pak to zkus znovu.")
+                    "v prostoru v Nastavení → Počítač — a pak to zkus znovu.")
 
 
 def decide(rid, choice, via="počítač", odpovedi=None):
@@ -1120,10 +1133,35 @@ def _screen_png():
 
 
 def op_screenshot(_args):
+    from . import obrazovka
+    if obrazovka.zamceno():
+        raise TaskError("Počítač je zamčený, snímek celé obrazovky by byl černý. Otevřená okna uživatele přečte "
+                        "`obrazovka` s akcí okna_uzivatele a okno_uzivatele; na práci s weby a programy má Aladin "
+                        "pod zámkem vlastní obrazovku (`obrazovka`, akce otevrit).")
     png = _screen_png()
     if len(png) > MAX_TRANSFER:
         raise TaskError("Snímek je moc velký (přes 15 MB).")
     return {"mime": "image/png", "bytes": len(png), "data": base64.b64encode(png).decode("ascii")}
+
+
+def op_obrazovka(args):
+    """Vlastní obrazovka Aladina (hub/obrazovka.py) — jde i při zamčeném počítači."""
+    from . import obrazovka
+    args = dict(args)
+    if args.get("akce") == "otevrit" and not re.match(r"^https?://", str(args.get("co") or "").strip(), re.I):
+        args["co"] = _path(str(args.get("co") or ""))
+        _guard(args["co"])
+    try:
+        out = obrazovka.proved(args)
+    except obrazovka.ObrazovkaError as exc:
+        raise TaskError(str(exc)) from None
+    if out.get("snimek"):
+        with open(out["snimek"], "rb") as fh:
+            png = fh.read()
+        if len(png) > MAX_TRANSFER:
+            raise TaskError("Snímek je moc velký (přes 15 MB).")
+        out["snimek"] = {"mime": "image/png", "data": base64.b64encode(png).decode("ascii")}
+    return out
 
 
 def _ui(fn):
@@ -1307,7 +1345,7 @@ OPS = {"sessions": op_sessions, "session_read": op_session_read, "session_send":
        "screenshot": op_screenshot, "clipboard_get": op_clipboard_get,
        "clipboard_set": op_clipboard_set, "open": op_open,
        "ui_list": _ui("op_list"), "ui_click": lambda a: _po_kliku(_ui("op_click")(a), a),
-       "ui_type": _ui("op_type")}
+       "ui_type": _ui("op_type"), "obrazovka": op_obrazovka}
 
 
 # ── úkoly na později ─────────────────────────────────────────────────────────

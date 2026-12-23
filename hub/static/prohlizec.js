@@ -557,8 +557,9 @@
     // Zmenšený prohlížeč bydlí v horní liště (dřív plaval vpravo dole a kryl
     // se s pole zprávy a dalšími plovoucími prvky).
     const lista = document.getElementById('btn-refresh');
-    (lista && lista.parentNode ? lista.parentNode : document.body)
-      .insertBefore(pill, lista || null);
+    const akce = document.querySelector('.topbar-actions') || document.body;
+    // Obnovit může člověk přesunout do nabídky (rozlozeni.js), pilulka zůstává v liště.
+    akce.insertBefore(pill, lista && lista.parentNode === akce ? lista : akce.firstChild);
     return pill;
   }
 

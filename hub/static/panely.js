@@ -68,10 +68,11 @@
       el.setPointerCapture(ev.pointerId);
       document.body.classList.add('tahne');
       el.classList.add('aktivni');
-      const layout = document.querySelector('.layout').getBoundingClientRect();
+      // Od okraje samotného panelu, ne okna: motiv může mít kolem panelů mezeru.
+      const panel = document.querySelector(strana === 'levy' ? '.layout > .sidebar' : '#actionbar').getBoundingClientRect();
       let w = null;
       const pohyb = (e) => {
-        w = sirka(strana, strana === 'levy' ? e.clientX - layout.left : layout.right - e.clientX);
+        w = sirka(strana, (el.dataset.hrana || (strana === 'levy' ? 'prava' : 'leva')) === 'prava' ? e.clientX - panel.left : panel.right - e.clientX);
       };
       const konec = () => {
         el.removeEventListener('lostpointercapture', konec);

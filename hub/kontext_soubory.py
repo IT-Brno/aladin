@@ -529,6 +529,15 @@ def _hook(projekt):
             reakce = reakce.replace("\\", "/")
         hooks["UserPromptSubmit"] = [{"hooks": [
             {"type": "command", "command": f'"{python}" "{reakce}"', "timeout": 10}]}]
+    # Sdílený chat: co smí Claude, když píše někdo jiný (hub/sdileni.py) — před každým nástrojem.
+    straz = _hook_skript("sdileni_hook.py")
+    if straz:
+        if core.IS_WINDOWS:
+            straz = straz.replace("\\", "/")
+        hooks["PreToolUse"].append({"matcher": "*", "hooks": [
+            {"type": "command", "command": f'"{python}" "{straz}"', "timeout": 30}]})
+        hooks.setdefault("UserPromptSubmit", []).append({"hooks": [
+            {"type": "command", "command": f'"{python}" "{straz}" --zprava', "timeout": 15}]})
     return {"hooks": hooks}
 
 

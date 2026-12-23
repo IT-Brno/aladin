@@ -40,6 +40,7 @@ from . import chats
 from . import citace
 from . import core
 from . import rewind
+from . import sdileni
 
 # Kolik se toho pošle najednou. Přepis narůstá po kilobajtech, ale první
 # načtení dlouhé konverzace by jinak poslalo desítky MB do prohlížeče.
@@ -847,6 +848,9 @@ def _bloky_zpravy(entry):
                             "title": nadpis, "meta": meta,
                             "detail": _zkrat(detail)}
                     blok.update(_do_prehledu(cast.get("name"), cast.get("input")))
+                    zdroj = sdileni.zdroj_bloku(blok["name"], cast.get("input"))
+                    if zdroj:
+                        blok["zdroj"] = zdroj      # podle toho brána pozná, co ostatním skrýt
                     vstup = cast.get("input") if isinstance(cast.get("input"), dict) else {}
                     if cast.get("name") == "Read" and vstup.get("file_path"):
                         # Co a kde Claude četl — čtení ukáže obsah souboru (cteni.js, nahledSouboru).
@@ -1326,6 +1330,13 @@ def _bg_radek(stav, entry):
                 for key in [k for k, u in stav["bezi"].items() if cil and u["task"] == cil]:
                     stav["bezi"].pop(key, None)
                 continue
+            if name == "CronCreate":
+                stav.setdefault("cron", []).append(_ms(entry.get("timestamp")))
+                continue
+            if name == "CronDelete":
+                if stav.get("cron"):
+                    stav["cron"].pop()
+                continue
             if name == "ScheduleWakeup":
                 # Naplánované probuzení: platí to poslední (další ho nahradí).
                 if vstup.get("stop"):
@@ -1364,6 +1375,22 @@ def _bg_radek(stav, entry):
             _bg_konec(stav, text)
 
 
+def nejde_uspat(path, od_ms=0):
+    """Volat po `pozadi`. Chat s opakovanou úlohou (CronCreate žije jen v procesu
+    Clauda) by po uspání nic nespustil; a dokud přepis není dočtený do konce,
+    neví se, co v něm běží."""
+    with _BG_ZAMEK:
+        stav = _BG_STAV.get(path)
+        if not stav:
+            return True
+        try:
+            if os.path.getsize(path) - stav["pos"] > 1024 * 1024:
+                return True
+        except OSError:
+            return True
+        return any(not od_ms or t >= od_ms - 5000 for t in stav.get("cron") or [])
+
+
 def pozadi(path, od_ms=0):
     """Úlohy na pozadí, které podle přepisu ještě běží (nejstarší první)."""
     if not path or not os.path.isfile(path):
@@ -1375,7 +1402,7 @@ def pozadi(path, od_ms=0):
         except OSError:
             return []
         if not stav or size < stav["pos"]:
-            stav = _BG_STAV[path] = {"pos": 0, "cekaji": {}, "bezi": {}, "budik": None}
+            stav = _BG_STAV[path] = {"pos": 0, "cekaji": {}, "bezi": {}, "budik": None, "cron": []}
         if size > stav["pos"]:
             try:
                 with open(path, "rb") as fh:

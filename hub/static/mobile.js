@@ -276,7 +276,7 @@
   }
 
   /* Nový chat rovnou v prostoru, ve kterém okno je (osobní / firma) — bez
-     nabídky. Terminál má vlastní položku v panelu (Nastavení → Panel a lišta). */
+     nabídky. Terminál má vlastní položku v panelu (Nastavení → Vzhled). */
   const newTop = $('btn-new-top');
   if (newTop) newTop.onclick = () => $('btn-new-agent').click();
   const drawerNew = $('btn-drawer-new');

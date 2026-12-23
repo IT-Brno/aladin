@@ -1,6 +1,6 @@
 /* Stažení: aplikace do počítače, rozšíření do prohlížeče a telefon.
  *
- * Jedna sekce pro všechny (Nastavení → Stažení, menu vpravo nahoře, krok
+ * Jedna sekce pro všechny (Nastavení → O Aladinovi → Aplikace ke stažení, menu vpravo nahoře, krok
  * v úvodním průvodci). Soubory jsou na GitHubu u poslední verze (stejné
  * odkazy jako na webu Aladina), rozšíření v obchodech prohlížečů. Systém
  * a prohlížeč, na kterém se člověk dívá, se zvýrazní a jdou první. */

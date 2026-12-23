@@ -7,7 +7,7 @@
  *  - rychlé akce řadí, schovávají a doplňují o vlastní (`akce(kandidati)`
  *    volá hub.js renderActions se seznamem vestavěných a pluginových akcí),
  *  - kreslí okno „Upravit panel vpravo“ (`uprav`) — tlačítko nahoře v panelu,
- *    Nastavení → Panel a lišta a Nastavení → Osobní.
+ *    Nastavení → Vzhled a Nastavení → Odpovědi a paměť.
  *
  * Nastavení drží hub (hub-config, klíč `pravy_panel`), takže v prostoru na
  * serveru má každý své. Poslední stav se navíc pamatuje v localStorage, aby
@@ -102,6 +102,15 @@
       u.innerHTML = ico('i-compose') + '<span>Upravit</span>';
       u.onclick = () => uprav();
       h.appendChild(u);
+      if (global.HubRozlozeni) {
+        const r = el('button', 'pvp-upravit');
+        r.type = 'button';
+        r.id = 'pvp-rozlozeni';
+        r.title = 'Přeskládat okno: přesunout bloky a změnit jejich velikost';
+        r.innerHTML = ico('i-rozlozeni') + '<span>Rozložení</span>';
+        r.onclick = () => HubRozlozeni.uprav();
+        h.appendChild(r);
+      }
       b.prepend(h);
     }
   }
@@ -110,12 +119,15 @@
     const b = bar();
     if (!b) return;
     hlava();
-    const wraps = Array.from(b.querySelectorAll(':scope > .pvp-sekce'));
+    // Přeskládané okno řadí a rozmisťuje bloky samo (rozlozeni.js), tady zbývá jen schování.
+    const RZ = global.HubRozlozeni && HubRozlozeni.aktivni() ? HubRozlozeni : null;
+    const wraps = Array.from(RZ ? document.querySelectorAll('.pvp-sekce') : b.querySelectorAll(':scope > .pvp-sekce'));
     const pos = (w, i) => { const k = N.sekce.indexOf(w.dataset.sekce); return k < 0 ? 1000 + i : k; };
     const chci = wraps.map((w, i) => [pos(w, i), w]).sort((a, c) => a[0] - c[0]).map(([, w]) => w);
     // Přesouvat jen při změně — přesun v DOM by vzal fokus poli v Průběhu.
-    if (chci.some((w, i) => w !== wraps[i])) chci.forEach((w) => b.appendChild(w));
+    if (!RZ && chci.some((w, i) => w !== wraps[i])) chci.forEach((w) => b.appendChild(w));
     for (const w of wraps) w.classList.toggle('pvp-skryta', !ukazuje(w.dataset.sekce));
+    if (RZ) RZ.aplikuj();
     if (io && io.showActionbar) io.showActionbar();
   }
 
@@ -348,7 +360,7 @@
       sk.appendChild(h);
       const b = bar();
       const ids = N.sekce.slice();
-      for (const w of (b ? b.querySelectorAll(':scope > .pvp-sekce') : [])) {
+      for (const w of (b ? document.querySelectorAll('.pvp-sekce') : [])) {
         if (!ids.includes(w.dataset.sekce)) ids.push(w.dataset.sekce);
       }
       const radky = ids.filter((id) => NAZVY[id] || pluginSekce.has(id)).map((id) => ({
@@ -699,7 +711,7 @@
       (n ? ' · ' + (n === 1 ? '1 vlastní akce' : n < 5 ? n + ' vlastní akce' : n + ' vlastních akcí') : '') + '.';
   }
 
-  /* Tlačítko do Nastavení (Panel a lišta, Osobní), které otevře úpravu. Po
+  /* Tlačítko do Nastavení → Vzhled, které otevře úpravu. Po
      zavření okna přepíše shrnutí v řádku Nastavení (`[data-pvp-shrnuti]`). */
   function tlacitko(text) {
     const b = el('button', 'btn ghost', text || 'Upravit panel vpravo…');

@@ -1,5 +1,5 @@
 """
-Záloha a přenos nastavení (Nastavení → Záloha): jeden zip, který jde vyexportovat
+Záloha a přenos nastavení (Nastavení → Data a synchronizace): jeden zip, který jde vyexportovat
 a na jiném zařízení (nebo po přeinstalaci) vrátit.
 
 Co v balíčku může být (`CASTI`):
@@ -36,8 +36,9 @@ MAX_SKILL_SOUBOR = 8 * 1024 * 1024
 
 # Co z hub-config.json patří k uživateli, ne k zařízení nebo přihlášení.
 PRENOSITELNE = ("panel", "newtab", "theme", "motiv", "hlas_model", "novy_chat_agent", "project_agents",
-                "app_name", "dev_mode", "vault_autosync", "zrcadlo", "bez_spanku", "tray", "na_pozadi",
-                "clockify_map", "icon", "window")
+                "app_name", "dev_mode", "vault_autosync", "zrcadlo", "bez_spanku", "baterie_hlidat", "baterie_varovat",
+                "baterie_zastavit", "tray", "na_pozadi",
+                "clockify_map", "icon", "window", "rozlozeni", "prizpusobeni")
 TAJNE = re.compile(r"(token|secret|password|passwd|heslo|authorization|api[-_]?key|apikey|bearer|cookie)", re.I)
 PRESKOC_SLOZKY = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 

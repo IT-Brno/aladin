@@ -558,6 +558,7 @@ def main():
         raise
     finally:
         pozadi.spanek(False)
+        pozadi.xfce_napajeni(False)
         pozadi.smaz()
         pocitac.stop()
         server.stop_remote()

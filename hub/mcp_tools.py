@@ -384,8 +384,17 @@ def sdilet_otevrit(args):
     return {"bezi": True, "otevreno": True}
 
 
-def sdilet_poslat(args):
+def sdilet_poslat_omezene(args):
+    """Zpráva od člověka, kterému majitel nepovolil všechno (hub/sdileni.py). Zvláštní
+    jméno schválně: starší hub ho nezná a zprávu odmítne, místo aby omezení přešel."""
+    if not isinstance(args.get("omezeni"), dict):
+        raise ToolError("Chybí omezení sdílení.")
+    return sdilet_poslat(args, args["omezeni"])
+
+
+def sdilet_poslat(args, omezeni=None):
     import threading
+    from . import sdileni
     cid = str(args.get("chat") or "")
     if not cteni.je_id(cid):
         raise ToolError("Chybí číslo chatu.")
@@ -399,6 +408,12 @@ def sdilet_poslat(args):
         raise ToolError("Majitel má chat zavřený — zpráva by nikam nedošla.")
     kdo = re.sub(r"[\r\n\[\]]", " ", str(args.get("kdo") or "")).strip()[:60]
     # Claude i majitel pak vidí, od koho zpráva je.
+    if kdo:
+        if omezeni is not None:
+            if not sdileni.hlidano(s):
+                raise ToolError("Omezení sdílení v tomhle chatu ještě neplatí — ať majitel chat zavře a znovu otevře.")
+            text = sdileni.text_od_ciziho(text)
+        sdileni.zapis(getattr(s, "chat_id", "") or cid, core.tab_tag(s.id), omezeni, kdo, s.path, text)
     body = (f"[{kdo}] " if kdo else "") + text
     data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
     # Přes write(): uspaný tab (hub/uspavani.py) se probudí a zprávu dostane.
@@ -517,6 +532,7 @@ TOOLS = {
     "session_seznam": session_seznam,
     "sdilet_cteni": sdilet_cteni,
     "sdilet_poslat": sdilet_poslat,
+    "sdilet_poslat_omezene": sdilet_poslat_omezene,
     "sdilet_priloha": sdilet_priloha,
     "sdilet_otevrit": sdilet_otevrit,
     "prenos_prijmout": prenos_prijmout,

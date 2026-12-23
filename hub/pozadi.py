@@ -10,9 +10,11 @@ Běh na pozadí: appka nemusí skončit se zavřením okna a počítač nemusí 
 * `maskot` (výchozí vypnuto) — Aladin na ploše (hub/maskot.py): džin pobíhá po
   spodku obrazovky, když Claude pracuje, a v bublině ukazuje, co dělá.
 * `bez_spanku` — dokud appka běží, počítač neusne (ani při zavření víka, kde to
-  systém dovolí). Linux: zámek `systemd-inhibit`, macOS: `caffeinate`,
-  Windows: `SetThreadExecutionState`. Ručně vyvolaný spánek (nabídka, tlačítko)
-  žádná aplikace zakázat nemůže.
+  systém dovolí), ani na baterii. Linux: zámek `systemd-inhibit`, macOS:
+  `caffeinate`, Windows: `SetThreadExecutionState`. Xfce si víko a nečinnost
+  řídí samo a na zámek nehledí — `xfce_napajeni` mu je na tu dobu přepne.
+  Ručně vyvolaný spánek (nabídka, tlačítko) žádná aplikace zakázat nemůže.
+  Když dochází baterie, hlídač (hub/baterie.py) práci zastaví a zámek pustí.
 """
 import json
 import os
@@ -283,6 +285,8 @@ def bezici_url():
 # ── spánek ────────────────────────────────────────────────────────────────────
 def spanek(zapnout):
     """Drží / pouští zámek proti spánku. Bezpečné volat opakovaně."""
+    if _zamek["proc"] and _zamek["proc"].poll() is not None:
+        _zamek["proc"] = None                     # zámek mezitím někdo ukončil — vzít nový
     if zapnout == bool(_zamek["proc"] or _zamek["vlakno"]):
         return
     if not zapnout:
@@ -323,6 +327,48 @@ def spanek(zapnout):
              "tail", f"--pid={os.getpid()}", "-f", "/dev/null"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     core.log("spánek: počítač nebude usínat, dokud appka běží")
+
+
+# Xfce: správce napájení řeší víko i nečinnost sám. {vlastnost: (co spánek spouští, náhrada)}
+# víko: 1 uspat, 2 hibernovat → 3 zamknout; nečinnost v minutách: 14 = nikdy.
+_XFCE = {"lid-action-on-ac": (lambda v: v in (1, 2), 3), "lid-action-on-battery": (lambda v: v in (1, 2), 3),
+         "inactivity-on-ac": (lambda v: v > 14, 14), "inactivity-on-battery": (lambda v: v > 14, 14)}
+
+
+def _xfce(jmeno, hodnota=None):
+    argv = ["xfconf-query", "-c", "xfce4-power-manager", "-p", "/xfce4-power-manager/" + jmeno]
+    if hodnota is not None:
+        argv += ["-n", "-t", "uint", "-s", str(hodnota)]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=5)
+        return int(r.stdout.strip()) if hodnota is None and r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def xfce_napajeni(zapnout):
+    """Na dobu, kdy počítač nemá usnout, přepne ve Xfce víko a nečinnost. Původní
+    hodnoty drží `xfce_napajeni` v hub-config.json; co člověk mezitím změnil sám,
+    se nevrací."""
+    if core.TEST_MODE or IS_WINDOWS or IS_MAC or not shutil.which("xfconf-query"):
+        return
+    puvodni = dict(core.CONFIG.get("xfce_napajeni") or {})
+    nove = dict(puvodni)
+    if zapnout:
+        for jmeno, (spi, nahrada) in _XFCE.items():
+            v = _xfce(jmeno)
+            if v is not None and spi(v):
+                nove[jmeno] = v
+                _xfce(jmeno, nahrada)
+    else:
+        for jmeno, v in puvodni.items():
+            if jmeno in _XFCE and isinstance(v, int) and _xfce(jmeno) == _XFCE[jmeno][1]:
+                _xfce(jmeno, v)
+        nove = {}
+    if nove != puvodni:
+        core.save_config({"xfce_napajeni": nove})
+        core.log("spánek: Xfce " + ("při zavřeném víku jen zamkne a nečinností neusne" if zapnout
+                                    else "má zpátky původní nastavení víka a nečinnosti"))
 
 
 # ── ikonka v liště ────────────────────────────────────────────────────────────
@@ -369,7 +415,10 @@ def maskot(zapnout):
 
 def sync():
     """Srovná běžící stav s nastavením (po startu a po změně nastavení)."""
-    spanek(bool(core.CONFIG.get("bez_spanku")))
+    from . import baterie
+    vzhuru = bool(core.CONFIG.get("bez_spanku")) and not baterie.stoji()
+    spanek(vzhuru)
+    xfce_napajeni(vzhuru)
     ikonka(core.CONFIG.get("tray", True) is not False)
     maskot(bool(core.CONFIG.get("maskot")))
 
@@ -377,6 +426,7 @@ def sync():
 def konec():
     """Úplné ukončení appky (i z pozadí)."""
     spanek(False)
+    xfce_napajeni(False)
     ikonka(False)
     maskot(False)
     smaz()

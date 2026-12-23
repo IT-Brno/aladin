@@ -74,6 +74,12 @@ def _je_zadani(entry):
     return True
 
 
+# Fronta se ukládá každou minutu za každý otevřený tab. Přepis dlouhého chatu má
+# stovky MB a jen přibývá, takže se čte jen to, co přibylo od minula.
+_FRONTY = {}                  # (přepis, od kdy) → {pos, otisk, cekaji, po_vyjmuti}
+_FRONTY_ZAMEK = threading.Lock()
+
+
 def _fronta_a_prace(path, od_ms):
     """(zprávy z fronty, které Claude ještě neviděl; jestli byl uprostřed práce).
 
@@ -85,47 +91,80 @@ def _fronta_a_prace(path, od_ms):
     from . import cteni
     if not path or not os.path.isfile(path):
         return [], False
-    cekaji, po_vyjmuti = [], False
-    try:
-        with open(path, "rb") as fh:
-            for line in fh:
-                fronta = b"queue-operation" in line[:200]
-                if not fronta and (b'"user"' not in line or b"tool_use_id" in line):
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if od_ms and cteni._ms(entry.get("timestamp")) < od_ms - 5000:
-                    continue
-                if not fronta:
-                    if _je_zadani(entry):
-                        # Zadání, které nepřišlo z fronty: fronta se mezitím
-                        # ztratila jinak (a čtení to ukázalo).
-                        if not po_vyjmuti:
-                            cekaji = []
-                        po_vyjmuti = False
-                    continue
-                # Ve frontě jsou i hlášky o úlohách a zprávy od jiných session —
-                # vyjímají se ve stejném pořadí, takže se drží všechno a od
-                # člověka se vybere až nakonec.
-                op, obsah = entry.get("operation"), entry.get("content")
-                if op == "enqueue":
-                    cekaji.append(obsah)
-                elif op == "remove":
-                    if obsah in cekaji:
-                        cekaji.remove(obsah)
-                elif op == "dequeue":
-                    if cekaji:
-                        cekaji.pop(0)
-                    po_vyjmuti = True
-                elif op == "popAll":
-                    cekaji = []
-    except OSError:
-        return [], False
+    with _FRONTY_ZAMEK:
+        try:
+            cekaji = _docti_frontu(path, od_ms)
+        except OSError:
+            _FRONTY.pop((path, od_ms), None)
+            return [], False
     od_cloveka = [z for z in cekaji if isinstance(z, str) and "<task-notification>" not in z
                   and cteni._zprava_cloveka(z)]
     return [cteni._text_cloveka(z) for z in od_cloveka], _uprostred_prace(path, od_ms)
+
+
+def _docti_frontu(path, od_ms):
+    """Co je teď ve frontě: k minulému stavu přidá nové řádky přepisu."""
+    from . import cteni
+    klic = (path, od_ms)
+    stav = _FRONTY.pop(klic, None)
+    with open(path, "rb") as fh:
+        if stav:
+            # Přepsaný soubor (převinutí chatu) začíná znovu: konec minulého čtení
+            # v něm musí být na svém místě.
+            zac = max(0, stav["pos"] - 64)
+            fh.seek(zac)
+            if fh.read(stav["pos"] - zac) != stav["otisk"]:
+                stav = None
+        if not stav:
+            stav = {"pos": 0, "otisk": b"", "cekaji": [], "po_vyjmuti": False}
+        fh.seek(stav["pos"])
+        cekaji, po_vyjmuti, konec = stav["cekaji"], stav["po_vyjmuti"], b""
+        for line in fh:
+            if not line.endswith(b"\n"):
+                break                           # rozepsaný řádek až příště
+            stav["pos"] += len(line)
+            konec = line
+            fronta = b"queue-operation" in line[:200]
+            if not fronta and (b'"user"' not in line or b"tool_use_id" in line):
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if od_ms and cteni._ms(entry.get("timestamp")) < od_ms - 5000:
+                continue
+            if not fronta:
+                if _je_zadani(entry):
+                    # Zadání, které nepřišlo z fronty: fronta se mezitím
+                    # ztratila jinak (a čtení to ukázalo).
+                    if not po_vyjmuti:
+                        cekaji = []
+                    po_vyjmuti = False
+                continue
+            # Ve frontě jsou i hlášky o úlohách a zprávy od jiných session —
+            # vyjímají se ve stejném pořadí, takže se drží všechno a od
+            # člověka se vybere až nakonec.
+            op, obsah = entry.get("operation"), entry.get("content")
+            if op == "enqueue":
+                cekaji.append(obsah)
+            elif op == "remove":
+                if obsah in cekaji:
+                    cekaji.remove(obsah)
+            elif op == "dequeue":
+                if cekaji:
+                    cekaji.pop(0)
+                po_vyjmuti = True
+            elif op == "popAll":
+                cekaji = []
+        if konec:
+            zac = max(0, stav["pos"] - 64)
+            fh.seek(zac)
+            stav["otisk"] = fh.read(stav["pos"] - zac)
+    stav.update(cekaji=cekaji, po_vyjmuti=po_vyjmuti)
+    _FRONTY[klic] = stav                        # naposledy čtené na konec
+    while len(_FRONTY) > 64:
+        _FRONTY.pop(next(iter(_FRONTY)))
+    return list(cekaji)
 
 
 def _uprostred_prace(path, od_ms):

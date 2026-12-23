@@ -11,6 +11,7 @@ skutečné nastavení.
 
     python3 tools/test_synchronizace.py
 """
+import base64
 import http.client
 import json
 import os
@@ -316,6 +317,16 @@ class Brana(_Server):
         self.assertEqual(self.req("GET", "/gw/nastaveni", headers={"X-Hub-Pocitac": "zeton-prostoru"})[0], 200)
         self.assertEqual(self.req("GET", "/gw/nastaveni", headers={"X-Hub-Pocitac": "zeton-prostoru",
                                                                      "X-Real-IP": "1.2.3.4"})[0], 401)
+
+    def test_profilovka(self):
+        obr = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"a" * 30).decode()
+        self.assertEqual(self.req("GET", "/gw/profilovka")[0], 401)
+        self.assertEqual(self.req("POST", "/gw/profilovka", {"obr": obr})[0], 401)
+        self.assertEqual(self.req("POST", "/gw/profilovka", {"obr": obr}, token=self.token)[0], 200)
+        kod, d = self.req("GET", "/gw/profilovka", headers={"X-Hub-Pocitac": "zeton-prostoru"})
+        self.assertEqual((kod, d["obr"]), (200, obr))
+        self.assertNotIn("obr", self.req("GET", "/gw/profilovka?od=" + d["verze"], token=self.token)[1])
+        self.assertEqual(self.req("POST", "/gw/profilovka", {"obr": "PHN2Zz4="}, token=self.token)[0], 400)
 
     def test_zapis_cteni_konflikt_historie(self):
         st, d = self.req("GET", "/gw/nastaveni", token=self.token)

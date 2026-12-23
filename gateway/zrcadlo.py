@@ -242,12 +242,22 @@ def vezmi_prilohy(user, text):
     return out
 
 
-def zprava_pro_pocitac(user, chat, text, kdo, prilohy=None):
+def pocitac_umi(user, chat, co):
+    """Umí appka na počítači, který chat drží, `co`? (hlásí to při každé synchronizaci)"""
+    with _zamek(user):
+        data = _nacti(user)
+    e = data["chaty"].get(str(chat or "")) or {}
+    return co in ((data["pocitace"].get(e.get("pocitac")) or {}).get("umi") or [])
+
+
+def zprava_pro_pocitac(user, chat, text, kdo, prilohy=None, omezeni=None):
     import secrets
     z = {"id": secrets.token_hex(6), "chat": str(chat), "text": str(text)[:20000],
          "kdo": str(kdo or "")[:60], "ts": time.time()}
     if prilohy:
         z["prilohy"] = prilohy
+    if omezeni is not None:
+        z["omezeni"] = omezeni
     with _ZPRAVY_LOCK:
         fronta = [x for x in _ZPRAVY.get(int(user["id"]), []) if time.time() - x["ts"] < ZPRAVA_MAX_S]
         fronta.append(z)
@@ -266,7 +276,7 @@ def _zpravy_pro(user, data, pocitac, doruceno):
         return [x for x in fronta if x["chat"] in moje]
 
 
-def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=(), reakce=None):
+def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=(), reakce=None, umi=()):
     """Dávka z počítače. `chaty` = [{id, od, radky, titulek, cwd}], `uvolneno`
     = chaty, které počítač pustil (telefon si o ně řekl). Vrací
     {"chaty": {id: {"stav": "ok"|"od"|"server", "radky": n}}, "uvolnit": [id…]}."""
@@ -275,7 +285,8 @@ def sync(user, pocitac, jmeno, chaty, uvolneno=(), doruceno=(), reakce=None):
     vysledek = {}
     with _zamek(user):
         data = _nacti(user)
-        data["pocitace"][pocitac] = {"jmeno": str(jmeno or "")[:80] or "Počítač", "videno": time.time()}
+        data["pocitace"][pocitac] = {"jmeno": str(jmeno or "")[:80] or "Počítač", "videno": time.time(),
+                                     "umi": [str(u)[:40] for u in umi or ()][:20]}
         for c in chaty or ():
             cid = str((c or {}).get("id") or "")
             if not SESSION_ID.fullmatch(cid):

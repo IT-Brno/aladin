@@ -36,7 +36,7 @@ READ_OPS = frozenset({"info", "ls", "read", "find", "download", "sessions", "ses
 SAFE_OPS = frozenset({"ps", "notify"})
 # Mění počítač nebo vidí, co má člověk na obrazovce a ve schránce.
 ASK_OPS = frozenset({"write", "edit", "upload", "run", "session_send", "screenshot", "clipboard_get",
-                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type"})
+                     "clipboard_set", "open", "ui_list", "ui_click", "ui_type", "obrazovka"})
 ALL_OPS = READ_OPS | SAFE_OPS | ASK_OPS
 # „ptat“ = čtení bez ptaní, vše ostatní jen po souhlasu člověka (appka na počítači
 # nebo hub v prostoru; rozhoduje počítač, brána jen předává).
@@ -97,6 +97,9 @@ def summary(op, args):
     if op in ("ui_list", "ui_click", "ui_type"):
         return {"ui_list": "prvky oken", "ui_click": "klik v okně", "ui_type": "psaní do pole"}[op] + \
             (": " + _text(args.get("name") or args.get("app"), 100) if args.get("name") or args.get("app") else "")
+    if op == "obrazovka":
+        return _text("obrazovka Aladina: " + _text(args.get("akce"), 20) + " "
+                     + _text(args.get("co") or args.get("nazev"), 110))
     if op in ("sessions", "session_read", "session_send"):
         return {"sessions": "sessions", "session_read": f"čtení tabu {_text(args.get('tab'), 10)}",
                 "session_send": f"zpráva do tabu {_text(args.get('tab'), 10)}"}[op]
@@ -415,8 +418,8 @@ class Broker:
                 return {"ok": False, "computer": comp.name, "error":
                         f"Na počítači {comp.name} je zapnutý jen přístup ke čtení — "
                         "tohle (zápis, spouštění, snímek obrazovky, schránka…) nejde. Když to "
-                        "uživatel chce, přepne to buď tady v prostoru (Nastavení → Účet → Tvůj počítač), "
-                        "nebo v appce na počítači: Nastavení → Účet → Claude ze serveru na "
+                        "uživatel chce, přepne to buď tady v prostoru (Nastavení → Počítač), "
+                        "nebo v appce na počítači: Nastavení → Počítač → Claude ze serveru na "
                         "tomhle počítači. Doporučená volba je „ptá se na souhlas“."}
             if comp.access == "ptat" and op in ASK_OPS:
                 timeout += APPROVE_WAIT        # na souhlas člověka se čeká zvlášť
@@ -577,7 +580,7 @@ class Broker:
             if record["state"] != "ceka":
                 return {"ok": False, "error": (
                     f"Úkol už si převzal počítač {record['by'] or ''} — tam ho jde zahodit "
-                    "(Nastavení → Účet → Úkoly ze serveru).")}
+                    "(Nastavení → Počítač → Úkoly ze serveru).")}
             items.pop(record["id"], None)
         shutil.rmtree(os.path.join(self._user_dir(uid), record["id"]), ignore_errors=True)
         return {"ok": True, "ukol": self._public(record)}
@@ -750,7 +753,7 @@ class Broker:
         if not mine:
             return None, ("Žádný počítač uživatele teď není připojený. Musí mít na "
                           "počítači otevřenou appku Aladin přihlášenou k "
-                          "tomuhle serveru a v ní zapnutý přístup: Nastavení → Účet → "
+                          "tomuhle serveru a v ní zapnutý přístup: Nastavení → Počítač → "
                           "Claude ze serveru na tomhle počítači. Když to může počkat, "
                           "nech počítači úkol (nechat_ukol) — dodělá ho Claude na "
                           "počítači, jakmile se připojí.")

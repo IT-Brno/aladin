@@ -7,7 +7,7 @@ e-mailů nebo objednávek jednu po druhé.
 
 Přímé API TypeSafe je jen na pozvánku, ale Cloudflare Workers AI má stejný
 model jako `typesafe/jev`. Stačí tedy Account ID a API token z Cloudflare —
-ty člověk vyplní v Nastavení → AI agenti a tady se uloží do
+ty člověk vyplní v Nastavení → AI modely a tady se uloží do
 `~/.claude/jev.json` (jen pro majitele). Claude ho pak volá přes
 `tools/jev.py` (skill `jev`), hub sám nic neposílá.
 
@@ -115,7 +115,7 @@ def run(input_obj, cfg=None):
     """Zavolá Jev. Vrací {"ok": True, "result": …} nebo {"ok": False, "error": …}."""
     cfg = cfg or settings()
     if not cfg:
-        return {"ok": False, "error": "Jev není nastavený — Nastavení → AI agenti → Jev."}
+        return {"ok": False, "error": "Jev není nastavený — Nastavení → AI modely → Jev."}
     acc, tok = cfg
     code, data = _request(tok, "POST", f"/accounts/{acc}/ai/run/{MODEL}", input_obj)
     if code == 200 and isinstance(data, dict) and data.get("success", True):

@@ -29,10 +29,11 @@
     document.dispatchEvent(new CustomEvent('hub-stavradek'));
   }
 
-  const num = new Intl.NumberFormat('cs-CZ', {maximumFractionDigits: 1});
+  // První formátovač čísel stojí 100 ms (jazyková data) — až když je řádek opravdu zapnutý.
+  let num = null;
   function tokeny(n) {
     if (!(n > 0)) return '';
-    if (n >= 1e6) return num.format(n / 1e6) + ' mil.';
+    if (n >= 1e6) return (num = num || new Intl.NumberFormat('cs-CZ', {maximumFractionDigits: 1})).format(n / 1e6) + ' mil.';
     if (n >= 1e3) return Math.round(n / 1e3) + ' tis.';
     return String(Math.round(n));
   }

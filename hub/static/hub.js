@@ -885,13 +885,13 @@ function newChatHere(agentId, opts) {
   }
   const ready = agentList(true);
   if (!ready.length) return HubSettings.open({...hubIO(), state: STATE, tab: 'agenti'});
-  // Ptát se jen na výslovné přání (Nastavení → AI agenti → „Zeptat se pokaždé“).
+  // Ptát se jen na výslovné přání (Nastavení → AI modely → „Zeptat se pokaždé“).
   // Dřív se ptalo u každého nového chatu, kdo měl víc agentů — na telefonu se
   // „Vždy používat“ špatně trefovalo a lidi omylem skončili v Codexu místo
   // Clauda (Adam, 3. 11. 2026: „vůbec nechci, ať se mě ptá“).
   const volba = STATE.config.novy_chat_agent || '';
   if (volba === 'zeptat' && ready.length > 1) {
-    // Nastavení → AI agenti → „Obojí“: bez pokročilého režimu jen Claude a Gemini,
+    // Nastavení → AI modely → „Obojí“: bez pokročilého režimu jen Claude a Gemini,
     // ne každé CLI, které na stroji náhodou je (Codex, Aider…).
     const dva = ready.filter((a) => a.id === 'claude' || a.id === 'antigravity');
     return zeptejSeNaAgenta(!STATE.config.dev_mode && dva.length === 2 ? dva : ready, otevri);
@@ -909,7 +909,7 @@ function zeptejSeNaAgenta(ready, otevri) {
   modal.innerHTML = '<div class="modal-box model-dotaz-box" role="dialog" aria-label="AI agent pro nový chat">' +
     '<div class="model-dotaz-titulek">S kterým AI agentem?</div><div class="model-dotaz-volby"></div>' +
     '<label class="model-dotaz-vzdy"><input type="checkbox"> Vždy používat tohoto agenta</label>' +
-    '<div class="model-dotaz-pozn">Změníš v Nastavení → AI agenti. Model se volí sám podle úkolu.</div></div>';
+    '<div class="model-dotaz-pozn">Změníš v Nastavení → AI modely. Model se volí sám podle úkolu.</div></div>';
   const volby = modal.querySelector('.model-dotaz-volby');
   const vzdy = modal.querySelector('input');
   const zavri = () => { modal.remove(); document.removeEventListener('keydown', naKlavesu, true); };
@@ -1342,8 +1342,7 @@ async function sharedPost(body) {
 }
 
 /* Okno s výběrem lidí (a názvem). Vrací {name, emails} nebo null. */
-function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite, hint,
-                       groups, chosenGroups, chosenGroupsWrite, people = sharedPeople, extra}) {
+function peopleDialog({title, note, withName, chosen, ok, hint, groups, people = sharedPeople}) {
   return new Promise((resolve) => {
     const me = ((STATE.config && STATE.config.gateway_user) || {}).email || '';
     const wrap = document.createElement('div');
@@ -1365,7 +1364,6 @@ function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite
     wrap.querySelector('.who-hint').textContent = hint || 'Kdo je uvidí (ty je vidíš vždycky):';
     wrap.querySelector('.pd-name').hidden = !withName;
     const picked = new Set(chosen || []);
-    const writers = new Set(chosenWrite || []);
     const list = wrap.querySelector('.who-people');
     for (const p of people) {
       if (p.email === me) continue;
@@ -1374,12 +1372,7 @@ function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = picked.has(p.email);
-      let wcb = null;
-      cb.onchange = () => {
-        // „Smí psát“ je zapnuté samo — kdo nemá psát, odklikne ho (Jura, 6. 11. 2026).
-        if (cb.checked) { picked.add(p.email); if (wcb) writers.add(p.email); } else { picked.delete(p.email); writers.delete(p.email); }
-        if (wcb) { wcb.disabled = !cb.checked; wcb.checked = cb.checked ? writers.has(p.email) : true; }
-      };
+      cb.onchange = () => (cb.checked ? picked.add(p.email) : picked.delete(p.email));
       const who = document.createElement('div');
       who.className = 'acc-who';
       const strong = document.createElement('strong');
@@ -1389,25 +1382,11 @@ function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite
       mail.textContent = p.email;
       who.append(strong, mail);
       row.append(cb, who);
-      if (withWrite) {
-        // Číst smí každý vybraný; psát (zadávat Claudovi) jen ten, komu to výslovně dovolíš.
-        const wl = document.createElement('label');
-        wl.className = 'who-write';
-        wl.title = 'Smí psát do chatu — jeho zprávy dostane tvůj Claude a pracuje na nich s tvými právy';
-        wcb = document.createElement('input');
-        wcb.type = 'checkbox';
-        wcb.checked = cb.checked ? writers.has(p.email) : true;
-        wcb.disabled = !cb.checked;
-        wcb.onchange = () => (wcb.checked ? writers.add(p.email) : writers.delete(p.email));
-        wl.append(wcb, document.createTextNode(' smí psát'));
-        row.append(wl);
-      }
       list.appendChild(row);
     }
     // Podkategorie firem (gateway/firmy.py): uvidí každý, kdo do ní vidí —
     // i ten, kdo k ní přibude později.
-    const gPicked = new Set(chosenGroups || []);
-    const gWriters = new Set(chosenGroupsWrite || []);
+    const gPicked = new Set();
     if (groups && groups.length) {
       const h = document.createElement('p');
       h.className = 'who-hint';
@@ -1420,41 +1399,16 @@ function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = gPicked.has(g.id);
-      let wcb = null;
-      cb.onchange = () => {
-        // „Smí psát“ je zapnuté samo — kdo nemá psát, odklikne ho (Jura, 6. 11. 2026).
-        if (cb.checked) { gPicked.add(g.id); if (wcb) gWriters.add(g.id); } else { gPicked.delete(g.id); gWriters.delete(g.id); }
-        if (wcb) { wcb.disabled = !cb.checked; wcb.checked = cb.checked ? gWriters.has(g.id) : true; }
-      };
+      cb.onchange = () => (cb.checked ? gPicked.add(g.id) : gPicked.delete(g.id));
       const who = document.createElement('div');
       who.className = 'acc-who';
       const strong = document.createElement('strong');
       strong.textContent = g.nazev;
       who.append(strong);
       row.append(cb, who);
-      if (withWrite) {
-        const wl = document.createElement('label');
-        wl.className = 'who-write';
-        wl.title = 'Psát smí každý z podkategorie — jeho zprávy dostane tvůj Claude a pracuje na nich s tvými právy';
-        wcb = document.createElement('input');
-        wcb.type = 'checkbox';
-        wcb.checked = cb.checked ? gWriters.has(g.id) : true;
-        wcb.disabled = !cb.checked;
-        wcb.onchange = () => (wcb.checked ? gWriters.add(g.id) : gWriters.delete(g.id));
-        wl.append(wcb, document.createTextNode(' smí psát'));
-        row.append(wl);
-      }
       list.appendChild(row);
     }
     const done = (value) => { wrap.remove(); resolve(value); };
-    if (extra) {
-      // Další volba vlevo v patičce (sdílení chatu: Odkaz pro kohokoli…).
-      const b = document.createElement('button');
-      b.className = 'btn ghost pd-extra';
-      b.textContent = extra.label;
-      b.onclick = () => { done(null); extra.run(); };
-      wrap.querySelector('.who-foot').prepend(b);
-    }
     for (const b of wrap.querySelectorAll('.pd-close')) b.onclick = () => done(null);
     wrap.addEventListener('click', (ev) => { if (ev.target === wrap) done(null); });
     wrap.querySelector('.pd-ok').onclick = () => {
@@ -1464,8 +1418,7 @@ function peopleDialog({title, note, withName, chosen, ok, withWrite, chosenWrite
         return toast(groups && groups.length ? 'Vyber aspoň jednoho člověka nebo podkategorii.'
                                              : 'Vyber aspoň jednoho člověka.');
       }
-      done({name, emails: [...picked], psat: [...writers].filter((e) => picked.has(e)),
-            skupiny: [...gPicked], skupiny_psat: [...gWriters].filter((g) => gPicked.has(g))});
+      done({name, emails: [...picked], skupiny: [...gPicked]});
     };
     document.body.appendChild(wrap);
     if (withName) wrap.querySelector('.pd-name input').focus();
@@ -2475,7 +2428,6 @@ function renderChats() {
       if ((onServer() || naPcSeServerem()) && !c.server) {
         const t = TABS.find((x) => tabPatriChatu(x, c)) || {chat: c.id, resume: c.id, title: c.title};
         items.push({icon: 'i-user', label: mojeRelace(c) ? 'Sdílení chatu…' : 'Sdílet chat…', run: () => sdiletChat(t)});
-        items.push({icon: 'i-globe', label: 'Odkaz pro kohokoli…', run: () => odkazChatu(t)});
       }
       if (window.HubHledani) items.push({icon: 'i-save', label: 'Exportovat do Markdownu', run: () => HubHledani.exportovat(c)});
       items.unshift({icon: 'i-star', label: jePripnuty(c.id) ? 'Odepnout' : 'Připnout', run: () => prepniPripnuti(c.id)});
@@ -2929,7 +2881,9 @@ function showActionbar(tab) {
   const clock = !$('clockify').hidden && vidi('stopky');
   $('clockify-label').hidden = !clock;
   const plg = !!(PP && PP.pluginyMajiObsah());
-  $('actionbar').hidden = !(acts || clock || prehled || plg);
+  const prazdny = !(acts || clock || prehled || plg);
+  $('actionbar').hidden = window.HubRozlozeni ? HubRozlozeni.pravyHidden(prazdny) : prazdny;
+  if (window.HubRozlozeni) HubRozlozeni.srovnej();
 }
 
 let dulFiltr = '';                       // barva, podle které se poznámky v Průběhu filtrují
@@ -2949,11 +2903,11 @@ function prenosMoznost() {
 }
 
 /* Okénko vpravo nahoře s tlačítky (stejný vzhled jako „Na serveru je nová verze"). */
-function prenosKarta({titulek, text, tlacitka}) {
+function prenosKarta({titulek, text, tlacitka, ikona}) {
   const card = document.createElement('div');
   card.className = 'srvupd prenos-karta';
   card.innerHTML = `
-    <div class="srvupd-ico"><svg class="ico"><use href="#i-up"/></svg></div>
+    <div class="srvupd-ico"><svg class="ico"><use href="#${ikona || 'i-up'}"/></svg></div>
     <div class="srvupd-body"><div class="srvupd-title"></div><div class="srvupd-text"></div>
       <div class="srvupd-btns"></div></div>`;
   card.querySelector('.srvupd-title').textContent = titulek;
@@ -2971,6 +2925,23 @@ function prenosKarta({titulek, text, tlacitka}) {
   card.style.top = (54 + document.querySelectorAll('.prenos-karta').length * 150) + 'px';
   document.body.appendChild(card);
   return card;
+}
+
+/* Hlídač baterie (hub/baterie.py): slabá, zastavená práce, nabíječka zpátky.
+   Karta zůstane, dokud ji člověk nezavře — hláška na šest vteřin by se prošvihla. */
+function baterieKarta({druh, titulek, text, stav}) {
+  if (STATE.guest) return;
+  document.querySelectorAll('.baterie-karta').forEach((n) => n.remove());
+  const stoji = druh === 'nabiji' && stav && stav.ceka > 0;
+  const card = prenosKarta({titulek, text, ikona: 'i-baterie', tlacitka: stoji ? [
+    {label: 'Pokračovat', primary: true, run: async () => {
+      const r = await api('baterie', {akce: 'pokracovat'});
+      if (r.error) toast(r.error);
+    }},
+    {label: 'Nechat stát', run: () => api('baterie', {akce: 'zahodit'})},
+  ] : [{label: 'Rozumím', run: async () => {}}]});
+  card.classList.add('baterie-karta');
+  if (druh === 'nabiji' && !stoji) setTimeout(() => card.remove(), 8000);
 }
 
 async function prenosApi(body) {
@@ -3065,7 +3036,11 @@ async function loadRelace() {
     if (!naPcSeServerem()) return;
     try {
       const d = await api('relace');
-      RELACE = {...RELACE, moje: d.moje || [], lide: d.lide || [], skupiny: d.skupiny || [], ulozene: []};
+      // Beze změny nic nepřekreslovat (okno sdílení se ptá každé 4 s).
+      const text = JSON.stringify(d);
+      if (text === loadRelace.pcText) return;
+      loadRelace.pcText = text;
+      RELACE = {...RELACE, moje: d.moje || [], lide: d.lide || [], skupiny: d.skupiny || [], ulozene: [], umi: d.umi || []};
       sharedPeople = RELACE.lide || sharedPeople;
       chatsSig = '';
       renderChatsSoon();
@@ -3164,9 +3139,10 @@ function relacePritomnost() {
   if (!rel) return;
   const pise = Date.now() - (ACTIVE.pisuOd || 0) < 4000;
   relaceGw('/pritomnost', {id: rel.id, pise}).then((r) => {
-    const a = JSON.stringify([rel.diva, rel.pisou]);
-    rel.diva = r.diva || []; rel.pisou = r.pisou || [];
-    if (JSON.stringify([rel.diva, rel.pisou]) !== a && ACTIVE) renderPrehled(ACTIVE);
+    const jak = () => JSON.stringify([rel.diva, rel.pisou, (rel.hoste || []).map((h) => [h.jmeno, h.ted, h.smi])]);
+    const a = jak();
+    rel.diva = r.diva || []; rel.pisou = r.pisou || []; rel.hoste = r.hoste || rel.hoste;
+    if (jak() !== a && ACTIVE) renderPrehled(ACTIVE);
   }).catch(() => {});
 }
 
@@ -3175,114 +3151,20 @@ function relaceTabu(tab) {
   return chat ? RELACE.moje.find((r) => r.chat === chat) : null;
 }
 
-/* Veřejný odkaz na chat (gateway/relace.py, odkaz): kdo ho má, chat vidí bez
-   přihlášení a — když je zaškrtnuté „smí psát“ — píše do něj pod jménem, které si
-   zadá. Zprávy zpracuje Claude majitele (Jura, 7. 11. 2026). */
-async function odkazChatu(tab) {
-  const chat = tab.chat || tab.resume;
-  if (!chat) return toast('Tenhle chat se ještě nedá sdílet — pošli v něm aspoň jednu zprávu.');
-  await loadRelace();
-  const rel = relaceTabu(tab);
-  const wrap = document.createElement('div');
-  wrap.className = 'onb set-modal vault-access-modal';
-  wrap.innerHTML = `
-    <div class="onb-box acc-box">
-      <div class="onb-head"><div><div class="onb-title">Odkaz pro kohokoli</div>
-        <div class="onb-sub">Kdo má odkaz, chat uvidí bez přihlášení. Když smí psát, píše pod jménem, které si zadá —
-        a jeho zprávy zpracuje tvůj Claude, s tvými právy a na tvoje předplatné. Posílej ho jen lidem, kterým věříš.</div></div>
-        <span class="spacer"></span><button class="set-x od-close" title="Zavřít">×</button></div>
-      <div class="acc-list">
-        <label class="who-write" style="display:flex;gap:8px;align-items:center;margin:6px 0 12px">
-          <input type="checkbox" class="od-psat"> smí psát (bez zaškrtnutí jen čtou)</label>
-        <div class="od-url" hidden><input class="set-input od-input" readonly style="width:100%"></div>
-      </div>
-      <div class="who-foot"><button class="btn ghost od-zrusit" hidden>Zrušit odkaz</button>
-        <button class="btn ghost od-novy" hidden>Nový odkaz</button>
-        <button class="btn od-ok"></button></div>
-    </div>`;
-  document.body.appendChild(wrap);
-  const q = (s) => wrap.querySelector(s);
-  const psat = q('.od-psat');
-  psat.checked = rel && rel.odkaz ? !!rel.odkaz.psat : true;
-  const zavri = () => wrap.remove();
-  wrap.addEventListener('click', (ev) => { if (ev.target === wrap) zavri(); });
-  q('.od-close').onclick = zavri;
-  let rid = rel ? rel.id : '';
-  // Odkaz vede na server (na počítači není location.origin adresa, kam se dá poslat).
-  const zaklad = onServer() ? location.origin : String(STATE.config.gw_server || '').replace(/\/$/, '');
-  const ukaz = (token) => {
-    const url = zaklad + '/s/' + token;
-    q('.od-url').hidden = false;
-    q('.od-input').value = url;
-    q('.od-zrusit').hidden = false;
-    q('.od-novy').hidden = false;
-    q('.od-ok').textContent = 'Kopírovat odkaz';
-    q('.od-ok').onclick = async () => { await copyText(url); toast('Odkaz zkopírovaný.'); };
-  };
-  const posli = async (novy) => {
-    try {
-      const r = await relacePost({akce: 'odkaz', chat, titulek: chatTitulek(tab), psat: psat.checked, novy: !!novy});
-      rid = r.id;
-      ukaz(r.token);
-      if (novy) toast('Nový odkaz — starý už nefunguje.');
-      loadRelace();
-      return r;
-    } catch (err) { toast(err.message); return null; }
-  };
-  if (rel && rel.odkaz && rel.odkaz.token) ukaz(rel.odkaz.token);
-  else {
-    q('.od-ok').textContent = 'Vytvořit odkaz';
-    q('.od-ok').onclick = async () => {
-      const b = q('.od-ok');
-      if (b.disabled) return;
-      b.disabled = true;
-      b.textContent = 'Vytvářím…';
-      const r = await posli(false);
-      if (!r) { b.disabled = false; b.textContent = 'Vytvořit odkaz'; return; }
-      b.disabled = false;
-      try { await copyText(zaklad + '/s/' + r.token); toast('Odkaz vytvořený a zkopírovaný.'); }
-      catch (_) { toast('Odkaz je vytvořený — zkopíruj ho z pole.'); }
-    };
-  }
-  psat.onchange = () => { if (!q('.od-url').hidden) posli(false); };
-  q('.od-novy').onclick = () => posli(true);
-  q('.od-zrusit').onclick = async () => {
-    try {
-      const r = await relacePost({akce: 'odkaz-zrusit', id: rid});
-      toast(r.message || 'Odkaz je zrušený.');
-      loadRelace();
-      zavri();
-    } catch (err) { toast(err.message); }
-  };
-}
-
-/* Sdílení aktuálního chatu: výběr lidí, u každého zvlášť „smí psát". */
+/* Okno sdílení (sdileni-okno.js): lidé, odkaz s heslem a k čemu se ostatní dostanou. */
 async function sdiletChat(tab) {
   const chat = tab.chat || tab.resume;
   if (!chat) return toast('Tenhle chat se ještě nedá sdílet — pošli v něm aspoň jednu zprávu.');
-  if (!sharedPeople.length) await loadRelace();
-  const now = relaceTabu(tab);
-  const got = await peopleDialog({
-    title: now ? 'Sdílení chatu' : 'Sdílet chat', ok: now ? 'Uložit' : 'Sdílet',
-    note: 'Kolegové ho uvidí živě — co píšete, nástroje i kód, který Claude napíše.',
-    hint: 'S kým chat sdílíš (číst smí vybraní, psát jen ti s „smí psát“):',
-    withWrite: true,
-    chosen: now ? now.clenove.map((c) => c.email) : [],
-    chosenWrite: now ? now.clenove.filter((c) => c.pise).map((c) => c.email) : [],
-    groups: RELACE.skupiny || [],
-    chosenGroups: now ? (now.skupiny || []).map((g) => g.id) : [],
-    chosenGroupsWrite: now ? (now.skupiny || []).filter((g) => g.pise).map((g) => g.id) : [],
-    extra: {label: 'Odkaz pro kohokoli…', run: () => odkazChatu(tab)},
+  await loadRelace();
+  const slozka = tab.path || STATE.home || '';
+  HubSdiletChat.otevri({
+    chat, slozka, titulek: chatTitulek(tab), rel: relaceTabu(tab), lide: sharedPeople, skupiny: RELACE.skupiny || [], umi: RELACE.umi || [],
+    // Odkaz vede na server (na počítači není location.origin adresa, kam se dá poslat).
+    zaklad: onServer() ? location.origin : String(STATE.config.gw_server || '').replace(/\/$/, ''),
+    post: relacePost, moznosti: () => api('sdileni-moznosti', {slozka}), kopiruj: copyText, toast, icon,
+    obnov: loadRelace, zmena: () => {},
+    hoste: async () => { await loadRelace(); const r = relaceTabu(tab); return r && r.hoste; },
   });
-  if (!got) return;
-  try {
-    const titulek = chatTitulek(tab);
-    const res = await relacePost({akce: 'zalozit', chat, titulek,
-                                  emaily: got.emails, psat: got.psat,
-                                  skupiny: got.skupiny, skupiny_psat: got.skupiny_psat});
-    toast(res.message || 'Chat je sdílený.');
-  } catch (err) { toast(err.message); }
-  loadRelace();
 }
 
 /* Claude v tabu dokončil práci → upozornění (upozorneni.js). Krátké tahy
@@ -3336,12 +3218,6 @@ async function pokracovatUlozeny(u) {
     await prenosApi({akce: 'hotovo', chat: r.chat}).catch(() => {});
     toast('Chat je u tebe — pokračuješ v něm sám.');
   } catch (err) { toast(err.message); }
-}
-
-async function zrusitSdileni(rel) {
-  if (!(await HubDialog.confirm('Přestat chat sdílet? Kolegové ho přestanou vidět.', {title: 'Přestat sdílet', ok: 'Přestat sdílet'}))) return;
-  try { await relacePost({akce: 'zrusit', id: rel.id}); } catch (err) { toast(err.message); }
-  loadRelace();
 }
 
 /* Sdílené chaty v panelu vlevo: totéž co taby nahoře, jen se z nich dá vrátit
@@ -3616,6 +3492,7 @@ function prehledHtml(tab, box) {
   const stavIco = (stav) => mk('span', 'pr-ico ' + stav);
   const sekce = (nadpis, pocet) => {
     const s = mk('div', 'pr-sekce');
+    s.dataset.nazev = nadpis;   // motivy podle toho mění pořadí a vzhled bloků
     const h = mk('div', 'pr-hlava', nadpis);
     if (pocet) h.appendChild(mk('span', 'pr-pocet', pocet));
     s.appendChild(h);
@@ -3719,19 +3596,12 @@ function prehledHtml(tab, box) {
      se právě dívá. */
   if ((onServer() || naPcSeServerem()) && (tab.chat || tab.resume)) {
     const rel = relaceTabu(tab);
-    const s = sekce('Sdílení', rel ? String(rel.clenove.length + (rel.skupiny || []).length) : '');
-    // Veřejný odkaz (gateway/relace.py) — i z appky na PC (Jura, 7. 11. 2026).
-    const odkazBtn = () => {
-      const o = mk('button', 'btn ghost pr-sdilet', rel && rel.odkaz ? 'Odkaz pro kohokoli (zapnutý)…' : 'Odkaz pro kohokoli…');
-      o.onclick = () => odkazChatu(tab);
-      return o;
-    };
+    const s = sekce('Sdílení', rel ? String(rel.clenove.length + (rel.skupiny || []).length + (rel.odkaz ? 1 : 0)) : '');
     if (!rel) {
-      s.appendChild(mk('div', 'pr-napoveda', 'Kolega uvidí tenhle chat živě — i kód, který Claude píše.'));
+      s.appendChild(mk('div', 'pr-napoveda', 'Kolegům nebo odkazem komukoli. Vybereš, k čemu se dostanou.'));
       const b = mk('button', 'btn ghost pr-sdilet', 'Sdílet chat…');
       b.onclick = () => sdiletChat(tab);
       s.appendChild(b);
-      s.appendChild(odkazBtn());
       if ((RELACE.skupiny || []).length) {
         const u = mk('button', 'btn ghost pr-sdilet', 'Uložit do podkategorie…');
         u.title = 'Kopie chatu do podkategorie firmy — kdo tam vidí, v ní může pokračovat.';
@@ -3758,12 +3628,25 @@ function prehledHtml(tab, box) {
         r.title = 'Podkategorie firmy — chat vidí každý, kdo do ní vidí';
         s.appendChild(r);
       }
+      if (rel.odkaz) {
+        const r = mk('div', 'pr-radek pr-clen');
+        r.append(mk('span', 'pr-tecka'), mk('span', 'pr-text', rel.odkaz.heslo ? 'Odkaz s heslem' : 'Kdo má odkaz'),
+                 mk('span', 'pr-druh', rel.odkaz.vyprsel ? 'už neplatí' : rel.odkaz.psat ? 'smí psát' : 'čte'));
+        s.appendChild(r);
+        // Kdo je přes odkaz v chatu právě teď; ostatní a zákazy jsou v okně sdílení.
+        const hoste = rel.hoste || [], tu = hoste.filter((h) => h.ted);
+        for (const h of tu.slice(0, 6)) {
+          const q = mk('div', 'pr-radek pr-clen');
+          q.append(mk('span', 'pr-tecka tu'), mk('span', 'pr-text', (h.jmeno || 'Host bez jména') + ' · odkaz'),
+                   mk('span', 'pr-druh', h.smi === 'pise' ? 'je tu' : 'je tu, čte'));
+          s.appendChild(q);
+        }
+        if (hoste.length > Math.min(tu.length, 6)) s.appendChild(mk('div', 'pr-napoveda', 'Odkaz už otevřelo lidí: ' + hoste.length));
+      }
       const btns = mk('div', 'pr-sdileni-btns');
-      const e = mk('button', 'btn ghost pr-sdilet', 'Upravit…');
+      const e = mk('button', 'btn ghost pr-sdilet', 'Nastavit sdílení…');
       e.onclick = () => sdiletChat(tab);
-      const z = mk('button', 'btn ghost pr-sdilet', 'Přestat sdílet');
-      z.onclick = () => zrusitSdileni(rel);
-      btns.append(e, odkazBtn(), z);
+      btns.append(e);
       if ((RELACE.skupiny || []).length) {
         const u = mk('button', 'btn ghost pr-sdilet', 'Uložit do podkategorie…');
         u.onclick = () => ulozitChat(tab);
@@ -3788,6 +3671,10 @@ function prehledHtml(tab, box) {
   if (p.todos && p.todos.length) {
     const hotovo = p.todos.filter((t) => t.stav === 'completed').length;
     const s = sekce('Postup', hotovo + ' z ' + p.todos.length);
+    // Proužek postupu ukazují jen motivy, které ho zapnou (.pr-pruh).
+    const pruh = mk('div', 'pr-pruh');
+    pruh.appendChild(mk('i')).style.width = Math.round(hotovo / p.todos.length * 100) + '%';
+    s.appendChild(pruh);
     for (const t of p.todos) {
       const stav = t.stav === 'completed' ? 'hotovo' : t.stav === 'in_progress' ? 'bezi' : 'ceka-na-radu';
       const r = mk('div', 'pr-radek ' + stav);
@@ -3863,15 +3750,19 @@ function prehledHtml(tab, box) {
    (proto dřív nešlo sdílet) — vymění se jen to, co se opravdu změnilo.
    Rozepsané pole v panelu se nepřekresluje vůbec. */
 function prehledStabilne(tab, box) {
-  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return !box.hidden;
+  // Přeskládané okno (rozlozeni.js) má sekce Průběhu v přihrádkách mimo #prehled.
+  const RZ = box.id === 'prehled' && window.HubRozlozeni && HubRozlozeni.aktivni() ? HubRozlozeni : null;
+  const psani = document.activeElement;
+  if (psani && psani.tagName === 'INPUT' && (box.contains(psani) || (RZ && RZ.drzi(psani)))) return !box.hidden;
   const novy = document.createElement('div');
   const neco = prehledHtml(tab, novy);
   const podpis = (neco ? '1' : '0') + novy.innerHTML + '|' + novy.textContent;
-  if (box.dataset.podpis === podpis && box.firstChild) return neco;
+  if (box.dataset.podpis === podpis && (box.firstChild || RZ)) return neco;
   box.textContent = '';
   box.dataset.podpis = podpis;
   // prehledHtml navěsil obsluhu na `novy`, ne na box — děti se přesunou, obsluha jde s nimi.
   while (novy.firstChild) box.appendChild(novy.firstChild);
+  if (RZ) RZ.rozmisti(box, neco);
   return neco;
 }
 
@@ -3879,7 +3770,9 @@ function renderPrehled(tab) {
   const box = $('prehled');
   if (!box) return false;
   // Schovaný Průběh (Upravit panel vpravo, pravy-panel.js) panel nerozšiřuje.
-  const neco = (!window.HubPravyPanel || HubPravyPanel.ukazuje('prehled')) && prehledStabilne(tab, box);
+  const ukazat = !window.HubPravyPanel || HubPravyPanel.ukazuje('prehled');
+  const neco = ukazat && prehledStabilne(tab, box);
+  if (!ukazat && window.HubRozlozeni) { box.textContent = ''; delete box.dataset.podpis; HubRozlozeni.rozmisti(box, false); }
   box.hidden = !neco;
   document.body.classList.toggle('ma-prehled', neco);
   return neco;
@@ -3947,7 +3840,9 @@ function renderFooter() {
   me.title = 'Účet a nastavení';
   const avatar = document.createElement('span');
   avatar.className = 'footer-avatar';
-  avatar.textContent = (name.charAt(0) || '?').toUpperCase();
+  const pismeno = (name.charAt(0) || '?').toUpperCase();
+  if (window.HubProfilovka) HubProfilovka.vloz(avatar, pismeno);
+  else avatar.textContent = pismeno;
   const who = document.createElement('span');
   who.className = 'footer-name';
   who.textContent = name || 'Účet';
@@ -4591,7 +4486,7 @@ const UVOD_VETY = {
 };
 let uvodVeta = {part: '', text: ''};
 function vetaUvodu(part) {
-  // Vlastní věta z Nastavení → Osobní (prizpusobit.js) má přednost před náhodnou.
+  // Vlastní věta z Nastavení → Odpovědi a paměť (prizpusobit.js) má přednost před náhodnou.
   const vlastni = window.HubPrizpusobit && HubPrizpusobit.veta();
   if (vlastni) return vlastni;
   if (uvodVeta.part !== part) {
@@ -5309,7 +5204,7 @@ window.HubLazy = (function () {
 window.HubEditor = window.HubEditor || {available: true, lazy: true};
 
 /* Úsporný režim okna (hub.css, html.usporny): sám na slabém počítači
-   (2 jádra nebo do 4 GB paměti), nebo podle Nastavení → Ostatní. */
+   (2 jádra nebo do 4 GB paměti), nebo podle Nastavení → O Aladinovi. */
 function slabyPocitac() {
   const jader = navigator.hardwareConcurrency || 8;
   const pamet = navigator.deviceMemory || 8;
@@ -5363,6 +5258,13 @@ async function reload() {
     relacePcTimer = setInterval(() => { if (!document.hidden) { loadRelacePc(); loadRelace(); } }, 60000);
     setTimeout(loadRelacePc, 4000);
     setTimeout(loadRelace, 5000);
+  }
+  // Chaty zastavené kvůli baterii čekají i po vypnutí počítače — nabídnout pokračování.
+  const bat = STATE.config && STATE.config.baterie;
+  if (bat && bat.ceka > 0 && !bat.vybiji && !window.__baterieRekl) {
+    window.__baterieRekl = true;
+    baterieKarta({druh: 'nabiji', titulek: 'Práce čeká', stav: bat,
+      text: 'Kvůli slabé baterii ' + (bat.ceka === 1 ? 'stojí 1 chat.' : bat.ceka < 5 ? 'stojí ' + bat.ceka + ' chaty.' : 'stojí ' + bat.ceka + ' chatů.')});
   }
   if (!$('projekty-page').hidden) renderProjekty();
   renderMemory();
@@ -6444,7 +6346,8 @@ function closeTab(tab, {remote = false} = {}) {
   const here = STATE && STATE.config ? TABS.filter((t) => tabProstor(t) === prostor()) : TABS;
   const next = here[here.length - 1];
   if (next) activate(next);
-  else { $('welcome').hidden = false; $('clockify').hidden = true; $('actionbar').hidden = true; }
+  else { $('welcome').hidden = false; $('clockify').hidden = true; $('actionbar').hidden = true;
+    if (window.HubRozlozeni && HubRozlozeni.aktivni()) showActionbar(null); }
   renderWelcomeOpen();
 }
 
@@ -7080,6 +6983,8 @@ function handle(msg) {
     toast(msg.stav === 'oom'
       ? 'Prostoru došla paměť (' + msg.pouzito + ' z ' + msg.strop + ' MB), server ukončil proces. Zavři nepotřebné taby.'
       : 'Prostor je skoro na stropu paměti (' + msg.pouzito + ' z ' + msg.strop + ' MB). Zavři nepotřebné taby a testy.');
+  } else if (msg.t === 'baterie') {
+    baterieKarta(msg);
   } else if (msg.t === 'tab-opened') {
     // Plán agenta (hub/naplanovane.py) i tab z jiného okna: chat patří agentovi.
     if (msg.postava && msg.chat && window.HubPostavy) { HubPostavy.znamyChat(msg.chat, msg.postava); renderChatsSoon(); }
@@ -7816,6 +7721,11 @@ async function main() {
     });
   }
 
+  // Přeskládání bloků (rozlozeni.js) a profilovka (profilovka.js).
+  if (window.HubRozlozeni) HubRozlozeni.start({api, toast, showActionbar: () => showActionbar(ACTIVE)});
+  if (window.HubNahravani) HubNahravani.start({api, toast});
+  if (window.HubProfilovka) HubProfilovka.install({api, toast, token: TOKEN});
+
   // Pluginy appky (pluginy.js, hub/pluginy.py) — zapnuté se načtou teď.
   if (window.HubPluginy) {
     HubPluginy.start({
@@ -7828,7 +7738,8 @@ async function main() {
     });
   }
   if (window.HubTabule) {
-    HubTabule.install({toast, aktivni: () => (ACTIVE && ACTIVE.cteni ? ACTIVE : null),
+    HubTabule.install({toast, nastaveni: (tab) => HubSettings.open({...hubIO(), state: STATE, tab}),
+                       aktivni: () => (ACTIVE && ACTIVE.cteni ? ACTIVE : null),
                        posli: (tab, text) => !!(tab && tab.composer && tab.composer.run(text + '\r'))});
   }
   if (window.HubProhlizec) {
@@ -8304,14 +8215,14 @@ async function applyServerUpdate(card, now) {
   // Nový prostor naběhne s prvním požadavkem — tím je načtení stránky.
   setTimeout(() => location.reload(), 1500);
 }
-// Nastavení → Aktualizace (settings.js) nabízí totéž tlačítkem.
+// Nastavení → O Aladinovi (settings.js) nabízí totéž tlačítkem.
 window.hubServerUpdate = () => { closeServerUpdate(); srvNewest ? showServerUpdate(true) : checkServerUpdate(); };
 
 
 /* ── Aktualizace při spuštění ────────────────────────────────────────────────
  * Při každém startu hub sám zjistí, jestli je novější verze, stáhne ji a
  * nainstaluje — člověk vidí jen animaci: kontroluji → stahuji → instaluji.
- * Vypíná se v Nastavení → Aktualizace (config.auto_update).
+ * Vypíná se v Nastavení → O Aladinovi (config.auto_update).
  * Na počítači: update-check → update (na pozadí) → restart. Na serveru verzi
  * připravuje server (gateway/update.sh), prostor se jen přepne: uloží se taby
  * a brána ho restartuje už na nové verzi. Pojistka proti smyčce: pro stejnou

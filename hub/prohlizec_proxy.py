@@ -732,6 +732,21 @@ class Proxy:
         self.ev.uklid(zavrit_karty)
 
 
+_ZAPISY = {}                  # cesta → (podpis, obsah): okno prohlížeče se ptá každou vteřinu
+
+
+def _zapis_mostu(path):
+    st = os.stat(path)
+    podpis = (st.st_ino, st.st_mtime_ns, st.st_size)
+    mam = _ZAPISY.get(path)
+    if not mam or mam[0] != podpis:
+        if len(_ZAPISY) > 200:
+            _ZAPISY.clear()
+        with open(path, encoding="utf-8") as fh:
+            mam = _ZAPISY[path] = (podpis, json.load(fh))
+    return mam[1]
+
+
 def vlastnici():
     """targetId → značka tabu (HUB_TAB) podle zápisů běžících mostů.
     Zápisy po mostech, které už neběží, se smažou."""
@@ -745,8 +760,7 @@ def vlastnici():
             continue
         path = os.path.join(slozka(), name)
         try:
-            with open(path, encoding="utf-8") as fh:
-                d = json.load(fh)
+            d = _zapis_mostu(path)
         except (OSError, ValueError):
             continue
         pid = d.get("pid")
@@ -805,8 +819,7 @@ def sirotci():
         if not name.endswith(".json"):
             continue
         try:
-            with open(os.path.join(slozka(), name), encoding="utf-8") as fh:
-                d = json.load(fh)
+            d = _zapis_mostu(os.path.join(slozka(), name))
         except (OSError, ValueError):
             continue
         pid = d.get("pid")

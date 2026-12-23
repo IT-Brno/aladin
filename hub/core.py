@@ -102,6 +102,9 @@ DEFAULTS = {
     "remote_keep_running": False,  # nechat server běžet i po zavření okna
     "na_pozadi": False,       # po zavření okna běžet dál (hub/pozadi.py)
     "bez_spanku": False,      # dokud appka běží, počítač neusne
+    "baterie_hlidat": True,   # slabá baterie: upozornit, pak uložit a zastavit (hub/baterie.py)
+    "baterie_varovat": 20,    # % — oznámení
+    "baterie_zastavit": 10,   # % — uložit práci a přestat
     "tray": True,             # ikonka v oznamovací oblasti panelu (hub/tray.py)
     "maskot": False,          # Aladin na ploše — džin ukazuje, co Claude dělá (hub/maskot.py)
     # Vývojářský režim: nasazování a práce s GitHubem. Vypnuto znamená, že se
@@ -2469,7 +2472,8 @@ def vault_git_state():
         return False, ""
     if not os.path.isdir(os.path.join(BRAIN, ".git")):
         return False, ""
-    return True, run([GIT, "remote", "get-url", "origin"], cwd=BRAIN) if GIT else ""
+    return True, _git_pamet(os.path.join(BRAIN, ".git", "config"),
+                            [GIT, "remote", "get-url", "origin"], cwd=BRAIN) if GIT else ""
 
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][\w.-]{0,99}$")
@@ -2829,6 +2833,32 @@ def latest_version():
                 else "Nepodařilo se spojit s GitHubem.")
 
 
+def _podpis(path):
+    """Podle čeho se pozná, že se soubor nezměnil."""
+    st = os.stat(path)
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+_GIT_PAMET = {}               # (soubor, příkaz) → (podpis, výstup)
+
+
+def _git_pamet(soubor, prikaz, cwd=None):
+    """Výstup gitu, který se změní jen se souborem `soubor` (v .git). `/api/state`
+    ho chce při každém načtení a pouštět kvůli tomu proces je zbytečné."""
+    try:
+        podpis = _podpis(soubor)
+    except OSError:
+        return run(prikaz, cwd=cwd)
+    klic = (soubor, tuple(prikaz))
+    mam = _GIT_PAMET.get(klic)
+    if mam and mam[0] == podpis:
+        return mam[1]
+    vystup = run(prikaz, cwd=cwd)
+    if vystup:
+        _GIT_PAMET[klic] = (podpis, vystup)
+    return vystup
+
+
 def version_info(check_remote=False):
     src = source_dir()
     info = {"version": version(), "src": src, "repo": REPO, "latest": "",
@@ -2839,7 +2869,8 @@ def version_info(check_remote=False):
         info["server"] = gateway_update_status()
         return info
     if src and GIT:
-        info["commit"] = run([GIT, "-C", src, "rev-parse", "--short", "HEAD"])
+        info["commit"] = _git_pamet(os.path.join(src, ".git", "logs", "HEAD"),
+                                    [GIT, "-C", src, "rev-parse", "--short", "HEAD"])
     if check_remote:
         latest, why = latest_version()
         info["latest"] = latest
@@ -3849,7 +3880,7 @@ ALADIN_PROMPT = (
     "a o téhle aplikaci — nikdy neodpovídej, že žádného Aladina neznáš.\n"
     "Aladin umí: chaty a projekty v postranním panelu, vlastní agenty (stránka Agenti, přivolání @jménem, "
     "plány), nastavení (Nastavení → Účet, Napojení, "
-    "Členové, Hlas, Aktualizace), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, "
+    "Členové, Hlas, Počítač, O Aladinovi), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, "
     "čtení odpovědí nahlas a hovor (ElevenLabs), statistiky spotřeby, vestavěný prohlížeč "
     "a ovládání počítače ze serveru (nástroje `pocitac`). Na serveru se uživatelé přepínají mezi vlastním "
     "prostorem, cizími prostory (Možnosti → Kde chat běží) a firmami. Verzi appky najdeš dole v postranním "
@@ -3897,6 +3928,21 @@ PROHLIZEC_PROMPT_CHROMIUM = (
     "Je tu `agent-browser` (headless Chromium, démon na pozadí): `open <url>`, `get text body`, "
     "`snapshot -i`, `click @e3`, `fill @e5 \"text\"`, `screenshot /cesta.png`, `close`. Na rychlé "
     "čtení a klikání je lehčí než Playwright MCP; na přihlášené weby ber Playwright MCP. Po práci `close`.")
+
+
+def obrazovka_prompt():
+    """Pokyn o vlastní obrazovce Aladina (hub/obrazovka.py) — jen na počítači, kde jde spustit."""
+    from . import obrazovka
+    if on_gateway() or obrazovka.chybi():
+        return ""
+    cli = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "obrazovka.py")
+    return ("## Vlastní obrazovka (i při zamčeném počítači)\n"
+            f"`python3 {_zkrat_home(cli)}` ti dá vlastní neviditelnou obrazovku: `otevrit <adresa|soubor>`, "
+            "`program <příkaz>`, `prvky`, `klik <název | x y>`, `psat <text>`, `klavesa ctrl+s`, `snimek`, "
+            "`zavrit`. Funguje i pod zámkem a uživateli nesahá na myš ani okna — ber ji, když máš něco otevřít "
+            "nebo naklikat a počítač je zamčený (`stav` to řekne) nebo na něm uživatel pracuje. Okna na jeho "
+            "ploše přečteš i pod zámkem: `plocha`, `plocha <název>`. Nikdy neříkej, že pod zámkem nic nejde; "
+            "zámek sám neodemykej. Po práci `zavrit`.")
 
 
 def prohlizec_prompt():
@@ -4035,6 +4081,7 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
         pokyny.append(ALADIN_PROMPT)
         pokyny.append(OBRAZKY_PROMPT)
         pokyny.append(prohlizec_prompt())
+        pokyny.append(obrazovka_prompt())
         pokyny.append(hlas_prompt())
         if not resume:
             pokyny.append(navaznost_prompt(session))
@@ -4477,20 +4524,31 @@ def _mcp_status(text):
     return "unknown", text.strip("✔✘✗! ").strip() or "neznámý stav"
 
 
+_CLAUDE_JSON = {}             # cesta → (podpis souboru, obsah)
+
+
 def _claude_json():
     """Obsah ~/.claude.json — vlastní soubor Claude Code, my do něj nesaháme.
 
     Se `CLAUDE_CONFIG_DIR` leží uvnitř té složky, jinak vedle ní. Bere se první,
-    který se povede přečíst; prázdno znamená „ještě nic nenapsal".
+    který se povede přečíst; prázdno znamená „ještě nic nenapsal". Má půl MB a ptá
+    se na něj kdekdo, takže se znovu čte, jen když se změnil. Volající do výsledku
+    nezapisují.
     """
     for path in (CLAUDE_DIR.rstrip("/\\") + ".json",
                  os.path.join(CLAUDE_DIR, ".claude.json")):
         try:
+            podpis = _podpis(path)
+            mam = _CLAUDE_JSON.get(path)
+            if mam and mam[0] == podpis:
+                return mam[1]
             with open(path, encoding="utf-8-sig") as fh:
                 data = json.load(fh)
         except (OSError, ValueError):
             continue
-        return data if isinstance(data, dict) else {}
+        data = data if isinstance(data, dict) else {}
+        _CLAUDE_JSON[path] = (podpis, data)
+        return data
     return {}
 
 

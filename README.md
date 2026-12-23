@@ -106,7 +106,7 @@ dělá jednu aplikaci:
   ušetřilo práci: totéž každé ráno → agent s plánem (předvyplněný), Gmail
   napojený, ale nepoužívaný → ukázkové zadání, obří chaty → nový chat, projekty
   bez briefingu, ruční Opus na drobnosti… Jeden tip na úvodu (Později / Už ne),
-  všechny v Nastavení → Průvodce a prohlídka a ve Statistikách. **Rozbor mého
+  všechny v Nastavení → O Aladinovi a ve Statistikách. **Rozbor mého
   používání** pošle vlastnímu Claudovi jen čísla (žádné texty zpráv) a vrátí
   3–5 návrhů (`hub/tipy.py`, `hub/static/tipy.js`).
 - **Napojení (MCP)** — v nastavení je vidět, na co Claude Code dosáhne: konektory
@@ -126,7 +126,7 @@ dělá jednu aplikaci:
   platí to i na všechno, co do ní později přibude.
 - **Jednoduchý režim** — aplikace se chová jako chat s Claudem: žádný terminál,
   modely, příkazy ani tokeny, srozumitelné texty a všechno na kliknutí.
-  Všechno do detailu ukáže **vývojářský režim** — zapíná se jen v Nastavení → **Ostatní**. Na serveru
+  Všechno do detailu ukáže **vývojářský režim** — zapíná se jen v Nastavení → **O Aladinovi**. Na serveru
   je jednoduchý režim výchozí pro všechny.
 - **Tým naklikáním** — admin v Nastavení → **Tým** pozve člověka (heslo vymyslí
   server), vytvoří nové heslo, zruší ověření při ztraceném telefonu, nastaví
@@ -269,7 +269,7 @@ se systém ohradí:
   spouštění*, nebo `chmod +x Aladin-linux-x64.AppImage`) a spusť.
   Po instalaci je hub i v nabídce aplikací.
 
-Další aktualizace už jdou z appky (Nastavení → Aktualizace), instalačku znovu
+Další aktualizace už jdou z appky (Nastavení → O Aladinovi), instalačku znovu
 stahovat není potřeba. Instalačky staví `.github/workflows/instalacky.yml`
 ke každé vydané verzi, zdroj je v `packaging/`.
 
@@ -827,6 +827,89 @@ serveru vydrží den, dialog na počítači napořád).
 - Po restartu hubu nebo pokračování v konverzaci zůstává tab tabem s úkolem
   (úkol si pamatuje id konverzace). Ručně otevřené taby se nemění.
 
+### Vlastní obrazovka Aladina (i při zamčeném počítači)
+
+Na zamčenou obrazovku se nedostane nikdo, ani Aladin. Na Linuxu má proto svoji:
+neviditelný displej (`Xvfb`), na kterém otevírá weby, soubory i programy, kliká,
+píše a fotí. Zámek se tím neobchází a myši ani oken uživatele se to netýká
+(`hub/obrazovka.py`).
+
+- **Potřebuje** `sudo apt install xvfb xdotool` a správce oken (stačí ten, který v systému je).
+- **Z chatu na počítači** `python3 ~/.claude/tools/obrazovka.py` (`otevrit`, `program`, `prvky`, `klik`,
+  `psat`, `klavesa`, `snimek`, `zavrit`), **ze serveru** nástroj `obrazovka`; platí pro něj stejný souhlas
+  jako pro snímek obrazovky a klikání.
+- Prohlížeč na ní má **vlastní profil** bez přihlášení a programy nehrají zvuk. Po hodině klidu se zavře.
+- **Okna uživatele** jdou i pod zámkem přečíst a vyfotit (`plocha`, `plocha <název>`), přes přístupnost jde
+  vyplnit pole a stisknout tlačítko. Rozbalovací nabídky a klávesy zámek nepustí — na to je vlastní obrazovka.
+
+### Notebook na baterii
+
+*Nastavení → O Aladinovi.* **Nenechat počítač usnout** platí i na baterii. Xfce si víko a nečinnost řídí samo,
+appka mu je proto na tu dobu přepne (víko jen zamkne) a po vypnutí volby vrátí původní hodnoty
+(`hub/pozadi.py`). Na Windows a macOS zavřené víko dál řídí systém.
+
+**Hlídat baterii** (`hub/baterie.py`, výchozí zapnuto): při 20 % upozorní, při 10 % pošle pracujícím chatům
+pokyn uložit a skončit, po dvou minutách zbylé přeruší, taby zapíše na disk a počítač se smí uspat.
+Naplánované úlohy a zprávy ve frontě počkají na nabíječku. Pak se ukáže karta s tlačítkem **Pokračovat**;
+samo se nic nerozjede. Hranice jdou změnit.
+
+### Nastavení
+
+Stránky jsou podle toho, co člověk hledá: *Účet, Vzhled, Chat, Odpovědi a paměť, Hlas, Oznámení*, pak
+*AI modely, Napojení a pluginy*, *Počítač, Data a synchronizace, O Aladinovi* a na serveru *Firma a server*.
+Každá volba je na jednom místě. **Hledat v nastavení** najde i jednotlivou volbu a skočí přímo na ni. Oranžová
+tečka u stránky znamená, že na ní něco čeká. Staré názvy stránek v odkazech fungují dál (`STARE` v `settings.js`).
+
+### Tabule
+
+Dole je pole na zprávu: píše se rovnou z klávesnice, mikrofon diktuje a vedle něj jde Aladinovi zavolat. Diktovat
+jde i do otevřeného lístečku. Dvojklik do prázdna založí text, psaní nad vybraným tvarem píše do něj. Zkratky
+nástrojů jsou **Alt + písmeno**. Bez nové kresby se pošle jen text; odpovědi jsou vpravo v **Rozhovoru**.
+
+### Sdílení chatu
+
+Nabídka chatu → **Sdílet chat…** Všechno je v jednom okně a ukládá se hned:
+
+- **Lidé** — kolegové a skupiny, každý píše nebo jen čte.
+- **Odkaz** pro kohokoli bez účtu, volitelně s **heslem** a **platností** (1, 7 nebo 30 dní). Změna hesla odhlásí
+  všechny, **Vyměnit** starý odkaz zneplatní.
+- **Kdo odkaz otevřel** — jméno, které si host napsal, prohlížeč, kdy tu byl naposled, kolik napsal zpráv a jestli se
+  právě dívá. U každého jde nastavit *píše*, *jen čte* nebo *nemá přístup*; platí to hned. Host nemá účet a pozná se
+  podle prohlížeče, takže z jiného zařízení přijde jako někdo nový. Úplně ho odřízne nový odkaz nebo nové heslo.
+- **Když píše někdo jiný, Aladin smí** — *Jen si povídat*, *Vybrané* (soubory projektu, Obsidiany ke čtení,
+  napojení, skilly, příkazy), nebo *Všechno jako já*. Když píše majitel, neomezuje se nic.
+
+Zákaz hlídá aplikace před každým nástrojem, i u pomocných agentů a v režimu bez ptaní (`hub/sdileni.py`,
+`tools/sdileni_hook.py`). Kroky se zamčenými věcmi ostatní v chatu vidí jen jako „Skrytý krok“ a kopii chatu si
+udělat nemůžou. Odpovědi vidí každý, komu je chat sdílený. S povolenými **příkazy** se dá na počítači dostat ke
+všemu, proto jsou zvlášť. Chaty sdílené před verzí 2.203.0 zůstávají na *Všechno jako já*.
+
+### Rozložení okna
+
+Pravý panel → **Rozložení** nebo *Nastavení → Vzhled → Upravit rozložení*. Bloky pravého panelu
+(Úkol, Postup, Soubory, Rychlé akce, sekce pluginů…) se přetáhnou do kteréhokoli sloupce, nad nebo pod chaty
+i chat. Za spodní okraj se mění výška, v řadě u chatu za pravý i šířka, dvojklik na okraj velikost vrátí.
+Prohodit jdou i celé sloupce a horní lišta může být dole. Šipky posouvají označený blok, **Esc** úpravy zavře.
+
+Ukládá se do `hub-config.json` (klíč `rozlozeni`, `hub/rozlozeni.py`), šířky sloupců zvlášť v každém zařízení.
+Tlačítka z horní lišty a z nabídky nad chaty jdou přeskládat, přetáhnout z jedné do druhé a křížkem
+(nebo klávesou Delete) odložit; odložená čekají v pruhu dole. Nastavení odložit nejde.
+
+Výchozí okno klíč nemá. Na telefonu (do 820 px) se rozložení nepoužívá.
+
+### Nahrávání obrazovky
+
+Kolečko v horní liště nahraje obrazovku i s mikrofonem do `Videa/Aladin` (`hub/nahravani.py`, přes `ffmpeg`).
+Video zůstává jen v počítači a délka není omezená. V chatu stačí říct „nahrávej“: Claude použije
+`python3 -m hub.nahravani start` / `stop`. Na Windows se nahrává bez zvuku; Linux potřebuje plochu X11.
+
+### Profilovka
+
+*Nastavení → Účet → Profilovka.* V základu je to obrázek uživatele z počítače (Linux `~/.face` a AccountsService,
+macOS a Windows účet v systému). Vlastní se po výběru ořízne; na Linuxu jde tlačítkem dát i do systému, původní
+zůstane v `~/.claude/hub-profilovka-puvodni`. Prostor na serveru má svou (`gateway/profilovky.py`) a z počítače
+se tam pošle jen tlačítkem **Použít i na serveru**.
+
 ### Místo na serveru a oznámení
 
 Disk serveru je jeden pro všechny, takže každý prostor má **limit** (výchozí
@@ -952,7 +1035,7 @@ na 17 skutečných úlohách z tiskárny (Tomáš, 25. 10. 2026) vyšlo takhle:
 Aladin proto umí Gemini dvakrát:
 
 1. **Jako agent v tabu** — „Gemini" v nabídce *Otevřít v…* a v **Nastavení →
-   AI agenti** (vývojářský režim). Běží v něm Antigravity CLI (`agy`) nad
+   AI modely** (vývojářský režim). Běží v něm Antigravity CLI (`agy`) nad
    projektem, model jde vybrat v bublině (nabídka z `agy models`, otevře nový tab).
 2. **Jako pomocník Clauda** — MCP server `gemini` (`tools/gemini_mcp.py`), který
    hub napojí sám, jakmile je `agy` nainstalovaný a aspoň jednou spuštěný.
@@ -968,7 +1051,7 @@ Aladin proto umí Gemini dvakrát:
 V pokynech serveru má Claude napsané, kdy Gemini použít: obrázky, zvuk, video
 a hromadná rutina (hlavně když je jeho týdenní limit vysoko) ano; překlady,
 texty a rychlé krátké odpovědi si nechá. Vypnout to jde v kartě **Gemini ·
-Google AI Pro** (Nastavení → AI agenti, je tam i bez vývojářského režimu):
+Google AI Pro** (Nastavení → AI modely, je tam i bez vývojářského režimu):
 *Claude si smí volat Gemini*. Napojení je pak vidět i v **Napojení → Součást appky**.
 
 Totéž jde z terminálu (a ze skillů) příkazem `gemini-pomoc` — hub na něj dá
@@ -1028,7 +1111,7 @@ i z `~/.gemini/antigravity-cli/brain/<konverzace>/` a zkopírují do projektu.
 - Do `~/.gemini/antigravity-cli/settings.json` (píše do něj i agy sám) se jen
   doplní `toolPermission: proceed-in-sandbox`, když tam ten klíč ještě není.
   Bez něj se v neinteraktivním běhu nesmí ani grep a delší soubor se zasekne.
-- Chyby jsou česky a s cestou, co dělat: nepřihlášený → Nastavení → AI agenti →
+- Chyby jsou česky a s cestou, co dělat: nepřihlášený → Nastavení → AI modely →
   Gemini → Přihlásit; vyčerpaný limit → zkus Flash nebo to udělej sám.
 
 ## Napojení na cizí služby (MCP)
@@ -1280,6 +1363,8 @@ hub/qr.py                 QR kód jako SVG, jen ze standardní knihovny (bez zá
 hub/static/mobile.js      chování na telefonu: šuplík, dlouhý stisk, klávesnice, service worker
 hub/static/manifest.webmanifest  aby se hub dal nainstalovat na plochu jako aplikace
 hub/static/sw.js          service worker — nekešuje; slušná hláška, když server nejede, a příjem sdílení
+hub/static/sdileni-okno.js okno „Sdílet chat“: lidé, odkaz s heslem, k čemu se ostatní dostanou
+hub/sdileni.py            pravidla sdíleného chatu; hlídá je tools/sdileni_hook.py před každým nástrojem
 hub/static/sdileni.js     sdílení z jiných appek v telefonu: „Kam to poslat?" a vložení do bubliny chatu
 mobile/android/           obal pro Android (.apk): WebView + čtečka QR
 .github/workflows/android.yml  sestavení APK v GitHub Actions

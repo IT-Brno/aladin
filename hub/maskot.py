@@ -3,7 +3,7 @@ Aladin na ploše — malí džinové, kteří pobíhají po spodku obrazovky a u
 co Claude zrovna dělá. Na každý pracující chat jeden džin (vlastní barva).
 
 Samostatný proces jako ikonka v liště (hub/tray.py): pouští ho hub/pozadi.py,
-když je v Nastavení → Ostatní zapnuté „Aladin na ploše“ (config `maskot`),
+když je v Nastavení → O Aladinovi zapnuté „Aladin na ploše“ (config `maskot`),
 a skončí sám, jakmile skončí appka.
 
 * Claude v chatu pracuje → džin se objeví (spadne shora), chodí sem a tam

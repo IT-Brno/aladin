@@ -37,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (account, automodel, chats, hledani, clockify, connect, core, cteni, jev, motivy, pocitac, predplatne,
                fronta, pozadi, prenos, prenos_hub, prohlizec, pty_backend, qr, remote, restart, setup, stats, stazene,
                stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto, zaloha)
-from . import synchronizace
+from . import baterie, synchronizace
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 mimetypes.add_type("image/webp", ".webp")       # Python < 3.11 a Windows ho neznají
@@ -201,6 +201,12 @@ class _SpiciPty:
 PREKRESLI_TICHO = 3.0
 
 
+# Odpovědi terminálu na dotazy Claude Code (kurzor, barvy, verze, fokus okna):
+# posílá je stránka sama, člověk nic nenapsal.
+_ODPOVED_TERMINALU = re.compile(
+    rb"(?:\x1b\[[?>=]?[\d;]*(?:[cRnIO]|\$y)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+")
+
+
 class Session:
     """A pty running one bash session, plus the scrollback we replay on reload."""
 
@@ -266,6 +272,8 @@ class Session:
         # člověk nepřejmenuje ručně.
         self.vlastni_nazev = False
         self.posledni = time.time()
+        # Kdy se na chat naposled díval nebo do něj psal člověk (hub/uspavani.py).
+        self._clovek_at = 0.0
         self._vystup_at = 0.0
         self._prekresluje = False
         self._vstup_at = 0.0
@@ -529,6 +537,8 @@ class Session:
         """Vstup do tabu. Uspaný tab se probudí a vstup dostane, až Claude naběhne."""
         with self._lock:
             self.posledni = self._vstup_at = time.time()   # _vstup_at: kdy psalo okno (fronta.py)
+            if not _ODPOVED_TERMINALU.fullmatch(data):
+                self._clovek_at = self.posledni
             if self._fronta is not None:
                 self._fronta.append(data)
                 spi = self.uspany
@@ -798,6 +808,7 @@ class Hub:
         session = Session(sid, title, kind, path, core.bash_argv(script), cwd,
                           cols, rows, agent=agent, model=model, env=env, vault=vault,
                           spici=spici)
+        session.straz = "sdileni_hook.py" in script      # hub/sdileni.py: omezení ostatních platí jen s hookem
         self.sessions[sid] = session
         session.misto = m
         session.misto_pevne = bool(resume) and not fork
@@ -863,6 +874,7 @@ class Hub:
         script, cwd, env = self._command_for("project", s.path, s.agent, s.model,
                                              resume=chat, vault=s.vault)
         env = {**env, "HUB_TAB": core.tab_tag(s.id)}
+        s.straz = "sdileni_hook.py" in script
         s.relaunch(core.bash_argv(script), cwd, env)
         core.log(f"tab {s.id}: probuzený" + (f" (pokračuje v {chat[:8]})" if chat else ""))
 
@@ -903,6 +915,7 @@ class Hub:
                                                              resume=chat, vault=s.vault,
                                                              launch=launch)
                         env = {**env, "HUB_TAB": core.tab_tag(s.id)}
+                        s.straz = "sdileni_hook.py" in script
                         s.relaunch(core.bash_argv(script), cwd, env)
                         if launch:
                             pocitac.bind_tab(launch, s, meta)
@@ -1022,6 +1035,9 @@ def _verzuj(page):
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClaudeCodeHub"
     protocol_version = "HTTP/1.1"
+    # Hlavičky a tělo odcházejí zvlášť. Bez tohohle systém s druhým kouskem čekal, až
+    # prohlížeč potvrdí první: 40 ms navíc u každé malé odpovědi i zprávy z terminálu.
+    disable_nagle_algorithm = True
 
     # ---- helpers ----
     def log_message(self, *_args):
@@ -1443,8 +1459,38 @@ class Handler(BaseHTTPRequestHandler):
             core.log_error(f"/api/state: {what} selhalo", exc)
             return default
 
+    def _profilovka(self, payload, guest):
+        """/api/profilovka (hub/profilovka.py). GET stav; POST akce: nastav {obr},
+        smaz, system (nastavit i v systému), server {obr} (poslat na bránu)."""
+        from . import profilovka
+        if self.command != "POST":
+            return self._json(profilovka.stav())
+        if guest:
+            return self._json({"error": "Profilovku mění jen vlastník prostoru."}, 403)
+        data = payload if isinstance(payload, dict) else {}
+        akce = data.get("akce")
+        try:
+            if akce == "nastav":
+                profilovka.nastav(profilovka.z_base64(data.get("obr")))
+            elif akce == "smaz":
+                profilovka.smaz()
+            elif akce == "system":
+                profilovka.do_systemu()
+            elif akce == "server":
+                chyba = profilovka.na_server(profilovka.z_base64(data.get("obr")))
+                if chyba:
+                    return self._json({"error": chyba}, 502)
+            else:
+                return self._json({"error": "Neznámá akce."}, 400)
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 400)
+        except OSError as exc:
+            core.log_error("profilovka", exc)
+            return self._json({"error": "Profilovku se nepovedlo uložit."}, 500)
+        return self._json(profilovka.stav())
+
     def _synchronizace(self, payload, guest):
-        """/api/synchronizace — akce z Nastavení → Synchronizace a Vzhled.
+        """/api/synchronizace — akce z Nastavení → Data a synchronizace a Vzhled.
         Host v cizím prostoru nastavení vlastníka nemění."""
         akce = str((payload or {}).get("akce") or "stav")
         if guest and akce != "stav":
@@ -1634,6 +1680,12 @@ class Handler(BaseHTTPRequestHandler):
             if guest:
                 return self._json({"error": "Historii konverzací smí číst jen vlastník prostoru."}, 403)
             return self._hledani(name, query, payload)
+        if name == "sdileni-moznosti":
+            # Okno sdílení: z čeho jde ostatním povolit (hub/sdileni.py).
+            if guest:
+                return self._json({"error": "Sdílet chat smí jen vlastník prostoru."}, 403)
+            from . import sdileni
+            return self._json(sdileni.moznosti(str(payload.get("slozka") or "")))
         if name == "relace":
             # Sdílení chatu z appky na PC (gateway /gw/relace/pc, token zařízení). Sdílený
             # chat se kopíruje na server (zrcadlo) a zprávy ostatních přijdou zpátky sem.
@@ -2018,6 +2070,7 @@ class Handler(BaseHTTPRequestHandler):
                            "auto_update": core.CONFIG.get("auto_update", True) is not False and not core.TEST_MODE,
                            "na_pozadi": bool(core.CONFIG.get("na_pozadi")),
                            "bez_spanku": bool(core.CONFIG.get("bez_spanku")),
+                           "baterie": baterie.verejne(),
                            "uspat_taby_min": core.CONFIG.get("uspat_taby_min", ""),
                            # Úsporný režim okna pro slabší počítače: "" = sám podle procesoru (hub.js).
                            "usporny": core.CONFIG.get("usporny") or "",
@@ -2622,6 +2675,36 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError, TypeError) as exc:
                     return self._json({"error": str(exc)}, 400)
             return self._json(pravy_panel.stav())
+        if name == "rozlozeni":
+            # Rozložení okna (hub/rozlozeni.py, hub/static/rozlozeni.js). None = výchozí.
+            from . import rozlozeni
+            if self.command == "POST":
+                if guest:
+                    return self._json({"error": "Rozložení mění jen vlastník prostoru."}, 403)
+                try:
+                    rozlozeni.uloz((payload if isinstance(payload, dict) else {}).get("nastaveni"))
+                except (ValueError, TypeError) as exc:
+                    return self._json({"error": str(exc)}, 400)
+            return self._json(rozlozeni.stav())
+        if name == "nahravani":
+            # Nahrávání obrazovky do počítače (hub/nahravani.py) — jen vlastník.
+            from . import nahravani
+            if guest:
+                return self._json({"error": "Nahrávat smí jen vlastník počítače."}, 403)
+            if self.command == "POST":
+                akce = (payload if isinstance(payload, dict) else {}).get("akce")
+                if akce not in ("start", "stop"):
+                    return self._json({"error": "Neznámá akce."}, 400)
+                return self._json(nahravani.start() if akce == "start" else nahravani.stop())
+            return self._json(nahravani.stav())
+        if name == "profilovka":
+            return self._profilovka(payload, guest)
+        if name == "profilovka-obr":
+            from . import profilovka
+            data, _zdroj = profilovka.obrazek()
+            if not data:
+                return self._send(404, b"404")
+            return self._send(200, data, profilovka.typ(data), {"Cache-Control": "private, max-age=86400"})
         if name == "synchronizace":
             # Nastavení na serveru a vzhled zvlášť pro počítač a telefon
             # (hub/synchronizace.py, hub/static/synchronizace.js).
@@ -2632,11 +2715,16 @@ class Handler(BaseHTTPRequestHandler):
                        "agents", "default_agent", "project_agents",
                        "remote_keep_running", "dev_mode", "memory_autosave",
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot",
+                       "baterie_hlidat", "baterie_varovat", "baterie_zastavit",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
                        "uspat_taby_min", "mcp_lina", "usporny", "uvitani_hotovo")
             updates = {k: v for k, v in payload.items() if k in allowed}
             if "usporny" in updates and updates["usporny"] not in ("", "on", "off"):
                 return self._json({"error": "Neplatný úsporný režim."}, 400)
+            for klic in ("baterie_varovat", "baterie_zastavit"):
+                v = updates.get(klic, 10)
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or not 3 <= v <= 60:
+                    return self._json({"error": "Neplatná hranice baterie."}, 400)
             if "uspat_taby_min" in updates:
                 v = updates["uspat_taby_min"]
                 if v != "" and not (isinstance(v, (int, float)) and 0 <= v <= 24 * 60):
@@ -2678,6 +2766,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": f"Konfig nejde zapsat: {exc}"}, 500)
             return self._json({"ok": True, "brain_dir": core.BRAIN,
                                "project_dirs": core.PROJECT_DIRS})
+        if name == "baterie":
+            # Karta po připojení nabíječky: pokračovat ve chatech zastavených kvůli baterii.
+            if guest:
+                return self._json({"error": "Jen pro majitele."}, 403)
+            akce = payload.get("akce") if payload else ""
+            if akce == "pokracovat":
+                return self._json({"ok": True, "chatu": baterie.pokracuj(HUB)})
+            if akce == "zahodit":
+                baterie.zahod()
+                return self._json({"ok": True})
+            return self._json({"baterie": baterie.verejne()})
         if name == "agents":
             # Verze se zjišťují spuštěním každého CLI, takže to jede na pozadí
             # stejně jako MCP — stránka se na to nesmí zdržet.
@@ -2932,7 +3031,7 @@ class Handler(BaseHTTPRequestHandler):
                         pass
             return self._json({"taby": len(taby), "pracuje": pracuje})
         if name == "quit":
-            # Úplné ukončení appky, i když běží na pozadí (Nastavení → Ostatní,
+            # Úplné ukončení appky, i když běží na pozadí (Nastavení → O Aladinovi,
             # ikonka v liště). Taby se napřed uloží jako při zavření okna —
             # po dalším spuštění se vrátí a paměť se doplní (HUB.shutdown);
             # dřív os._exit všechno utnul bez uložení.
@@ -3478,7 +3577,7 @@ class Handler(BaseHTTPRequestHandler):
             if session.uspany:
                 session.probud()
         elif kind == "zije" and session:
-            session.posledni = time.time()       # stránka se na tab dívá
+            session.posledni = session._clovek_at = time.time()       # stránka se na tab dívá
         elif kind == "wake" and session:
             # Stránka tab otevřela (i bez fokusu okna, třeba na telefonu).
             if session.uspany:
@@ -3752,6 +3851,7 @@ def start():
         threading.Thread(target=core.hlidej_pamet, args=(HUB.broadcast,),
                          daemon=True).start()
         threading.Thread(target=core.hlidej_skripty, daemon=True).start()
+    baterie.start(HUB)           # slabá baterie: uložit, zastavit, říct to (hub/baterie.py)
     # Nečinné taby uspat (hub/uspavani.py) — v prostoru na serveru výchozí.
     threading.Thread(target=uspavani.hlidej, args=(HUB,), daemon=True).start()
     # Vše vytvořené při startu (moduly, konfigurace) se vyřadí ze sledování
