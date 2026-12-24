@@ -431,7 +431,9 @@ def _pripraven(s, cesta):
     if not _rozjeto(s):
         return False
     v = getattr(s, "_vystup_at", 0.0)
-    if not v or time.time() - v < KLID_S:
+    # Ticho = nepřibývá text. Animace bez písmen (sníh na úvodní obrazovce Claude Code,
+    # 24. 12. 2026) běží i minuty a první zpráva v novém chatu by čekala, až skončí.
+    if not v or time.time() - (getattr(s, "_text_at", 0.0) or v) < KLID_S:
         return False
     if getattr(s, "_fronta", None) is not None:      # právě se probouzí
         return False
