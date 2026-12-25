@@ -5266,6 +5266,11 @@ function openTab({kind, path, title, agent, model, mode, resume, fork, vault, pr
         model: model || '', resume: resume || '', fork: !!fork,
         vault: vault || '', prompt: prompt || '', spici: !!spici, postava: postava || '',
         kontext, cols: dims.cols, rows: dims.rows});
+  // Nový chat: kurzor do pole na psaní, i na telefonu (o ten chat si člověk řekl).
+  if (kind !== 'shell' && !resume && !background && !OBNOVA_TABU) {
+    tab.chciPsat = true;
+    if (tab.composer) tab.composer.focus();
+  }
   return tab;
 }
 
@@ -5790,7 +5795,7 @@ function activate(tab) {
   // Bez tabu (activate(null)) je vidět úvod — i když jsou taby otevřené:
   // domů se dá kdykoli (logo v liště, Domů v šuplíku) a taby běží dál.
   $('welcome').hidden = !!tab;
-  if (!tab) renderWelcomeOpen();
+  if (!tab) { renderWelcomeOpen(); kurzorNaUvod(); }
   if (typeof chatsSig !== 'undefined' && !$('chats-view').hidden) renderChatsSoon();   // podsvícení otevřeného chatu
   syncActionbar(tab);
   if (tab) {
@@ -5804,10 +5809,24 @@ function activate(tab) {
     // obrazovky, i když člověk chtěl tab jen vidět. Do pole si klepne sám.
     if (!document.body.classList.contains('is-touch')) {
       tab.term.focus();
-      // Když je vidět bublina, píše se do ní — fokus patří jí.
+      // Když je vidět bublina, píše se do ní — fokus patří jí. Ta se ale ukáže
+      // až po chvíli, proto si kurzor vyzvedne sama (composer.js, chciPsat).
+      tab.chciPsat = true;
       if (tab.composer) tab.composer.focus();
     }
   }
+}
+
+/* Úvod: kurzor rovnou v poli. Až po doběhnutí klepnutí, které sem přivedlo; na
+   telefonu ne (vyjela by klávesnice). */
+function kurzorNaUvod() {
+  if (document.body.classList.contains('is-touch')) return;
+  setTimeout(() => {
+    const pole = $('welcome-prompt-input');
+    const a = document.activeElement;
+    if (ACTIVE || (a && a !== pole && !a.closest('.pane') && a.matches('input, textarea, select'))) return;
+    pole.focus({preventScroll: true});
+  }, 0);
 }
 
 /* Tab, který na mě čeká. Claude se ptá (karta s volbami v composer.js) →

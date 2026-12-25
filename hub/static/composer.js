@@ -2767,6 +2767,14 @@
       } else if (want !== shown) {
         schedule();          // rozhodne se, až se překreslování ustálí
       }
+      /* Nový nebo právě otevřený chat (hub.js, chciPsat): kurzor do pole, jakmile
+         je vidět. Rozepsané jinde (hledání, dialog) se nechá být. */
+      if (shown && tab.chciPsat && tab.pane.classList.contains('active')) {
+        tab.chciPsat = false;
+        const a = document.activeElement;
+        const jinde = a && !tab.pane.contains(a) && a.matches('input, textarea, select, [contenteditable="true"]');
+        if (!jinde && !document.querySelector('.modal:not([hidden])')) input.focus({preventScroll: true});
+      }
       // Měřit jde až s nasazenou třídou: složená bublina je jenom proužek
       // a vyšla by z ní čtvrtinová výška.
       if (AG.full) readBanner();
