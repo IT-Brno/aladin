@@ -36,6 +36,12 @@
 # shodil práci lidem v prostorech, ne jen zálohu. Odhad předem je proto jen
 # „má cenu to zkoušet", ne pojistka.
 #
+# MIMO SERVER: s HUB_ZALOHA_VZDALENE (cíl pro rclone, např. r2:aladin-zalohy) teče
+# záloha rovnou do úložiště a na disk se nezapisuje nic — nezabírá místo a přežije
+# i ztrátu serveru. Přístup je v HUB_ZALOHA_RCLONE (jen pro roota). Šifruje se pořád
+# tady, úložiště vidí jen zašifrovaný soubor. V DEST pak zůstávají jen značky
+# vzdalena a vzdalena-plna (čas poslední zálohy pro zdravi.py).
+#
 # Ručně: claude-hub-zaloha
 set -uo pipefail
 
@@ -50,6 +56,8 @@ PLNA_PO=${HUB_ZALOHA_PLNA_PO:-7}            # plná nejdřív po tolika dnech od
 REZERVA_MB=${HUB_ZALOHA_REZERVA_MB:-3072}   # kolik místa má po záloze zbýt
 MIN_MB=${HUB_ZALOHA_MIN_MB:-$((REZERVA_MB / 2))}  # pod tohle zápis utnout
 SLEDUJ_S=${HUB_ZALOHA_SLEDUJ_S:-5}          # jak často hlídat místo při zápisu
+VZDALENE=${HUB_ZALOHA_VZDALENE:-}           # cíl pro rclone; prázdné = na disk do DEST
+RCLONE_CONF=${HUB_ZALOHA_RCLONE:-/etc/claude-hub/zalohy-rclone.conf}
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 volno() { df --output=avail -B1 "$DEST" | tail -n 1; }
@@ -75,6 +83,30 @@ smaz_plnou() {
     while read -r r; do [ -n "$r" ] && rm -f "$r"; done <<<"$(rozdily "$(razitko "$f")")"
 }
 
+# nice/ionice: na stroji zároveň pracují lidé, záloha jim nesmí ubrat výkon.
+# Vynechané cesty jsou cache (stáhnou se znovu), závislosti projektů
+# (node_modules, virtuální prostředí Pythonu — poznají se podle pyvenv.cfg)
+# koše po smazaných účtech a ~/Cloud (od 2.113.0 přípojka Google Disku /
+# OneDrivu: root do ní nevidí, tar by padal, a data patří cloudu, ne serveru). --exclude-caches-all: složky označené
+# CACHEDIR.TAG (standard pro cache, dělá ho uv, pip, cargo…).
+sbal() {
+    nice -n 19 ionice -c3 tar -C "$(dirname "$SRC")" -cf - \
+            --warning=no-file-changed --warning=no-file-ignored \
+            "$@" \
+            --exclude-caches-all \
+            --exclude-tag-all=pyvenv.cfg \
+            --exclude='*/.cache' \
+            --exclude='*/.npm' \
+            --exclude='*/.local/share/uv' \
+            --exclude='*/.local/share/pnpm' \
+            --exclude='*/.cache/ms-playwright' \
+            --exclude='*/node_modules' \
+            --exclude='*/.claude/projects/*/[0-9a-f]*.jsonl.bak' \
+            --exclude='users/_smazany-*' \
+            --exclude='users/*/Cloud' \
+            "$(basename "$SRC")" 2>>"$LOG"
+}
+
 # zabal <výstup> [--newer=@epocha]
 # Vrací 0 = hotovo, 2 = utnuto kvůli místu, 1 = jiná chyba.
 zabal() {
@@ -92,27 +124,7 @@ zabal() {
     ) &
     local hlidac=$!
 
-    # nice/ionice: na stroji zároveň pracují lidé, záloha jim nesmí ubrat výkon.
-    # Vynechané cesty jsou cache (stáhnou se znovu), závislosti projektů
-    # (node_modules, virtuální prostředí Pythonu — poznají se podle pyvenv.cfg)
-    # koše po smazaných účtech a ~/Cloud (od 2.113.0 přípojka Google Disku /
-    # OneDrivu: root do ní nevidí, tar by padal, a data patří cloudu, ne serveru). --exclude-caches-all: složky označené
-    # CACHEDIR.TAG (standard pro cache, dělá ho uv, pip, cargo…).
-    nice -n 19 ionice -c3 tar -C "$(dirname "$SRC")" -cf - \
-            --warning=no-file-changed --warning=no-file-ignored \
-            "${navic[@]}" \
-            --exclude-caches-all \
-            --exclude-tag-all=pyvenv.cfg \
-            --exclude='*/.cache' \
-            --exclude='*/.npm' \
-            --exclude='*/.local/share/uv' \
-            --exclude='*/.local/share/pnpm' \
-            --exclude='*/.cache/ms-playwright' \
-            --exclude='*/node_modules' \
-            --exclude='*/.claude/projects/*/[0-9a-f]*.jsonl.bak' \
-            --exclude='users/_smazany-*' \
-            --exclude='users/*/Cloud' \
-            "$(basename "$SRC")" 2>>"$LOG" \
+    sbal "${navic[@]}" \
         | nice -n 19 zstd -3 -T2 -q \
         | GNUPGHOME="$RING" gpg --batch --yes --quiet --trust-model always \
               --encrypt --recipient "$RECIPIENT" --output "$tmp"
@@ -196,6 +208,81 @@ rozdilova() {
     zabal "$DEST/hub-$stamp-rozdil-od-$od.tar.zst.gpg" "--newer=@$(epocha "$od")"
 }
 
+# ── mimo server (HUB_ZALOHA_VZDALENE) ──
+# Distribuční rclone 1.60 (Ubuntu 24.04) po nahrání proudu do R2 vždy skončí chybou 501, proto
+# mají zálohy vlastní novější; systémový používá připojení Google Disku v prostorech.
+RCLONE="$(command -v "${HUB_ZALOHA_RCLONE_PROGRAM:-/usr/local/lib/claude-hub-zaloha/rclone}" || echo rclone)"
+rc() { "$RCLONE" --config "$RCLONE_CONF" --s3-no-check-bucket "$@" 2>>"$LOG"; }
+
+# zabal_vzdalene <název> [--newer=@epocha] — zašifrovaný proud rovnou do úložiště.
+# Nahrává se pod rozdelane/ a na místo se přesune, až když celá roura skončila dobře
+# a velikost v úložišti sedí s tím, co se odeslalo: useknutá záloha se nesmí tvářit jako dobrá.
+zabal_vzdalene() {
+    local name="$1" part="$VZDALENE/rozdelane/$1" navic=("${@:2}") pocet odeslano ulozeno
+    pocet="$(mktemp)"
+    sbal "${navic[@]}" \
+        | nice -n 19 zstd -3 -T2 -q \
+        | GNUPGHOME="$RING" gpg --batch --yes --quiet --trust-model always \
+              --encrypt --recipient "$RECIPIENT" --output - \
+        | tee >(wc -c >"$pocet") \
+        | rc rcat --log-level ERROR --s3-chunk-size 16M --s3-upload-concurrency 2 "$part"
+    local st=("${PIPESTATUS[@]}")
+    sleep 1
+    odeslano="$(tr -d ' \n' <"$pocet")"; rm -f "$pocet"
+    ulozeno="$(rc lsf --format s "$part" | head -n 1)"
+    if [ "${st[0]}" -le 1 ] && [ "${st[1]}${st[2]}${st[3]}${st[4]}" = 0000 ] \
+            && [ "${odeslano:-0}" -gt 0 ] && [ "$odeslano" = "$ulozeno" ] \
+            && rc moveto "$part" "$VZDALENE/$name"; then
+        log "hotovo mimo server: $name ($(mb "$odeslano") MB)$([ "${st[0]}" -eq 0 ] || echo ', některý soubor se měnil během čtení')"
+        return 0
+    fi
+    rc deletefile "$part"
+    log "CHYBA: záloha mimo server se nepovedla (tar ${st[0]}, zstd ${st[1]}, gpg ${st[2]}, rclone ${st[4]}; odesláno ${odeslano:-0} B, uloženo ${ulozeno:-0} B)"
+    return 1
+}
+
+# Názvy záloh v úložišti od nejnovější (razítko je v názvu, řadí se podle něj).
+vzdalene_plne() { rc lsf --files-only "$VZDALENE" | grep -E '^hub-[0-9]{8}-[0-9]{4}\.tar\.zst\.gpg$' | sort -r; }
+vzdalene_rozdily() { rc lsf --files-only "$VZDALENE" | grep -E '^hub-[0-9]{8}-[0-9]{4}-rozdil-od-[0-9]{8}-[0-9]{4}\.tar\.zst\.gpg$' | sort -r; }
+
+zaloha_vzdalene() {
+    local stamp="$1" chci_plnou="$2" posledni od f n=0 vek=0
+    if ! rc lsf --files-only "$VZDALENE" >/dev/null; then
+        log "CHYBA: úložiště $VZDALENE neodpovídá, zálohu nedělám"
+        echo "Úložiště $VZDALENE neodpovídá (viz $LOG)." >&2
+        return 1
+    fi
+    posledni="$(vzdalene_plne | head -n 1)"
+    [ -n "$posledni" ] && vek=$(( ( $(date +%s) - $(epocha "$(razitko "$posledni")") ) / 86400 ))
+    if [ -z "$posledni" ] || [ "$vek" -ge "$PLNA_PO" ] || [ "$chci_plnou" = 1 ]; then
+        log "začínám plnou zálohu mimo server (příjemce: $RECIPIENT)"
+        zabal_vzdalene "hub-$stamp.tar.zst.gpg" || return 1
+        touch "$DEST/vzdalena-plna"
+    else
+        od="$(razitko "$posledni")"
+        log "začínám rozdílovou zálohu mimo server od $od (příjemce: $RECIPIENT)"
+        zabal_vzdalene "hub-$stamp-rozdil-od-$od.tar.zst.gpg" "--newer=@$(epocha "$od")" || return 1
+    fi
+    touch "$DEST/vzdalena"
+
+    # Úklid jako na disku: KEEP plných, ROZDILY rozdílových, rozdílové bez své plné pryč.
+    while read -r f; do
+        [ -n "$f" ] && rc deletefile "$VZDALENE/$f" && n=$((n + 1))
+    done <<<"$(vzdalene_plne | tail -n +$((KEEP + 1)))"
+    while read -r f; do
+        [ -n "$f" ] && rc deletefile "$VZDALENE/$f" && n=$((n + 1))
+    done <<<"$(vzdalene_rozdily | tail -n +$((ROZDILY + 1)))"
+    local zbyle; zbyle="$(vzdalene_plne)"
+    while read -r f; do
+        [ -n "$f" ] || continue
+        od="${f##*-rozdil-od-}"; od="${od%%.tar.zst.gpg}"
+        grep -qx "hub-$od.tar.zst.gpg" <<<"$zbyle" && continue
+        rc deletefile "$VZDALENE/$f" && n=$((n + 1))
+    done <<<"$(vzdalene_rozdily)"
+    [ "$n" -gt 0 ] && log "smazáno starých záloh mimo server: $n"
+    return 0
+}
+
 main() {
     if [ ! -s "$KEY" ]; then
         log "CHYBA: chybí veřejný klíč $KEY — záloha se nedělá (nešifrovanou dělat nebudu)"
@@ -218,6 +305,10 @@ main() {
 
     local stamp posledni vek rc
     stamp="$(date +%Y%m%d-%H%M)"
+    if [ -n "$VZDALENE" ]; then
+        zaloha_vzdalene "$stamp" "$([ "${1:-}" = "--plna" ] && echo 1 || echo 0)" || exit 1
+        exit 0
+    fi
     posledni="$(plne | head -n 1)"
     if [ -n "$posledni" ]; then
         vek=$(( ( $(date +%s) - $(epocha "$(razitko "$posledni")") ) / 86400 ))

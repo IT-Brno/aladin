@@ -109,7 +109,8 @@ def pamet():
 
 
 def zaloha():
-    soubory = glob.glob(os.path.join(ZALOHY, "hub-*.tar.zst.gpg"))
+    # "vzdalena" = značka zálohy odeslané mimo server (zaloha.sh, HUB_ZALOHA_VZDALENE)
+    soubory = glob.glob(os.path.join(ZALOHY, "hub-*.tar.zst.gpg")) + glob.glob(os.path.join(ZALOHY, "vzdalena"))
     posledni = max((os.path.getmtime(f) for f in soubory), default=0)
     if time.time() - posledni < ZALOHA_MAX_H * 3600:
         return []
@@ -128,6 +129,7 @@ def zaloha_plna():
     """Plná záloha se dělá jednou za týden a jen když se na disk vejde; mezi
     tím rozdílové. Když se dlouho nevejde, rozdílové rostou — chce to místo."""
     plne = [f for f in glob.glob(os.path.join(ZALOHY, "hub-*.tar.zst.gpg")) if "-rozdil-od-" not in f]
+    plne += glob.glob(os.path.join(ZALOHY, "vzdalena-plna"))
     if not plne:
         return []
     posledni = max(os.path.getmtime(f) for f in plne)

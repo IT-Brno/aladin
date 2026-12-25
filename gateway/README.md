@@ -759,8 +759,26 @@ gpg --decrypt hub-…-rozdil-od-RRRRMMDD-HHMM.tar.zst.gpg | zstd -d | tar -xf - 
 
 Rozdílová neeviduje smazání — soubory smazané po plné záloze se obnovou vrátí.
 
-⚠️ Zálohy leží na stejném disku jako data — dokud si je někdo nestáhne pryč,
-neochrání to proti ztrátě disku. Stahování patří na stroj správce, ne sem.
+⚠️ Bez nastaveného úložiště leží zálohy na stejném disku jako data — dokud si je
+někdo nestáhne pryč, neochrání to proti ztrátě disku.
+
+**Mimo server (`HUB_ZALOHA_VZDALENE`).** S cílem pro rclone (R2, S3, jiný server)
+teče zašifrovaná záloha rovnou do úložiště a na disk se nezapisuje nic: nezabírá
+místo a přežije i ztrátu serveru. Nahrává se pod `rozdelane/`; na místo se přesune,
+až když celá roura skončila dobře a velikost v úložišti sedí. V `/var/backups/claude-hub`
+zůstávají jen značky `vzdalena` a `vzdalena-plna`, podle kterých hlídač zdraví pozná
+stáří. Úklid starých je stejný (`HUB_ZALOHA_KEEP`, `HUB_ZALOHA_ROZDILY`).
+
+```ini
+# /etc/systemd/system/claude-hub-zaloha.service.d/uloziste.conf
+[Service]
+Environment=HUB_ZALOHA_VZDALENE=r2:nazev-bucketu
+```
+
+Přístup patří do `/etc/claude-hub/zalohy-rclone.conf` (0600, jen root), klíč jen
+k tomu jednomu bucketu. Rclone z Ubuntu 24.04 (1.60) nahrávání proudu do R2 hlásí
+jako chybu 501, proto zálohy berou novější z `/usr/local/lib/claude-hub-zaloha/rclone`
+(oficiální vydání z rclone.org, ověřit podpis `SHA256SUMS`); systémový se nemění.
 
 ## Místo na disku, úklid a oznámení
 
