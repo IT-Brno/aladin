@@ -64,10 +64,58 @@ class Cteni(unittest.TestCase):
 
     def test_neznamy_typ_a_pokazeny_zip(self):
         with self.assertRaises(wpr.Priloha) as c:
-            wpr.precist({"typ": "dokument", "nazev": "a.exe", "data": b64(b"MZ")})
+            wpr.precist({"typ": "dokument", "nazev": "a.exe", "data": b64(b"MZ\x90\x00\x03\x00")})
         self.assertIn("neumím", str(c.exception))
         with self.assertRaises(wpr.Priloha):
             wpr.precist({"typ": "dokument", "nazev": "a.docx", "data": b64(b"neni zip")})
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "chybí ffmpeg")
+    def test_samolepka_gif_a_video(self):
+        videne = []
+
+        def claude(soubor, ukol):
+            with open(soubor, "rb") as fh:
+                self.assertEqual(fh.read(4), b"\x89PNG")
+            videne.append(ukol)
+            return "kočka mává"
+
+        def vyrob(jmeno, *args):
+            cil = os.path.join(TMP, jmeno)
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5:duration=2", *args, cil], check=True)
+            with open(cil, "rb") as fh:
+                return b64(fh.read())
+
+        r = wpr.precist({"typ": "gif", "mime": "video/mp4", "data": vyrob("g.mp4", "-pix_fmt", "yuv420p")}, claude=claude)
+        self.assertEqual((r["druh"], r["text"]), ("GIF", "kočka mává"))
+        self.assertIn("6 snímků", videne[-1])
+        r = wpr.precist({"typ": "samolepka", "mime": "image/webp", "data": vyrob("s.webp", "-frames:v", "1")}, claude=claude)
+        self.assertEqual(r["druh"], "samolepka")
+        ffenc = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        if "libwebp_anim" in ffenc:
+            r = wpr.precist({"typ": "samolepka", "mime": "image/webp", "data": vyrob("a.webp", "-c:v", "libwebp_anim")}, claude=claude)
+            self.assertIn("4 snímků", videne[-1])
+        # Video without sound still says what is in the picture.
+        r = wpr.precist({"typ": "video", "mime": "video/mp4", "data": vyrob("v.mp4", "-pix_fmt", "yuv420p")}, claude=claude, transcribe=lambda a: "x")
+        self.assertEqual(r["text"], "V obraze: kočka mává")
+
+    def test_zip_opendocument_a_kod(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("poznamky.txt", "tajný recept")
+        self.assertIn("tajný recept", wpr.precist({"typ": "dokument", "nazev": "a.zip", "data": b64(buf.getvalue())})["text"])
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("content.xml", '<d xmlns:t="x"><t:p>Ahoj z odt</t:p></d>')
+        self.assertEqual(wpr.precist({"typ": "dokument", "nazev": "a.odt", "data": b64(buf.getvalue())})["text"], "Ahoj z odt")
+        self.assertIn("SELECT", wpr.precist({"typ": "dokument", "nazev": "a.neco", "data": b64(b"SELECT 1;")})["text"])
+
+    def test_necitelna_citovana_priloha_nebere_odpoved(self):
+        odpovedi = []
+        ev = {"priloha": {"typ": "dokument", "nazev": "a.docx", "data": b64(b"neni zip"), "citovana": True}}
+        self.assertEqual(wp._s_prilohou("x", ev, "co to je?", lambda *a, **k: odpovedi.append(a)), ("co to je?", None))
+        self.assertEqual(odpovedi, [])
+        self.assertIsNone(wp._s_prilohou("x", ev, "[příloha]", lambda *a, **k: odpovedi.append(a)))
+        self.assertEqual(len(odpovedi), 1)
 
     def test_pripona_jen_obycejna(self):
         # The sender's file name must not put path parts into the temp file name.

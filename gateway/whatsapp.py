@@ -654,7 +654,7 @@ def rozhodni(slug, udalost):
     sam = False
     if not (primo or udalost.get("zminen") or mala or navazuje):
         # Nobody addressed him, but it is a question to everyone: he may answer when he really knows.
-        sam = not udalost.get("priloha") and otazka_do_skupiny(udalost) and skupina_sama(slug, jid)
+        sam = not udalost.get("priloha") and not udalost.get("popis") and otazka_do_skupiny(udalost) and skupina_sama(slug, jid)
         if not sam:
             return {"akce": "kontext"}
     if (cislo_firmy(slug) or {}).get("skupiny_jen_firma") and not clen and not host:

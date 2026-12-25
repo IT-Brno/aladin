@@ -980,6 +980,9 @@ def _s_prilohou(slug, ev, text, odpovez):
         r = wa_priloha.precist(ev["priloha"], claude=lambda f, u: _cist_claude(slug, f, u),
                              jmena=(ev.get("jmeno"), ev.get("skupina_nazev")))
     except wa_priloha.Priloha as exc:
+        # Nečitelná citovaná příloha: odpoví se aspoň na to, co člověk napsal.
+        if ev["priloha"].get("citovana") and popisek:
+            return text, None
         odpovez(str(exc), citovat=True)
         return None
     blok = wa_priloha.zabalit(r)

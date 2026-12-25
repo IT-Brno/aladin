@@ -20,44 +20,94 @@ export function senderPhone(key, extra = []) {
   return ''
 }
 
+// Disappearing, view-once, captioned-document… messages hide the real content one level (or more) down.
+const WRAPPERS = ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension',
+  'documentWithCaptionMessage', 'lottieStickerMessage', 'associatedChildMessage', 'groupMentionedMessage',
+  'botInvokeMessage', 'editedMessage']
+export function unwrap(message) {
+  let msg = message
+  for (let i = 0; i < 6 && msg; i++) {
+    const w = WRAPPERS.find((k) => msg[k]?.message)
+    if (!w) break
+    msg = msg[w].message
+  }
+  return msg
+}
+
 export function textOf(m) {
-  const msg = m.message || {}
+  const msg = unwrap(m.message) || {}
   return (
     msg.conversation ||
     msg.extendedTextMessage?.text ||
     msg.imageMessage?.caption ||
     msg.videoMessage?.caption ||
     msg.documentMessage?.caption ||
-    msg.documentWithCaptionMessage?.message?.documentMessage?.caption ||
     ''
   ).trim()
 }
 
-// Voice note, audio, video, picture or document in a message (what it is, not its bytes).
-// typ: hlas (voice note) | audio | video | obrazek | dokument
+const mapa = (lat, lon) => (Number.isFinite(lat) && Number.isFinite(lon) ? `https://maps.google.com/?q=${lat},${lon}` : '')
+
+// A vCard down to what a person sees: name, numbers, e-mails.
+function kontakt(c) {
+  const v = String(c?.vcard || '')
+  const udaje = [...v.matchAll(/^(?:item\d+\.)?(?:TEL|EMAIL|ORG)[^:\n]*:(.+)$/gim)].map((x) => x[1].replace(/;+/g, ' ').trim())
+  return [c?.displayName, ...udaje].filter(Boolean).join(', ')
+}
+
+// Messages with no file that still say something: a place, a contact, a poll, an event, an invite.
+export function popisOf(m) {
+  const msg = unwrap(m.message) || {}
+  const p = msg.locationMessage || msg.liveLocationMessage
+  if (p) {
+    const kde = [p.name, p.address, p.caption, mapa(p.degreesLatitude, p.degreesLongitude)].filter(Boolean).join(', ')
+    return `[${msg.liveLocationMessage ? 'Živá poloha' : 'Poloha'}: ${kde}]`
+  }
+  if (msg.contactMessage) return `[Kontakt: ${kontakt(msg.contactMessage)}]`
+  if (msg.contactsArrayMessage) return `[Kontakty: ${(msg.contactsArrayMessage.contacts || []).map(kontakt).join('; ')}]`
+  const a = msg.pollCreationMessage || msg.pollCreationMessageV2 || msg.pollCreationMessageV3
+  if (a) return `[Anketa: ${a.name || ''} – možnosti: ${(a.options || []).map((o) => o.optionName).join(' / ')}]`
+  const e = msg.eventMessage
+  if (e) {
+    const kdy = Number(e.startTime) ? new Date(Number(e.startTime) * 1000).toLocaleString('cs-CZ', { timeZone: 'Europe/Prague' }) : ''
+    return `[Událost: ${[e.name, kdy, e.location?.name, e.description, e.isCanceled ? 'ZRUŠENO' : ''].filter(Boolean).join(', ')}]`
+  }
+  const g = msg.groupInviteMessage
+  if (g) return `[Pozvánka do skupiny: ${[g.groupName, g.caption].filter(Boolean).join(', ')}]`
+  return ''
+}
+
+// Voice note, audio, video, GIF, sticker, picture or document in a message (what it is, not its bytes).
+// typ: hlas (voice note) | audio | video | gif | samolepka | obrazek | dokument
 export function mediaOf(m) {
-  const msg = m.message || {}
+  const msg = unwrap(m.message) || {}
+  const info = (typ, x, nazev = '') => ({ typ, mime: x.mimetype || '', nazev, velikost: Number(x.fileLength || 0), sekundy: Number(x.seconds || 0) })
   const a = msg.audioMessage
-  if (a) return { typ: a.ptt ? 'hlas' : 'audio', mime: a.mimetype || '', nazev: '', velikost: Number(a.fileLength || 0), sekundy: Number(a.seconds || 0) }
-  const v = msg.videoMessage
-  if (v) return { typ: 'video', mime: v.mimetype || '', nazev: '', velikost: Number(v.fileLength || 0), sekundy: Number(v.seconds || 0) }
-  const i = msg.imageMessage
-  if (i) return { typ: 'obrazek', mime: i.mimetype || '', nazev: '', velikost: Number(i.fileLength || 0), sekundy: 0 }
-  const d = msg.documentMessage || msg.documentWithCaptionMessage?.message?.documentMessage
-  if (d) return { typ: 'dokument', mime: d.mimetype || '', nazev: String(d.fileName || ''), velikost: Number(d.fileLength || 0), sekundy: 0 }
+  if (a) return info(a.ptt ? 'hlas' : 'audio', a)
+  const v = msg.videoMessage || msg.ptvMessage // ptv = the round video note
+  if (v) return info(v.gifPlayback ? 'gif' : 'video', v)
+  const s = msg.stickerMessage
+  if (s) {
+    const nahled = s.pngThumbnail?.length ? Buffer.from(s.pngThumbnail).toString('base64') : ''
+    return { ...info('samolepka', s), ...(nahled ? { nahled } : {}) }
+  }
+  if (msg.imageMessage) return info('obrazek', msg.imageMessage)
+  const d = msg.documentMessage
+  if (d) return info('dokument', d, String(d.fileName || ''))
   return null
 }
 
+// The file of the message this one replies to ("what is on this?"), as a message of its own.
+export function quotedMedia(m) {
+  const ctx = contextOf(m)
+  if (!ctx.quotedMessage) return null
+  const msg = { key: { remoteJid: m.key.remoteJid, id: ctx.stanzaId, participant: ctx.participant }, message: ctx.quotedMessage }
+  return mediaOf(msg) ? msg : null
+}
+
 function contextOf(m) {
-  const msg = m.message || {}
-  return (
-    msg.extendedTextMessage?.contextInfo ||
-    msg.audioMessage?.contextInfo ||
-    msg.imageMessage?.contextInfo ||
-    msg.videoMessage?.contextInfo ||
-    msg.documentMessage?.contextInfo ||
-    {}
-  )
+  const msg = unwrap(m.message) || {}
+  return Object.values(msg).find((x) => x?.contextInfo)?.contextInfo || {}
 }
 
 // Is the bot mentioned / replied to? `botIds` = every JID the bot answers to.
@@ -99,11 +149,9 @@ export function membersOf(meta, botIds = []) {
 // Text of the message this one replies to, with who wrote it ("" when it is not a reply).
 export function quotedOf(m, names = new Map()) {
   const ctx = contextOf(m)
-  const q = ctx.quotedMessage
-  if (!q) return null
-  const text = String(
-    q.conversation || q.extendedTextMessage?.text || q.imageMessage?.caption ||
-    q.videoMessage?.caption || q.documentMessage?.caption || '').trim()
+  if (!ctx.quotedMessage) return null
+  const q = { message: ctx.quotedMessage }
+  const text = textOf(q) || popisOf(q)
   const d = digitsOf(ctx.participant)
   if (!text && !ctx.stanzaId) return null
   return { od: names.get(d) || '', text: text.slice(0, 1500), id: String(ctx.stanzaId || '') }
@@ -151,7 +199,8 @@ export function buildEvent(m, botIds, names = new Map()) {
   const isGroup = chat.endsWith('@g.us')
   let text = textOf(m)
   const priloha = mediaOf(m)
-  if (!text && !priloha) return null
+  const popis = text || priloha ? '' : popisOf(m)
+  if (!text && !priloha && !popis) return null
   const od = senderPhone(isGroup ? { ...m.key, remoteJid: '' } : m.key)
   const ev = { typ: isGroup ? 'skupina' : 'dm', od, chat, text, jmeno: m.pushName || '' }
   if (m.key.id) ev.id = String(m.key.id) // lets the gateway quote it or react to it later
@@ -162,6 +211,8 @@ export function buildEvent(m, botIds, names = new Map()) {
     ev.zminen = zminkaJmena(text)
     ev.text = stripMention(cleanMentions(text, m, botIds, names))
   }
+  // A place, contact, poll… goes on as text; the name check above looked only at what the person typed.
+  if (popis) Object.assign(ev, { text: popis, popis: true })
   // Swipe-reply: which message this one answers (groups and private chats alike).
   const q = quotedOf(m, names)
   if (q) ev.citovano = q
@@ -222,7 +273,7 @@ export function rememberMessage(seen, m, max = SEEN_MAX) {
   const chat = m.key.remoteJid
   if (!id || !msg || !chat || chat === 'status@broadcast' || chat.endsWith('@newsletter') || chat.endsWith('@broadcast')) return
   if (msg.reactionMessage || msg.protocolMessage || msg.pollUpdateMessage) return
-  const text = textOf(m) || (mediaOf(m) ? `[${mediaOf(m).typ}]` : msg.pollCreationMessage?.name || msg.pollCreationMessageV3?.name || '')
+  const text = textOf(m) || (mediaOf(m) ? `[${mediaOf(m).typ}]` : popisOf(m))
   if (!text) return
   seen.delete(id) // re-insert = newest
   seen.set(id, { od: m.key.fromMe ? 'Asistent' : (m.pushName || ''), text, mine: !!m.key.fromMe,

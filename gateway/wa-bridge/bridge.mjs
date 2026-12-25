@@ -31,7 +31,7 @@ import makeWASocket, {
 } from 'baileys'
 
 import {
-  buildEvent, chunk, digitsOf, membersOf, quoteFor, reactionEvent, reactionKey, rememberMessage, rememberNames,
+  buildEvent, chunk, digitsOf, membersOf, quoteFor, quotedMedia, mediaOf, unwrap, reactionEvent, reactionKey, rememberMessage, rememberNames,
   senderPhone, validEmoji, withMentions,
 } from './lib.mjs'
 
@@ -57,7 +57,7 @@ async function gateway(body) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-WA-Token': token() },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(180000),
+    signal: AbortSignal.timeout(420000),
   })
   if (!res.ok) throw new Error(`gateway ${res.status}`)
   return res.json()
@@ -141,16 +141,29 @@ const reacted = new Map() // "chat|message id|who" -> emoji, so a taken-back rea
 const PRILOHA_MAX = Number(process.env.WA_PRILOHA_MAX_MB || 25) * 1024 * 1024
 async function fetchMedia(slug, s, m, ev) {
   const nahlas = ev.typ === 'dm' || ev.oznacen || ev.odpoved_botovi || ev.zminen
+  // Nothing of its own, but it may reply to a picture, voice note, file…
+  if (!ev.priloha) {
+    const q = nahlas && quotedMedia(m)
+    if (!q) return
+    ev.priloha = { ...mediaOf(q), citovana: true }
+    m = q
+  }
   if (!nahlas) { delete ev.priloha; if (!ev.text) ev.text = ''; ev.bez_prilohy = true; return }
-  if (ev.priloha.velikost > PRILOHA_MAX) { ev.priloha.prilis_velka = true; return }
+  if (ev.priloha.velikost > PRILOHA_MAX) {
+    if (ev.priloha.citovana) delete ev.priloha
+    else ev.priloha.prilis_velka = true
+    return
+  }
   try {
-    const buf = await downloadMediaMessage(m, 'buffer', {}, { logger, reuploadRequest: s.sock.updateMediaMessage })
+    const buf = await downloadMediaMessage({ ...m, message: unwrap(m.message) }, 'buffer', {}, { logger, reuploadRequest: s.sock.updateMediaMessage })
     if (buf.length > PRILOHA_MAX) { ev.priloha.prilis_velka = true; return }
     ev.priloha.data = buf.toString('base64')
   } catch (e) {
     log(`[${slug}] příloha se nestáhla: ${e.message}`)
     ev.priloha.chyba = true
   }
+  // A quoted file that cannot be had must not cost the answer to what the person wrote.
+  if (ev.priloha.citovana && (ev.priloha.chyba || ev.priloha.prilis_velka)) delete ev.priloha
 }
 
 const names = new Map() // digits of a participant id -> push name (memory only)
@@ -179,7 +192,7 @@ async function onMessage(slug, s, m) {
   const ev = buildEvent(m, s.botIds, names)
   if (!ev) return
   // Typing indicator only when we may answer; the gateway decides, so show it briefly.
-  if (ev.priloha) await fetchMedia(slug, s, m, ev)
+  await fetchMedia(slug, s, m, ev)
   // Unaddressed group messages may well end in silence: no "typing…" for those.
   const osloven = ev.typ === 'dm' || ev.oznacen || ev.odpoved_botovi || ev.zminen
   const typing = osloven ? setInterval(() => s.sock.sendPresenceUpdate('composing', ev.chat).catch(() => {}), 8000) : null

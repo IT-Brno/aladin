@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   mediaOf,
   reactionEvent, rememberMessage, validEmoji, reactionKey, quoteFor,
-  membersOf, withMentions, zminkaJmena, buildEvent, chunk, phoneOf, senderPhone, stripMention } from './lib.mjs'
+  membersOf, withMentions, zminkaJmena, buildEvent, chunk, phoneOf, senderPhone, stripMention, quotedMedia } from './lib.mjs'
 
 const BOT = ['420111222333@s.whatsapp.net', '99887766@lid']
 
@@ -23,10 +23,9 @@ test('direct message becomes a dm event', () => {
   assert.deepEqual(buildEvent(m, BOT), { typ: 'dm', od: '420777123456', chat: m.key.remoteJid, text: 'ahoj', jmeno: 'Eva' })
 })
 
-test('own messages, status and stickers are dropped', () => {
+test('own messages and status are dropped', () => {
   assert.equal(buildEvent({ key: { remoteJid: 'a@s.whatsapp.net', fromMe: true }, message: { conversation: 'x' } }, BOT), null)
   assert.equal(buildEvent({ key: { remoteJid: 'status@broadcast' }, message: { conversation: 'x' } }, BOT), null)
-  assert.equal(buildEvent({ key: { remoteJid: 'a@s.whatsapp.net' }, message: { stickerMessage: {} } }, BOT), null)
 })
 
 test('group mention and reply to the bot are detected, mention token stripped', () => {
@@ -225,5 +224,31 @@ test('buildEvent: attachment without text is relayed, with a caption keeps it, a
   assert.equal(ev.typ, 'dm'); assert.equal(ev.text, ''); assert.equal(ev.priloha.typ, 'hlas')
   const cap = buildEvent({ key, message: { imageMessage: { caption: 'co je to?', mimetype: 'image/png' } } }, [])
   assert.equal(cap.text, 'co je to?'); assert.equal(cap.priloha.typ, 'obrazek')
-  assert.equal(buildEvent({ key, message: { stickerMessage: {} } }, []), null)
+})
+
+test('stickers, GIFs, round videos and wrapped messages are read', () => {
+  const key = { remoteJid: '420777@s.whatsapp.net', id: 'A2', fromMe: false }
+  const typ = (message) => buildEvent({ key, message }, [])?.priloha?.typ
+  assert.equal(typ({ stickerMessage: { mimetype: 'image/webp' } }), 'samolepka')
+  assert.equal(typ({ lottieStickerMessage: { message: { stickerMessage: { mimetype: 'application/was' } } } }), 'samolepka')
+  assert.equal(typ({ videoMessage: { gifPlayback: true } }), 'gif')
+  assert.equal(typ({ ptvMessage: {} }), 'video')
+  assert.equal(typ({ ephemeralMessage: { message: { imageMessage: {} } } }), 'obrazek')
+  assert.equal(typ({ viewOnceMessageV2: { message: { videoMessage: {} } } }), 'video')
+  assert.equal(buildEvent({ key, message: { ephemeralMessage: { message: { conversation: 'ahoj' } } } }, []).text, 'ahoj')
+})
+
+test('places, contacts, polls and events arrive as text', () => {
+  const key = { remoteJid: '420777@s.whatsapp.net', id: 'A3', fromMe: false }
+  const text = (message) => buildEvent({ key, message }, []).text
+  assert.match(text({ locationMessage: { degreesLatitude: 49.36, degreesLongitude: 16.64, name: 'Blansko' } }), /Poloha: Blansko.*q=49\.36,16\.64/)
+  assert.match(text({ contactMessage: { displayName: 'Eva', vcard: 'BEGIN:VCARD\nTEL;type=CELL:+420 111\nEND:VCARD' } }), /Kontakt: Eva, \+420 111/)
+  assert.match(text({ pollCreationMessageV3: { name: 'Kdy?', options: [{ optionName: 'dnes' }, { optionName: 'zítra' }] } }), /Anketa: Kdy\?.*dnes \/ zítra/)
+  assert.match(text({ eventMessage: { name: 'Porada' } }), /Událost: Porada/)
+})
+
+test('a reply to a picture carries the quoted file', () => {
+  const m = { key: { remoteJid: '420777@s.whatsapp.net' }, message: { extendedTextMessage: { text: 'co to je?', contextInfo: { stanzaId: 'Q', quotedMessage: { imageMessage: {} } } } } }
+  assert.equal(mediaOf(quotedMedia(m)).typ, 'obrazek')
+  assert.equal(quotedMedia({ key: m.key, message: { conversation: 'x' } }), null)
 })
