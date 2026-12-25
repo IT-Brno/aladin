@@ -1032,6 +1032,9 @@ def _verzuj(page):
     return _ODKAZ.sub(nahrad, page)
 
 
+STRANKY = ("index.html", "widget.html")      # posílají se vždy čerstvé a s verzemi skriptů
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ClaudeCodeHub"
     protocol_version = "HTTP/1.1"
@@ -1134,6 +1137,11 @@ class Handler(BaseHTTPRequestHandler):
             extra = {"Set-Cookie": self._pair_cookie()} if (
                 self.server.remote and query.get("t")) else None
             return self._static("index.html", extra)
+        if route == "/widget":
+            # Widget na plochu (hub/widget.py) — jen appka na počítači.
+            if core.on_gateway() or not self._authorised(query):
+                return self._send(403, b"Neplatny token.")
+            return self._static("widget.html")
         if route.startswith("/api/"):
             if not self._authorised(query):
                 return self._send(403, b"Neplatny token.")
@@ -1251,7 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         st = os.stat(full)
         extra = dict(extra or {})
-        if rel != "index.html":
+        if rel not in STRANKY:
             # index.html se upravuje podle vzhledu (a nese cookie párování),
             # ten zůstává no-store. Zbytek se ověřuje ETagem — a co stránka
             # odkazuje s verzí (`?v=`, viz _verzuj), si prohlížeč nechá
@@ -1283,11 +1291,12 @@ class Handler(BaseHTTPRequestHandler):
                 # to jinak dopíše až po načtení stavu a stránka by chvíli
                 # blikala jantarově.
                 body = body.replace(b'<html lang="cs">', b'<html lang="cs" data-place="server">', 1)
+        if rel in STRANKY:
             body = _verzuj(body)
         if (len(body) >= _GZIP_MIN and ctype.startswith(_GZIP_TYPES)
                 and "gzip" in self.headers.get("Accept-Encoding", "")):
             body = (gzip.compress(body, compresslevel=6, mtime=0)
-                    if rel == "index.html" else _gzipped(full, st, body))
+                    if rel in STRANKY else _gzipped(full, st, body))
             extra["Content-Encoding"] = "gzip"
             extra["Vary"] = "Accept-Encoding"
         self._send(200, body, ctype, extra)
@@ -2077,6 +2086,8 @@ class Handler(BaseHTTPRequestHandler):
                            "mcp_lina": core.CONFIG.get("mcp_lina", True) is not False,
                            "tray": core.CONFIG.get("tray", True) is not False,
                            "maskot": bool(core.CONFIG.get("maskot")),
+                           "widget": bool(core.CONFIG.get("widget")),
+                           "povely": bool(core.CONFIG.get("povely", True)),
                            # Server, na kterém má appka účet, a jestli se má
                            # otevírat rovnou tam. Token sem nepatří — stránka
                            # ho nepotřebuje a /api/state se kreslí všude.
@@ -2714,7 +2725,7 @@ class Handler(BaseHTTPRequestHandler):
                        "newtab", "extra_projects", "show_archived",
                        "agents", "default_agent", "project_agents",
                        "remote_keep_running", "dev_mode", "memory_autosave",
-                       "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot",
+                       "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot", "widget", "povely",
                        "baterie_hlidat", "baterie_varovat", "baterie_zastavit",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
                        "uspat_taby_min", "mcp_lina", "usporny", "uvitani_hotovo")
@@ -2759,6 +2770,14 @@ class Handler(BaseHTTPRequestHandler):
                 core.save_config(updates)
                 if "bez_spanku" in updates or "tray" in updates or "maskot" in updates:
                     pozadi.sync()
+                if "theme" in updates:
+                    HUB.broadcast({"t": "widget-vzhled"})
+                if "widget" in updates:
+                    from . import widget
+                    chyba = widget.nastav(bool(updates["widget"]), HUB)
+                    if chyba:
+                        core.save_config({"widget": False})
+                        return self._json({"error": chyba}, 409)
                 if "mcp_lina" in updates:
                     from . import mcp_lina
                     threading.Thread(target=mcp_lina.srovnej, daemon=True).start()
@@ -2947,6 +2966,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import market
                 if co == "motiv-nastav":
                     out = motivy.nastav(payload.get("id", ""))
+                    HUB.broadcast({"t": "widget-vzhled"})
                 elif co in ("motiv-pridej", "motiv-odeber"):
                     out = (motivy.pridej(payload.get("url", "")) if co == "motiv-pridej"
                            else motivy.odeber(payload.get("id", "")))
@@ -3016,6 +3036,36 @@ class Handler(BaseHTTPRequestHandler):
                     prace, co = False, ""
                 taby.append({"id": s.id, "nazev": s.title or "", "pracuje": prace, "co": co})
             return self._json({"taby": taby})
+        if name == "povel":
+            # „ztlum“, „otevři Spotify“, „připomeň mi za 20 minut…“ — hned a bez Clauda.
+            if core.on_gateway() or guest or self.command != "POST" or not core.CONFIG.get("povely", True):
+                return self._json({"nic": True})
+            from . import povely
+            povel = povely.rozpoznej(payload.get("text"))
+            return self._json(povel and povely.proved(povel) or {"nic": True})
+        if name == "pripominky":
+            if core.on_gateway() or guest:
+                return self._json({"error": "Připomínky jsou jen v appce na počítači."}, 400)
+            from . import pripominky
+            if self.command == "POST":
+                akce = payload.get("akce")
+                if akce == "odloz":
+                    pripominky.pridej(payload.get("text") or "", time.time() + 600, "pripominka")
+                elif akce == "zrus" and isinstance(payload.get("id"), str):
+                    pripominky.zrus({payload["id"]})
+                else:
+                    return self._json({"error": "Neznámá akce."}, 400)
+                HUB.broadcast({"t": "pripominky"})
+            return self._json({"pripominky": pripominky.seznam()})
+        if name == "widget-ukaz":
+            # Klik ve widgetu: chat (nebo jen Aladin) v hlavním okně.
+            if core.on_gateway() or guest or self.command != "POST":
+                return self._json({"error": "Jen v appce na počítači."}, 400)
+            chat = str(payload.get("chat") or "")
+            if chat and not core.SESSION_ID.fullmatch(chat):
+                return self._json({"error": "Neznámý chat."}, 400)
+            from . import widget
+            return self._json({"ok": widget.ukaz(HUB, chat)})
         if name == "konec-info":
             # Ikonka v liště se před ukončením ptá: kolik chatů se zavře a jestli
             # v některém Claude zrovna pracuje (hub/tray.py, _potvrd_konec).
@@ -3041,6 +3091,7 @@ class Handler(BaseHTTPRequestHandler):
             def konec():
                 try:
                     HUB.broadcast({"t": "okno-zavri"})
+                    HUB.broadcast({"t": "widget-zavri"})
                     HUB.shutdown(keep=True)
                 except Exception as exc:
                     core.log_error("uložení před ukončením", exc)
@@ -3496,6 +3547,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if kind == "hello":
+            conn.widget = msg.get("widget") is True
             # Verze: stránka po aktualizaci serveru jen znovu připojí websocket
             # a jela by se starým JavaScriptem — podle tohohle se načte znovu.
             conn.send_json({"t": "sessions", "version": core.version(),
@@ -3851,6 +3903,8 @@ def start():
         threading.Thread(target=core.hlidej_pamet, args=(HUB.broadcast,),
                          daemon=True).start()
         threading.Thread(target=core.hlidej_skripty, daemon=True).start()
+    from . import pripominky
+    pripominky.start(HUB)
     baterie.start(HUB)           # slabá baterie: uložit, zastavit, říct to (hub/baterie.py)
     # Nečinné taby uspat (hub/uspavani.py) — v prostoru na serveru výchozí.
     threading.Thread(target=uspavani.hlidej, args=(HUB,), daemon=True).start()

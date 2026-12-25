@@ -7,6 +7,8 @@ Běh na pozadí: appka nemusí skončit se zavřením okna a počítač nemusí 
   chaty by si přepisovaly konverzace.
 * `tray` (výchozí zapnuto) — ikonka v oznamovací oblasti panelu (hub/tray.py):
   appka je vidět i se zavřeným oknem, klik okno otevře, v nabídce je Ukončit.
+* `widget` (výchozí vypnuto) — okénko na ploše (hub/widget.py): nový chat
+  a poslední chaty. Dokud je na ploše, hub běží (stránka je připojená).
 * `maskot` (výchozí vypnuto) — Aladin na ploše (hub/maskot.py): džin pobíhá po
   spodku obrazovky, když Claude pracuje, a v bublině ukazuje, co dělá.
 * `bez_spanku` — dokud appka běží, počítač neusne (ani při zavření víka, kde to

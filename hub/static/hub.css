@@ -27,6 +27,14 @@
   --card-hover: #242b35;
   --border: #30363d;
   --section: #6e7681;
+  /* Odvozené: jdou s paletou, takže sedí ve tmě, ve světle i v každém motivu. */
+  --muted: var(--dim);
+  --bg-elev: var(--bg-card);
+  --surface-2: var(--card-hover);
+  --bg-hover: var(--card-hover);
+  --fg-dim: var(--dim);
+  --warn: #d29922;
+  --yellow: var(--warn);
   --radius: 8px;
   --sidebar-w: 310px;
   --bar-w: 190px;
@@ -35,6 +43,12 @@
 /* Prostor na serveru je modrý až po drobnosti — je to jiné místo než počítač
    a nemá se splést, ve kterém se zrovna píše. */
 html[data-place="server"] { --accent: var(--cloud); --sun: var(--cloud); }
+
+/* Světlý režim (značku dává hub.js applyTheme): žlutá musí být tmavší, jinak na bílé není vidět. */
+html[data-theme="light"] { --warn: #8a5a00; }
+/* Dvě místa v motivech z katalogu, kde text ve světlém režimu splýval. */
+html[data-motiv="claude"] .plg-ikona:not(.s-logem) { color: var(--fg-bright); }
+html[data-motiv="format"][data-theme="light"] .cteni-say :not(pre) > code { color: color-mix(in srgb, var(--amber) 75%, #000); }
 
 * { box-sizing: border-box; }
 
@@ -473,7 +487,7 @@ body { display: flex; flex-direction: column; }
   display: inline-flex; align-items: center; justify-content: center;
   width: 18px; height: 18px; flex: none;
   border: none; border-radius: 4px; background: none;
-  color: inherit; font-size: 12px; cursor: pointer; opacity: .65;
+  color: inherit; font-size: 12px; cursor: pointer; opacity: .85;
 }
 .tab-close:hover { background: var(--red); color: #fff; opacity: 1; }
 .tab.dragging { opacity: .45; }
@@ -4469,7 +4483,7 @@ button.pr-radek:hover { background: var(--card-hover); color: var(--fg-bright); 
 .sd-volby { display: flex; flex-direction: column; gap: 10px; }
 .sd-volba { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
 .sd-volba small { color: var(--dim); }
-.btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+.btn.danger { --cervena: color-mix(in srgb, var(--red) 78%, #000); background: var(--cervena); border-color: var(--cervena); color: #fff; }
 
 /* Nastavení → Pluginy (pluginy.js). */
 .plg-tabs { display: inline-flex; gap: 4px; padding: 3px; margin: 6px 0 12px; border: 1px solid var(--border); border-radius: 999px; }
@@ -5052,7 +5066,7 @@ html[data-vpohyb="off"] .hriste { display: none !important; }
 .chat-av {
   flex: none; width: 38px; height: 38px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  color: var(--druh); background: color-mix(in srgb, var(--druh) 20%, transparent);
+  color: color-mix(in srgb, var(--druh) 72%, var(--fg-bright)); background: color-mix(in srgb, var(--druh) 20%, transparent);
 }
 .chat-av .ico { width: 19px; height: 19px; }
 .chat-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -6100,7 +6114,7 @@ html #chats-filtr-btn {
 }
 html #chats-filtr-btn .cf-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html #chats-filtr-btn .cf-tecka { flex: none; width: 7px; height: 7px; border-radius: 50%; }
-html #chats-filtr-btn .misto-caret { font-size: 9px; opacity: .7; }
+html #chats-filtr-btn .misto-caret { font-size: 9px; }
 html #chats-filtr-btn:hover, html #chats-filtr-btn.on { background: var(--card-hover); border-color: currentColor; }
 html #chats-filtr-btn:not(.on):hover { color: var(--fg-bright); }
 

@@ -16,6 +16,7 @@ pywinpty on Windows). One code path, all three platforms.
     python3 claude-hub.py                 open the hub
     python3 claude-hub.py --doctor        print what this machine has, then exit
     python3 claude-hub.py --no-browser    start the server and print the URL
+    python3 claude-hub.py --widget        only the desktop widget (started at login, hub/widget.py)
     python3 claude-hub.py --vlastni-okno  like --no-browser, but quits by itself once the
                                           page is closed (window owned by desktop/)
     python3 claude-hub.py --no-browser --test
@@ -435,6 +436,10 @@ def main():
     # Appka už běží na pozadí (zavřené okno) → jen se k ní otevře nové okno.
     # Druhá instance nad stejnými chaty by si přepisovala konverzace.
     restart = "--bez-okna" in args or "--vlastni-okno" in args
+    # Po přihlášení k počítači (hub/widget.py): jen widget na ploše, bez hlavního okna.
+    jen_widget = "--widget" in args
+    if jen_widget and (not core.CONFIG.get("widget") or not core.TEST_MODE and not pozadi.zamek()):
+        return 0                 # vypnutý, nebo Aladin už běží a widget má
     # Skutečný restart (hub/restart.py) — ne appka (desktop/), která hub pustila
     # jen proto, že ten běžící nestihl odpovědět.
     po_restartu = os.environ.pop("HUB_RESTART", "") == "1"
@@ -497,6 +502,9 @@ def main():
             core.log(f"vzhled: spouštěč nejde srovnat ({exc})", "warn")
         pozadi.ikonka_url(url)          # ikonka v liště jen u appky s oknem
     pozadi.sync()
+    if "--no-browser" not in args:
+        from hub import widget
+        widget.start(url)
     if "--no-browser" not in args and not core.TEST_MODE:
         # Samostatná appka: stáhnout/aktualizovat na pozadí, okno na to nečeká.
         threading.Thread(target=_appka_na_pozadi, args=(url,), daemon=True).start()
@@ -514,6 +522,9 @@ def main():
             # dokud se k němu nějaká stránka připojuje — pak se zavře jako dřív.
             print(url, flush=True)
             wait_for_page(None)
+            return 0
+        if jen_widget:
+            wait_for_page(None, startup=180)
             return 0
         if "--no-browser" in args:
             print(url, flush=True)

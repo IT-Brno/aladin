@@ -884,6 +884,21 @@ Zákaz hlídá aplikace před každým nástrojem, i u pomocných agentů a v re
 udělat nemůžou. Odpovědi vidí každý, komu je chat sdílený. S povolenými **příkazy** se dá na počítači dostat ke
 všemu, proto jsou zvlášť. Chaty sdílené před verzí 2.203.0 zůstávají na *Všechno jako já*.
 
+### Widget na ploše
+Nastavení → Počítač → **Widget na ploše** (Windows, Mac i Linux): malé okénko s polem
+pro nový chat a s posledními chaty ve stejných barvách jako v hlavním okně. Napíšeš
+zprávu, Enter ji pošle do nového chatu; klik na chat ho otevře v Aladinovi. Okénko jde
+přetáhnout, zvětšit a špendlíkem připnout nad ostatní okna, polohu si pamatuje.
+Ukáže se i po zapnutí počítače. Dokud je na ploše, Aladin běží na pozadí
+(`hub/widget.py`).
+
+### Okamžité povely
+Pole na úvodu a widget udělají krátké povely hned, bez chatu a bez limitu: „ztlum“, „hlasitost na 40“,
+„otevři Spotify“, „zamkni počítač“, „kolik mám baterky“, „počasí v Brně“, „minutka na 10 minut“,
+„připomeň mi za 20 minut pečení“. Povel je jen celá věta, která přesně sedí; všechno ostatní jde Claudovi
+jako dřív a z karty s výsledkem jde povel poslat Claudovi tlačítkem *Poslat Aladinovi*. Připomínky zazní,
+jen když Aladin běží. Vypínač: Nastavení → Počítač → **Okamžité povely** (`hub/povely.py`, `hub/pripominky.py`).
+
 ### Rozložení okna
 
 Pravý panel → **Rozložení** nebo *Nastavení → Vzhled → Upravit rozložení*. Bloky pravého panelu

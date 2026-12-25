@@ -20,7 +20,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, Menu, shell, session, dialog, nativeTheme, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, session, dialog, nativeTheme, ipcMain, screen } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -32,6 +32,13 @@ const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const RELEASES = 'https://github.com/IT-Brno/aladin/releases/latest';
 const HUB_URL = /^http:\/\/127\.0\.0\.1:\d+(\/|$)/;
+
+/* Widget na ploše (hub/widget.py): okno bez rámečku na stránce /widget. Hlavní
+   okna se od něj musí odlišit — klik na ikonku Aladina nesmí „ukázat“ widget. */
+const hlavniOkna = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && !w.__widget);
+const oknoWidgetu = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.__widget) || null;
+const naWidget = (url) => { const u = new URL(url); u.pathname = '/widget'; return u.href; };
+const zWidgetu = (url) => { const u = new URL(url); if (u.pathname === '/widget') u.pathname = '/'; return u.href; };
 
 const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
@@ -228,7 +235,7 @@ function zajistiHub() {
     // Adresa, na které okna právě jsou: po aktualizaci hub přejde na nový port
     // a okna se přepnou sama (okno-jdi) — nové okno musí jít tam, ne na starý.
     const okna = BrowserWindow.getAllWindows().map((w) => w.webContents.getURL())
-      .filter((u) => HUB_URL.test(u));
+      .filter((u) => HUB_URL.test(u)).map(zWidgetu);
     for (const u of [...okna, hubUrl].filter(Boolean)) {
       if (await dotaz(u)) return (hubUrl = u);
     }
@@ -266,7 +273,8 @@ function boundsFile() { return path.join(app.getPath('userData'), 'okno.json'); 
 
 function noveOkno(url) {
   const saved = readJson(boundsFile()) || {};
-  const focus = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows().slice(-1)[0];
+  const okna = hlavniOkna();
+  const focus = okna.find((w) => w.isFocused()) || okna[okna.length - 1];
   const opts = { width: saved.width || 1400, height: saved.height || 900 };
   if (focus) {                       // další okno kousek vedle (jako VS Code)
     const b = focus.getBounds();
@@ -336,6 +344,67 @@ function noveOkno(url) {
   return win;
 }
 
+/* Widget: malé okno na ploše, bez rámečku a bez položky v liště. Pod ostatními okny
+   ho nedrží žádný systém stejně, takže je to obyčejné okno na všech plochách; kdo ho
+   chce mít pořád na očích, připne ho špendlíkem nad ostatní. */
+function widgetFile() { return path.join(app.getPath('userData'), 'widget.json'); }
+
+async function otevriWidget(primo = '') {
+  let url;
+  try { url = primo && (await pockejNa(primo)) ? (hubUrl = primo) : await zajistiHub(); } catch (_) {
+    if (BrowserWindow.getAllWindows().length === 0) app.quit();
+    return null;
+  }
+  const uz = oknoWidgetu();
+  if (uz) {
+    if (klic(uz.webContents.getURL()) !== klic(url)) uz.loadURL(naWidget(url));
+    uz.showInactive();
+    return uz;
+  }
+  const saved = readJson(widgetFile()) || {};
+  const plocha = screen.getPrimaryDisplay().workArea;
+  const b = { width: saved.width || 360, height: saved.height || Math.min(560, plocha.height - 48) };
+  b.x = Number.isInteger(saved.x) ? saved.x : plocha.x + plocha.width - b.width - 24;
+  b.y = Number.isInteger(saved.y) ? saved.y : plocha.y + 24;
+  // Odpojený monitor: okno se nesmí otevřít mimo obrazovku.
+  const a = screen.getDisplayMatching(b).workArea;
+  b.x = Math.max(a.x, Math.min(b.x, a.x + a.width - b.width));
+  b.y = Math.max(a.y, Math.min(b.y, a.y + a.height - b.height));
+  const icon = ikonaAppky();
+  const win = new BrowserWindow({
+    ...b, minWidth: 280, minHeight: 220, title: 'Aladin – widget', show: false,
+    frame: false, skipTaskbar: true, maximizable: false, minimizable: false, fullscreenable: false,
+    // Rohy zaoblí Windows i Mac samy, na Linuxu je kreslí stránka.
+    transparent: process.platform === 'linux', hasShadow: true,
+    ...(process.platform === 'linux' ? {} : { backgroundColor: nativeTheme.shouldUseDarkColors ? '#161b22' : '#f6f8fa' }),
+    alwaysOnTop: !!saved.pripnuto,
+    ...(icon ? { icon } : {}),
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+      preload: path.join(__dirname, 'preload.cjs') },
+  });
+  win.__widget = true;
+  if (!IS_MAC) win.removeMenu();
+  try { win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true }); } catch (_) { /* Windows nezná */ }
+  win.webContents.setWindowOpenHandler(({ url: u }) => { ven(u); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, u) => { if (!HUB_URL.test(u)) { e.preventDefault(); ven(u); } });
+  win.webContents.on('render-process-gone', () => { try { win.reload(); } catch (_) { /* okno už není */ } });
+  let t = null;
+  const uloz = () => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      if (win.isDestroyed()) return;
+      try { fs.writeFileSync(widgetFile(), JSON.stringify({ ...win.getBounds(), pripnuto: win.isAlwaysOnTop() })); } catch (_) { /* nevadí */ }
+    }, 400);
+  };
+  win.on('resize', uloz);
+  win.on('move', uloz);
+  win.on('always-on-top-changed', uloz);
+  // Po přihlášení nebo zapnutí se jen ukáže, psaní v jiném okně nepřeruší.
+  win.once('ready-to-show', () => win.showInactive());
+  win.loadURL(naWidget(url));
+  return win;
+}
+
 async function otevriOkno(primo = '') {
   try {
     if (primo && (await pockejNa(primo))) return noveOkno((hubUrl = primo));
@@ -361,7 +430,7 @@ const port = (u) => (String(u).match(/^http:\/\/127\.0\.0\.1:(\d+)/) || [])[1];
 // restartu bývá adresa stejná a okno se připojí samo. Přepnout je potřeba,
 // jen když se liší port nebo token — samotný port nestačí.
 const klic = (u) => {
-  const m = String(u).match(/^http:\/\/127\.0\.0\.1:(\d+)\/?\?(?:[^#]*&)?t=([^&#]+)/);
+  const m = String(u).match(/^http:\/\/127\.0\.0\.1:(\d+)\/?(?:widget)?\?(?:[^#]*&)?t=([^&#]+)/);
   return m ? m[1] + '|' + m[2] : String(port(u) || '');
 };
 function hlidej() {
@@ -378,7 +447,7 @@ function hlidej() {
           hubUrl = nova;
           // Přechod na novou instanci není odchod (jako okno-jdi v hubu).
           await win.webContents.executeJavaScript('window.HUB_LEAVING = true').catch(() => {});
-          win.loadURL(nova);
+          win.loadURL(win.__widget ? naWidget(nova) : nova);
         }
       }
     } finally { bezi = false; }
@@ -471,6 +540,12 @@ function mostMenu() {
     win.show();
     win.focus();
   });
+  ipcMain.handle('appka:widget-pripnout', (e, ano) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!zDuveryhodne(e) || !win || !win.__widget) return false;
+    if (typeof ano === 'boolean') win.setAlwaysOnTop(ano, 'floating');
+    return win.isAlwaysOnTop();
+  });
   ipcMain.on('appka:menu-v-liste', (e, ano) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || IS_MAC) return;
@@ -537,10 +612,11 @@ if (!app.requestSingleInstanceLock()) {
      ukazuje hub, který už neodpovídá (restart), přejde na adresu z příkazu. */
   app.on('second-instance', async (_e, argv) => {
     const url = adresaZArgv(argv);
-    const okna = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+    if (argv.includes('--widget')) { otevriWidget(url); return; }
+    const okna = hlavniOkna();
     const ukaz = (win) => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); };
     if (!okna.length || argv.includes('--nove-okno')) { otevriOkno(url); return; }
-    if (!url) { ukaz(BrowserWindow.getFocusedWindow() || okna[okna.length - 1]); return; }
+    if (!url) { ukaz(okna.find((w) => w.isFocused()) || okna[okna.length - 1]); return; }
     // Okno už ukazuje tenhle hub (port i token jsou od 2.120 stálé) → jen ukázat.
     const tenhle = okna.find((w) => klic(w.webContents.getURL()) === klic(url));
     if (tenhle) { ukaz(tenhle); return; }
@@ -575,16 +651,18 @@ if (!app.requestSingleInstanceLock()) {
         oken: () => BrowserWindow.getAllWindows().length,
         noveOkno: () => otevriOkno().then(() => BrowserWindow.getAllWindows().length),
         url: () => hubUrl,
+        widget: () => { const w = oknoWidgetu(); return w ? { url: w.webContents.getURL(), ...w.getBounds(), nahore: w.isAlwaysOnTop() } : null; },
         ven: () => externalOpened.slice(),
         hubPid: () => (hubProc ? hubProc.pid : 0),
         hubSam: () => hubSam,
         hlasky: () => hlasky.slice(),
       };
     }
-    await otevriOkno(adresaZArgv(process.argv));
+    if (process.argv.includes('--widget')) await otevriWidget(adresaZArgv(process.argv));
+    else await otevriOkno(adresaZArgv(process.argv));
   });
 
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) otevriOkno(); });
+  app.on('activate', () => { if (hlavniOkna().length === 0) otevriOkno(); });
   // Zavřené poslední okno = appka končí (jako dosud okno hubu). Hub se sám
   // ukončí, jakmile se mu 10 s nepřipojí žádná stránka.
   app.on('window-all-closed', () => app.quit());

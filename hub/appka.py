@@ -208,9 +208,9 @@ def zajisti():
         return "aktualizovana" if mela else "nova"
 
 
-def spust(url):
+def spust(url, *prepinace):
     """Otevře okno appky k hubu na `url`. Vrací proces appky."""
-    argv = [spustitelny(), f"--hub-url={url}"]
+    argv = [spustitelny(), f"--hub-url={url}", *prepinace]
     # Appka si nese vlastní knihovny. Prostředí hubu z AppImage (APPIMAGE, …)
     # nebo cizí knihovny by ji zmátly; ELECTRON_RUN_AS_NODE by z ní udělal Node
     # bez okna.

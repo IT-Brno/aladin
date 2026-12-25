@@ -106,6 +106,9 @@ DEFAULTS = {
     "baterie_varovat": 20,    # % — oznámení
     "baterie_zastavit": 10,   # % — uložit práci a přestat
     "tray": True,             # ikonka v oznamovací oblasti panelu (hub/tray.py)
+    "povely": True,           # okamžité povely bez Clauda: „ztlum“, „otevři Spotify“ (hub/povely.py)
+    "povely_mesto": "",       # poslední město z dotazu na počasí
+    "widget": False,          # widget na ploše: nový chat a seznam chatů (hub/widget.py)
     "maskot": False,          # Aladin na ploše — džin ukazuje, co Claude dělá (hub/maskot.py)
     # Vývojářský režim: nasazování a práce s GitHubem. Vypnuto znamená, že se
     # hub o nic z toho nepokouší — ani se nenabízí, ani nic neinstaluje.
@@ -731,7 +734,7 @@ LIGHT = {
     "PINK": "#b8255a",
     "BG_CARD": "#ffffff", "FG": "#24292f", "FG_BRIGHT": "#1f2328",
     "DIM": "#656d76", "GREEN": "#1a7f37", "RED": "#cf222e",
-    "CARD_HOVER": "#eef1f4", "BORDER": "#d0d7de", "SECTION": "#8c959f",
+    "CARD_HOVER": "#eef1f4", "BORDER": "#d0d7de", "SECTION": "#6a737d",
     "CLOUD": "#0969da", "FIRMA": "#8250df",
     "CHART": "#bc5c1c", "CHART_CLOUD": "#0969da",
     # 16-colour terminal palette (GitHub Light)

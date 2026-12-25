@@ -115,6 +115,7 @@
     ['Google, GitHub a další služby', 'rozsireni', 'mcp účet gmail kalendář disk napojit skilly pluginy market'],
     ['Nechat běžet na pozadí', 'pocitac', 'zavřít okno', 'pc'],
     ['Ikonka v liště', 'pocitac', 'tray', 'pc'],
+    ['Widget na ploše', 'pocitac', 'okénko plocha rychlý nový chat', 'pc'],
     ['Aladin na ploše', 'pocitac', 'maskot džin', 'pc'],
     ['Nenechat počítač usnout', 'pocitac', 'spánek víko neuspávat', 'pc'],
     ['Hlídat baterii', 'pocitac', 'baterie nabíječka slabá', 'pc'],
@@ -1393,6 +1394,8 @@
     box.appendChild(skupina('Běh aplikace', [
       volba('na_pozadi', 'Nechat běžet na pozadí', 'Po zavření okna chaty pracují dál.'),
       volba('tray', 'Ikonka v liště', 'Je vidět, že Aladin běží. Klik otevře okno.'),
+      volba('widget', 'Widget na ploše', 'Nový chat a poslední chaty v okénku na ploše. Ukáže se i po zapnutí počítače, Aladin pak běží na pozadí.'),
+      volba('povely', 'Okamžité povely', '„Ztlum“, „otevři Spotify“, „minutka na 10 minut“ na úvodu a ve widgetu udělá Aladin hned a bez limitu.'),
       volba('maskot', 'Aladin na ploše', 'Malý džin ukazuje, na čem Claude pracuje. Zatím jen Linux.'),
       radek('Ukončit Aladina', 'Zavře i to, co běží na pozadí.', konec),
     ]));

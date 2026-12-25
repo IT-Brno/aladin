@@ -29,6 +29,10 @@ v Chromu — na téže instanci, taby i rozdělaná práce Clauda běží dál.
   `preload.cjs`) a nativní lišta je schovaná (Alt ji ukáže, zkratky platí
   dál). Nativní menu Electronu má na Linuxu a Windows rozbalené položky
   velké jako pro prst a zvenku se to nastavit nedá. Na Macu je menu v systému.
+- **Widget na ploše** (`--widget`, od 1.3.0): malé okno bez rámečku a bez položky
+  v liště na stránce `/widget` hubu (`hub/widget.py`, `hub/static/widget.*`). Zapíná
+  se v Nastavení → Počítač. Polohu a velikost drží `widget.json` v datech appky,
+  špendlík ho nechá nad ostatními okny. Hub s ním běží i bez hlavního okna.
 - **Spuštěná hubem** (`--hub-url=<adresa>`) se appka jen připojí k hubu, který
   ji pustil, a nic sama nespouští.
 - Appka najde **nainstalovaný hub** (`~/.claude/claude-hub.py`, Python z

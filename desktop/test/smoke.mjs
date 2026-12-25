@@ -1,6 +1,7 @@
 /* Zkouška appky na tomhle systému:
  *   1. naběhne hub, otevře se okno; Nové okno = druhé okno téhož hubu, sdílené
  *      taby; odkazy jdou ven; zavření oken ukončí i hub,
+ *  1b. widget na ploše: vlastní okno, hub s ním žije dál, hlavní okno se otevře zvlášť,
  *   2. hub už běží → appka se jen připojí; 2b. hub appku pustí s --hub-url,
  *   3. starší hub bez --vlastni-okno → appka ho spustí s --no-browser a sama zavře,
  *   4. aktualizace hubu za běhu → okna přejdou na novou instanci (i když
@@ -280,6 +281,39 @@ if (!process.env.HUB_DESKTOP_EXE) {
     await konec(null, claude);
     fs.rmSync(ud, { recursive: true, force: true });
   }
+}
+
+/* ── 1b. widget na ploše ───────────────────────────────────────────────── */
+{
+  const claude = tmpClaude();
+  let app = null;
+  try {
+    console.log('\n── 1b. widget na ploše ──');
+    app = await spust(claude, { HUB_ARGS: '--test' });
+    const okno = await app.firstWindow({ timeout: 90000 });
+    await nacteno(okno);
+    const ceka = app.waitForEvent('window', { timeout: 30000 });
+    // Hub ho pouští druhým spuštěním appky s --widget (hub/widget.py).
+    await app.evaluate(({ app: a }) => { a.emit('second-instance', {}, ['aladin', '--widget']); });
+    const widget = await ceka;
+    await widget.waitForSelector('#text');
+    const w = await app.evaluate(() => global.hubDesktop.widget());
+    ok('widget je vlastní okno na /widget', !!w && /\/widget\?t=/.test(w.url), w && `${w.width}×${w.height}`);
+    await app.evaluate(({ app: a }) => { a.emit('second-instance', {}, ['aladin', '--widget']); });
+    await pauza(1500);
+    ok('druhé zapnutí nezaloží druhý', (await app.evaluate(() => global.hubDesktop.oken())) === 2);
+    await okno.evaluate(() => { window.HUB_LEAVING = true; });
+    await okno.close();
+    await pauza(13000);                                // hub bez stránky končí po 10 s
+    ok('bez hlavního okna hub díky widgetu běží', await widget.evaluate(() => api('state').then(() => true, () => false)));
+    const nove = app.waitForEvent('window', { timeout: 30000 });
+    await app.evaluate(({ app: a }) => { a.emit('second-instance', {}, ['aladin']); });
+    ok('spuštění Aladina otevře hlavní okno, ne widget', !/\/widget/.test((await nove).url()));
+    await widget.click('#zavrit').catch(() => {});
+    await pauza(1500);
+    ok('křížek widget schová', (await app.evaluate(() => global.hubDesktop.widget())) === null);
+  } catch (e) { ok('widget na ploše', false, String(e.message).slice(0, 200)); vypisLog(claude); }
+  await konec(app, claude);
 }
 
 /* ── 2. hub už běží ────────────────────────────────────────────────────── */

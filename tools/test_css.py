@@ -42,6 +42,12 @@ def main():
             for line, co in neuzavrene(fh.read()):
                 spatne += 1
                 print(f"{os.path.relpath(path, ROOT)}:{line}: neuzavřený blok {co}")
+    # Styly světlého režimu čekají na <html data-theme>; bez něj zůstaly tmavé (do 2.203.0).
+    for js in ("hub.js", "widget.js"):
+        with open(os.path.join(ROOT, "hub", "static", js), encoding="utf-8") as fh:
+            if "documentElement.dataset.theme = " not in fh.read():
+                spatne += 1
+                print(f"hub/static/{js}: nenastavuje data-theme")
     print("OK" if not spatne else f"CHYBA: {spatne}")
     return 1 if spatne else 0
 

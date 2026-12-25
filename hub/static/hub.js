@@ -264,6 +264,8 @@ function applyTheme() {
   // Rozbalené <select>, posuvníky a další ovládací prvky kreslí prohlížeč sám —
   // bez tohohle zůstaly v tmavém režimu světlé.
   document.documentElement.style.colorScheme = DARK ? 'dark' : 'light';
+  // Styly světlého režimu (hub.css i motivy) se řídí touhle značkou.
+  document.documentElement.dataset.theme = DARK ? 'dark' : 'light';
   // Okno appky na Linuxu (WebKitGTK) kreslí rozbalený seznam jako GTK nabídku;
   // ta se řídí GTK motivem, tak se mu řekne, který je (hub/window.py).
   try {
@@ -1745,7 +1747,10 @@ function otevriChatZAdresy() {
   otevriChatZAdresy.hotovo = true;
   p.delete('chat');
   history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : ''));
-  const c = CHATS.find((x) => x.id === chci || (x.predci || []).includes(chci));
+  otevriChatPodleId(chci);
+}
+function otevriChatPodleId(id) {
+  const c = CHATS.find((x) => x.id === id || (x.predci || []).includes(id));
   if (c) openChat(c);
   else toast('Ten chat tu není — možná je v jiném prostoru.');
 }
@@ -1905,45 +1910,6 @@ window.prihlasitZnovu = prihlasitZnovu;
 setInterval(() => { if (!document.hidden) hlidejPrihlaseni(); }, 5 * 60 * 1000);
 setTimeout(hlidejPrihlaseni, 4000);
 
-/* Místní chaty doplněné o chaty ze serveru (jen na počítači). */
-function slucZrcadlo(chats) {
-  // Chaty ze serveru se ukazují vždycky, když je počítač přihlášený — i s volbou
-  // „Počítač“ a s vypnutou kopií (Adam Uher a Jura, 6. 11. 2026: „osobní chaty na
-  // serveru chci vidět i lokálně, modře“). Volba místa mění jen, kam se ukládají nové.
-  if (onServer() || !ZRCADLO || !(ZRCADLO.zapnuto || ZRCADLO.pripojeno)) return chats;
-  const drziServer = new Set(ZRCADLO.server || []);
-  const out = chats.map((c) => (drziServer.has(c.id) ? {...c, server: true} : c));
-  const mistni = new Map(out.map((c) => [c.id, c]));
-  const skryt = new Set();
-  for (const s of ZRCADLO.chaty || []) {
-    const m = mistni.get(s.id);
-    if (m) {
-      // Druh chatu podle serveru: sdílený tam / firemní tam (barva v seznamu).
-      if (s.sdileny) m.sdileny = true;
-      if (s.firma && !m.firma) m.firma = s.firma;
-      if (s.prohlizec) m.prohlizec = true;
-      if (s.volani && !m.volani) m.volani = s.volani;
-      // Kopie našeho chatu, nebo náš chat, ve kterém server pokračoval.
-      if (s.drzi === 'server' && (drziServer.has(s.id) || s.updated > m.updated + 5)) {
-        Object.assign(m, {server: true, title: s.title, posledni: s.posledni,
-                          posledni_kdo: s.posledni_kdo, updated: Math.max(m.updated, s.updated)});
-      }
-      continue;
-    }
-    if (s.drzi === 'pc') continue;          // kopie z jiného počítače
-    // Server v našem chatu pokračoval pod novým číslem: místní starší kopie pryč.
-    for (const p of s.parents || []) {
-      const st = mistni.get(p);
-      if (st && st.updated <= s.updated) skryt.add(p);
-    }
-    out.push({id: s.id, title: s.title, prompt: s.prompt, posledni: s.posledni,
-              posledni_kdo: s.posledni_kdo, updated: s.updated, cwd: '', project: '',
-              exists: true, server: true, firma: s.firma || '', sdileny: !!s.sdileny,
-              prohlizec: !!s.prohlizec, ...(s.volani ? {volani: s.volani} : {})});
-  }
-  return out.filter((c) => !skryt.has(c.id));
-}
-
 /* Značka v seznamu: kde chat běží, když ne tady. */
 function zrcadloZnak(c) {
   if (onServer()) {
@@ -1994,55 +1960,6 @@ async function prevzitZPocitace(c) {
   resumeChat(CHATS.find((x) => x.id === c.id) || c, '', true);
 }
 
-/* ── Řádek chatu jako ve WhatsAppu ────────────────────────────────────────
-   Kulatá ikonka v barvě druhu chatu (osobní modrá, firemní fialová, sdílený
-   zelená), název a čas poslední zprávy, pod tím začátek poslední odpovědi.
-   Stejný řádek mají i chaty, které mi někdo sdílí (renderRelace). */
-const DRUH_IKONA = {osobni: 'i-user', server: 'i-user', firma: 'i-firma', sdileny: 'i-users', terminal: 'i-terminal',
-  prohlizec: 'i-globe', volani: 'i-phone'};
-
-function druhChatu(c) {
-  // Sdílený chat je zelený vždycky — i když vznikl jako firemní a sdílel se až potom
-  // (Jura, 6. 11. 2026). Dřív zůstal fialový a sdílení nebylo na první pohled vidět.
-  if (mojeRelace(c)) return 'sdileny';
-  if (!onServer() && c.sdileny) return 'sdileny';     // na počítači: sdílený na serveru
-  // Chat z rozšíření Aladin v prohlížeči (hub/rozsireni.py) — žlutý, filtr „Prohlížeč“.
-  if (c.prohlizec) return 'prohlizec';
-  // Hovor z Křemílka (hub/telefon.py) — oranžový s telefonem, filtr „Hovory“.
-  if (c.volani) return 'volani';
-  // Místo chatu (hub/misto.py): chat z počítače s místem na serveru je modrý / fialový.
-  if (!onServer() && c.misto && c.misto.kde === 'server') return c.misto.firma ? 'firma' : 'server';
-  if (prostorCesty(c.cwd) || (!onServer() && c.firma)) return 'firma';
-  // Na počítači: osobní chat ze serveru modře, chat z tohohle počítače oranžově.
-  if (!onServer() && c.server) return 'server';
-  return 'osobni';
-}
-
-/* Čas jako v seznamu chatů ve WhatsAppu: dnes hodiny, včera „Včera“, tento
-   týden den, starší datum. */
-// Formátovače jednou: toLocale…String s volbami si pokaždé staví nový
-// Intl.DateTimeFormat — u seznamu se stovkami chatů to bylo znát.
-const CHAT_FMT = {
-  hm: new Intl.DateTimeFormat('cs-CZ', {hour: '2-digit', minute: '2-digit'}),
-  den: new Intl.DateTimeFormat('cs-CZ', {weekday: 'long'}),
-  dmr: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric', year: '2-digit'}),
-  dm: new Intl.DateTimeFormat('cs-CZ', {day: 'numeric', month: 'numeric'}),
-};
-function chatCas(t) {
-  if (!t) return '';
-  const now = new Date();
-  const dnes = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-  const d = new Date(t * 1000);
-  if (t >= dnes) return CHAT_FMT.hm.format(d);
-  if (t >= dnes - 86400) return 'Včera';
-  if (t >= dnes - 6 * 86400) {
-    const den = CHAT_FMT.den.format(d);
-    return den.charAt(0).toUpperCase() + den.slice(1);
-  }
-  const loni = d.getFullYear() !== now.getFullYear();
-  return (loni ? CHAT_FMT.dmr : CHAT_FMT.dm).format(d);
-}
-
 /* Co se v chatu děje teď: Claude pracuje / čeká na tebe — místo náhledu. */
 function chatStav(c) {
   const t = TABS.find((x) => tabPatriChatu(x, c));
@@ -2065,45 +1982,11 @@ function pozadiText(t) {
 }
 
 /* Chat, který sdílím já: komu (štítek „s Tomáš Peška, …"). */
-/* Moje sdílení tohoto chatu — i když konverzace mezitím pokračovala pod novým
-   id (obnovení): sdílení zná id z doby, kdy vzniklo (`predci`, hub/chats.py). */
-function mojeRelace(c) {
-  const predci = c.predci || [];
-  return (RELACE.moje || []).find((x) => x.chat === c.id || predci.includes(x.chat)) || null;
-}
-
 function komuSdilim(c) {
   const r = mojeRelace(c);
   if (!r) return '';
   const lide = [...(r.clenove || []).map((m) => m.name || m.email), ...(r.skupiny || []).map((g) => g.nazev)];
   return lide.join(', ');
-}
-
-function chatNahled(c) {
-  const text = c.posledni || (c.prompt && c.prompt !== c.title ? c.prompt : '') || '';
-  return (c.posledni_kdo === 'ty' && text ? 'Ty: ' : '') + text;
-}
-
-function chatRadek({druh, titulek, cas, nahled, stav, bezHvezdy, stitek}) {
-  const item = document.createElement('button');
-  item.type = 'button';
-  item.className = 'chat-item chat-wa druh-' + druh;
-  item.innerHTML =
-    '<span class="chat-av"><svg class="ico"><use href="#' + (DRUH_IKONA[druh] || 'i-user') + '"/></svg></span>' +
-    '<span class="chat-body">' +
-      '<span class="chat-r1"><span class="chat-title"></span><span class="chat-cas"></span></span>' +
-      '<span class="chat-r2">' + (stitek ? '<span class="chat-stitek"></span>' : '') + '<span class="chat-nahled"></span>' +
-        (bezHvezdy ? '' : '<span class="chat-pin" role="button"><svg class="ico"><use href="#i-star"/></svg></span>') +
-      '</span>' +
-    '</span>';
-  item.querySelector('.chat-title').textContent = titulek;
-  item.querySelector('.chat-cas').textContent = chatCas(cas);
-  const stEl = item.querySelector('.chat-stitek');
-  if (stEl) { stEl.textContent = stitek; stEl.title = stitek; }
-  const n = item.querySelector('.chat-nahled');
-  n.textContent = stav || nahled || '';
-  n.classList.toggle('stav', !!stav);
-  return item;
 }
 
 /* Okno se nikdy nesmí posunout do strany (fokus nebo scrollIntoView v širokém terminálu to umí): panel vlevo by zmizel. */
@@ -4745,11 +4628,38 @@ function welcomeBar() {
   welcomeSyncBar();
 }
 
-function welcomeSend() {
+/* „Ztlum“, „minutka na 10 minut“… (povely.js): udělá se hned, bez chatu. Karta řekne
+   výsledek a nabídne poslat to přece jen Claudovi. false = není to povel. */
+async function welcomePovel(input, text) {
+  input.readOnly = true;
+  let r = null;
+  try { r = await HubPovely.zkus(api, text); } finally { input.readOnly = false; }
+  if (!r) return false;
+  input.value = '';
+  input.dispatchEvent(new Event('input'));
+  const card = prenosKarta({titulek: r.zprava, ikona: 'i-check', tlacitka: [
+    {label: 'Poslat Aladinovi', run: () => { input.value = text; welcomeSend(true); }}]});
+  setTimeout(() => card.remove(), 9000);
+  return true;
+}
+
+/* Připomínka nebo minutka zazněla (hub/pripominky.py). Karta zůstane, dokud ji člověk nezavře. */
+function pripominkaKarta(m) {
+  if (STATE.guest) return;
+  HubPovely.cinkni();
+  HubPovely.oznam(m);
+  prenosKarta({titulek: m.titulek, text: m.text, ikona: 'i-clock', tlacitka: [
+    {label: 'Hotovo', primary: true, run() {}},
+    {label: 'Za 10 minut', run: () => api('pripominky', {akce: 'odloz', text: m.puvodni || ''}).catch((e) => toast(e.message))}]});
+}
+
+async function welcomeSend(bezPovelu) {
   const input = $('welcome-prompt-input');
   const text = String(input.value || '').trim();
   const prilohy = WELCOME.atts.slice();
-  if (!text && !prilohy.length) return;
+  if ((!text && !prilohy.length) || input.readOnly) return;
+  if (bezPovelu !== true && !prilohy.length && !onServer() && !STATE.guest && (STATE.config || {}).povely !== false
+      && await welcomePovel(input, text)) return;
   // „@Agent zpráva“ (postavy.js): nový chat rovnou s tím agentem (ve firmě chat firmy, novyChatSAgentem).
   const zm = window.HubPostavy && HubPostavy.najdiZminku(text);
   if (zm) {
@@ -6884,6 +6794,12 @@ function handle(msg) {
     setTimeout(() => { location.replace(msg.url); }, 150);
     return;
   }
+  if (msg.t === 'widget-ukaz') {
+    // Klik ve widgetu na ploše (hub/widget.py): okno dopředu a otevřít ten chat.
+    if (window.hubApp && hubApp.ukaz) hubApp.ukaz(); else window.focus();
+    if (msg.chat) loadChats().then(() => otevriChatPodleId(msg.chat));
+    return;
+  }
   if (msg.t === 'okno-zavri') { setTimeout(() => { try { window.close(); } catch (_) { /* nic */ } }, 1200); return; }
   /* Hub si stáhl samostatnou appku a otevřel v ní okno na téže instanci
      (hub/appka.py) — tohle okno v prohlížeči už není potřeba. Okno appky
@@ -6985,6 +6901,8 @@ function handle(msg) {
       : 'Prostor je skoro na stropu paměti (' + msg.pouzito + ' z ' + msg.strop + ' MB). Zavři nepotřebné taby a testy.');
   } else if (msg.t === 'baterie') {
     baterieKarta(msg);
+  } else if (msg.t === 'pripominka') {
+    pripominkaKarta(msg);
   } else if (msg.t === 'tab-opened') {
     // Plán agenta (hub/naplanovane.py) i tab z jiného okna: chat patří agentovi.
     if (msg.postava && msg.chat && window.HubPostavy) { HubPostavy.znamyChat(msg.chat, msg.postava); renderChatsSoon(); }
