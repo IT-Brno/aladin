@@ -15,6 +15,9 @@ volá přes bránu tyhle nástroje v prostoru majitele:
                       [POTVRZENO] — tu Křemílek přidá, až když je volající
                       nahlas potvrdil (prepis-appka/server/main.py).
 
+  telefon_nastroje, telefon_nastroj   rychlé čtení z napojení bez Clauda
+                      (hub/telefon_nastroje.py)
+
 Co je hovor a k jakému chatu patří: ~/.claude/hub-volani.json
   {"hovory": {id z Křemílka: {chat, titulek, kdy, druh, zalozeno}},
    "zive": {klíč hovoru: {chat, kdy}}}
@@ -34,6 +37,7 @@ MAX_PREPIS = 60000          # znaků přepisu v jednom chatu
 MAX_HOVORU = 2000           # kolik hovorů si soubor pamatuje
 CEKEJ = "[ČEKAT]"       # telefon_zeptej s tímhle textem jen čeká na odpověď na poslední zprávu
 ODPOVED_CEKAT_S = 50        # telefon_zeptej: déle volající čekat nevydrží
+RYCHLY_MODEL = "sonnet"     # telefon_zeptej s `rychle`: otázka, na jejíž odpověď volající čeká na lince
 ZIVY_HOVOR_S = 6 * 3600     # klíč hovoru → chat jen po dobu hovoru (a chvíli po něm)
 _ID = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 _lock = threading.RLock()
@@ -367,13 +371,17 @@ def zeptej(a):
         elif not s:
             # První otázka hovoru: nový chat s Claudem v domově prostoru.
             zakazane = _zakazana_napojeni(a.get("bez_napojeni"))
+            # Otázka z hovoru jde rychlému modelu, předaný úkol tomu, který má prostor nastavený.
+            rychle = a.get("rychle") is True
+            navic = ["--effort=low"] if rychle else []
+            if zakazane:
+                # Zákaz jako pravidla oprávnění (mcp__<název> = všechny nástroje napojení);
+                # tvar --x=hodnota přežije i restart Clauda v agent-wrapper.sh.
+                navic.append("--settings=" + json.dumps({"permissions": {"deny": [
+                    "mcp__" + n for n in zakazane]}}, separators=(",", ":")))
             s = server.HUB.open("project", core.HOME, "Hovor s Aladinem", 120, 32, agent="claude",
-                                prompt=UVOD_TELEFON + "\n\n" + text,
-                                # Zákaz jako pravidla oprávnění (mcp__<název> = všechny nástroje napojení);
-                                # tvar --x=hodnota přežije i restart Clauda v agent-wrapper.sh.
-                                navic=["--settings=" + json.dumps({"permissions": {"deny": [
-                                    "mcp__" + n for n in zakazane]}}, separators=(",", ":"))]
-                                if zakazane else None)
+                                model=RYCHLY_MODEL if rychle else "",
+                                prompt=UVOD_TELEFON + "\n\n" + text, navic=navic or None)
             chat = getattr(s, "chat_id", "") or ""
             if not chat:
                 raise Chyba("Chat se nepodařilo založit.")
@@ -405,3 +413,16 @@ def zeptej(a):
             return {"chat": chat, "hotovo": True, "odpoved": odpoved[:3000]}
     return {"chat": chat, "hotovo": False,
             "odpoved": (_posledni_odpoved(cesta, po) if cesta else "")[:3000]}
+
+
+def nastroje(a):
+    from . import telefon_nastroje
+    return telefon_nastroje.nastroje(a)
+
+
+def nastroj(a):
+    from . import telefon_nastroje
+    try:
+        return telefon_nastroje.nastroj(a)
+    except telefon_nastroje.Chyba as exc:
+        raise Chyba(str(exc)) from None

@@ -518,6 +518,8 @@ TOOLS = {
     "telefon_hovor_stav": _telefon("hovor_stav"),
     "telefon_zeptej": _telefon("zeptej"),
     "telefon_napojeni": _telefon("napojeni"),
+    "telefon_nastroje": _telefon("nastroje"),
+    "telefon_nastroj": _telefon("nastroj"),
     "projekty": projekty,
     "konverzace": konverzace,
     "konverzace_cti": konverzace_cti,

@@ -371,11 +371,21 @@ TELEFON_TOOLS = [
     {"name": "telefon_zeptej", "title": "Aladin po telefonu",
      "description": "Zpráva Claudovi v prostoru z hovoru (8 + PIN) a jeho odpověď.",
      "inputSchema": _s(hovor={"type": "string", "_req": True}, text={"type": "string", "_req": True},
-                       cekat={"type": "number"},
+                       cekat={"type": "number"}, rychle={"type": "boolean"},
                        bez_napojeni={"type": "array", "items": {"type": "string"}})},
     {"name": "telefon_napojeni", "title": "Napojení pro telefon",
      "description": "Názvy MCP napojení v prostoru; Křemílek z nich vybírá, která Aladin po telefonu nesmí použít.",
      "inputSchema": _s(), "annotations": {"readOnlyHint": True}},
+    {"name": "telefon_nastroje", "title": "Rychlé nástroje pro telefon",
+     "description": "Nástroje napojení v prostoru, které jen čtou a jdou z hovoru zavolat rovnou, bez Clauda.",
+     "inputSchema": _s(bez_napojeni={"type": "array", "items": {"type": "string"}}),
+     "annotations": {"readOnlyHint": True}},
+    {"name": "telefon_nastroj", "title": "Zavolat rychlý nástroj",
+     "description": "Jedno volání nástroje z `telefon_nastroje` (jen čtení) a jeho výsledek jako text.",
+     "inputSchema": _s(napojeni={"type": "string", "_req": True}, nastroj={"type": "string", "_req": True},
+                       parametry={"type": "object"},
+                       bez_napojeni={"type": "array", "items": {"type": "string"}}),
+     "annotations": {"readOnlyHint": True}},
 ]
 TELEFON_NAMES = {t["name"] for t in TELEFON_TOOLS}
 
