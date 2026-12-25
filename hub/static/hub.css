@@ -671,6 +671,10 @@ body { display: flex; flex-direction: column; }
   padding: 7px 14px; border-radius: var(--radius);
   font: inherit; font-weight: 700; font-size: 12px; cursor: pointer;
 }
+/* Tlačítko bez varianty (.primary, .ghost…) nesmí dostat šedý vzhled prohlížeče.
+   :where má nulovou váhu: každé pravidlo s třídou ho přebije. */
+:where(.btn) { background: var(--card); border: 1px solid var(--border); color: var(--fg-bright); cursor: pointer; }
+:where(.btn:hover:not(:disabled)) { background: var(--card-hover); }
 .btn.ghost { background: none; border: 1px solid var(--border); color: var(--fg-bright); }
 .btn.ghost:hover { background: var(--card-hover); }
 .btn.primary { background: var(--accent); border: 1px solid var(--accent); color: var(--bg); }

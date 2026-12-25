@@ -30,7 +30,12 @@ from . import config
 MAX_TEXT = 40000            # kolik znaků z přílohy jde dál
 MAX_FFMPEG = 300            # s na vytažení zvuku
 SCRIBE = "https://api.elevenlabs.io/v1/speech-to-text"
-SCRIBE_MODEL = "scribe_v1"
+SCRIBE_MODEL = os.environ.get("HUB_GW_STT_MODEL", "scribe_v3")
+# Řeč se čeká česká: bez toho si Scribe krátké nebo zašuměné hlasovky plete s jinými jazyky.
+# Prázdná hodnota = ať jazyk pozná sám.
+SCRIBE_JAZYK = os.environ.get("HUB_GW_STT_LANG", "ces").strip()
+SLOVNIK_SOUBOR = "slovnik.txt"   # jména a firmy, jedno na řádek (nepovinné)
+SLOVNIK_MAX = 100
 SCRIBE_TIMEOUT = 600
 TEXTOVE = {"txt", "csv", "md", "json", "xml", "html", "htm", "log", "tsv", "yml", "yaml", "ini", "srt", "vtt", "rtf"}
 OBRAZKY = {"jpg", "jpeg", "png", "gif", "webp"}
@@ -145,11 +150,56 @@ def zvuk(data, pripona, tmp):
         return fh.read()
 
 
-def prepis_scribe(mp3, klic):
-    """Text z nahrávky přes ElevenLabs Scribe; jazyk pozná sám."""
+def slovnik(jmena=()):
+    """Slova, která má přepis upřednostnit: „Aladin“, jména z rozhovoru a slovník správce brány."""
+    radky = []
+    try:
+        with open(os.path.join(config.GATEWAY_DIR, SLOVNIK_SOUBOR), encoding="utf-8") as fh:
+            radky = [r for r in fh.read().splitlines() if not r.lstrip().startswith("#")]
+    except (OSError, UnicodeError):
+        pass
+    out, videno = [], set()
+    for t in ["Aladin", *radky, *jmena]:
+        # ElevenLabs: nejvýš 50 znaků a 5 slov, bez závorek; emoji a přezdívky se znaky pryč.
+        t = " ".join(re.sub(r"[^\w .&'-]", " ", str(t or "")).split())
+        if len(t) < 3 or len(t) > 50 or len(t.split()) > 5 or not re.search(r"[^\W\d_]", t) or t.lower() in videno:
+            continue
+        videno.add(t.lower())
+        out.append(t)
+    return out[:SLOVNIK_MAX]
+
+
+def bez_vyplni(text):
+    """Bez „eee“ a „ehm“, které nový model píše všechny."""
+    ciste = re.sub(r"(?<![\w-])(?:e{2,}|é+|eh+m*|uh+m*)(?![\w-])[,.…]*[ \t]*", "", text, flags=re.I).strip()
+    if ciste != text and ciste and text[:1].isupper():
+        ciste = ciste[0].upper() + ciste[1:]
+    return ciste
+
+
+def prepis_scribe(mp3, klic, jmena=()):
+    """Text z nahrávky přes ElevenLabs Scribe: čeština a nápověda se jmény (slovnik)."""
+    pole = [("model_id", SCRIBE_MODEL), ("tag_audio_events", "false"), ("diarize", "true")]
+    if SCRIBE_JAZYK:
+        pole.append(("language_code", SCRIBE_JAZYK))
+    slova = slovnik(jmena)
+    try:
+        out = _scribe(mp3, klic, pole + [("keyterms", t) for t in slova])
+    except urllib.error.HTTPError as exc:
+        # Odmítnutý slovník nesmí stát přepis: jednou znovu bez něj.
+        if exc.code not in (400, 422) or not slova:
+            raise Priloha(f"Přepis řeči selhal (ElevenLabs {exc.code}).") from None
+        try:
+            out = _scribe(mp3, klic, pole)
+        except urllib.error.HTTPError as exc2:
+            raise Priloha(f"Přepis řeči selhal (ElevenLabs {exc2.code}).") from None
+    return bez_vyplni(_s_mluvci(out))
+
+
+def _scribe(mp3, klic, pole):
     hranice = "----aladin" + secrets.token_hex(12)
     casti = [(f'--{hranice}\r\nContent-Disposition: form-data; name="{j}"\r\n\r\n{h}\r\n').encode()
-             for j, h in (("model_id", SCRIBE_MODEL), ("tag_audio_events", "false"), ("diarize", "true"))]
+             for j, h in pole]
     casti.append((f'--{hranice}\r\nContent-Disposition: form-data; name="file"; filename="zvuk.mp3"\r\n'
                   "Content-Type: audio/mpeg\r\n\r\n").encode())
     telo = b"".join(casti) + mp3 + f"\r\n--{hranice}--\r\n".encode()
@@ -157,12 +207,11 @@ def prepis_scribe(mp3, klic):
         "xi-api-key": klic, "Content-Type": f"multipart/form-data; boundary={hranice}", "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=SCRIBE_TIMEOUT) as res:
-            out = json.loads(res.read() or b"{}")
-    except urllib.error.HTTPError as exc:
-        raise Priloha(f"Přepis řeči selhal (ElevenLabs {exc.code}).") from None
+            return json.loads(res.read() or b"{}")
+    except urllib.error.HTTPError:
+        raise
     except (urllib.error.URLError, OSError, ValueError):
         raise Priloha("Přepis řeči se teď nepovedl, zkus to prosím za chvíli.") from None
-    return _s_mluvci(out)
 
 
 def _s_mluvci(out):
@@ -185,11 +234,11 @@ def _s_mluvci(out):
     return "\n".join(radky)
 
 
-def precist(priloha, *, claude=None, transcribe=None):
+def precist(priloha, *, claude=None, transcribe=None, jmena=()):
     """{"druh": "hlasovka"…, "popis": "…", "text": "…"} nebo Priloha s větou pro člověka.
 
     `claude(soubor, ukol)` přečte obrázek/PDF přes Claude, `transcribe(mp3)` přepíše zvuk; obojí jde
-    v testech nahradit. `transcribe` bez klíče → Priloha."""
+    v testech nahradit. `jmena` = jména z rozhovoru pro přepis. `transcribe` bez klíče → Priloha."""
     if priloha.get("prilis_velka"):
         raise Priloha("Příloha je moc velká (nad 25 MB), tu nezvládnu. Pošli mi menší, nebo ji rozděl.")
     if priloha.get("chyba") or not priloha.get("data"):
@@ -208,7 +257,7 @@ def precist(priloha, *, claude=None, transcribe=None):
             if transcribe is None and not klic:
                 raise Priloha("Hlasovky a videa zatím nepřepisuju: správce musí do brány doplnit klíč ElevenLabs.")
             mp3 = zvuk(data, pripona or ("mp4" if typ == "video" else "ogg"), tmp)
-            text = (transcribe or (lambda a: prepis_scribe(a, klic)))(mp3)
+            text = (transcribe or (lambda a: prepis_scribe(a, klic, jmena)))(mp3)
             druh = {"hlas": "hlasovka", "audio": "zvuková nahrávka", "video": "video (jen zvuk)"}[typ]
             sek = int(priloha.get("sekundy") or 0)
             popis = f"{druh}{f', {sek // 60}:{sek % 60:02d}' if sek else ''}"

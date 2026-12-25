@@ -977,7 +977,8 @@ def _s_prilohou(slug, ev, text, odpovez):
     """(text do dotazu, text do paměti chatu) nebo None, když se příloha přečíst nedala (člověk dostal důvod)."""
     popisek = "" if text == "[příloha]" else text
     try:
-        r = wa_priloha.precist(ev["priloha"], claude=lambda f, u: _cist_claude(slug, f, u))
+        r = wa_priloha.precist(ev["priloha"], claude=lambda f, u: _cist_claude(slug, f, u),
+                             jmena=(ev.get("jmeno"), ev.get("skupina_nazev")))
     except wa_priloha.Priloha as exc:
         odpovez(str(exc), citovat=True)
         return None

@@ -1325,7 +1325,7 @@ curl -fsSL https://raw.githubusercontent.com/IT-Brno/aladin/main/get.sh | bash
 | `memory_autosave` | paměť se ukládá sama (přepíná se v ⚙ → Paměť) | `true` |
 | `memory_autosave_idle` | po kolika minutách ticha se session uloží | `20` |
 | `memory_autosave_model` | model pro ukládání na pozadí | `sonnet` |
-| `uspat_taby_min` | po kolika minutách klidu se tab s Claudem uspí (proces skončí, otevřením nebo zprávou se vrátí `--resume` do téže konverzace); nepracující tab bez úloh na pozadí, ne ten, na který se člověk dívá; u prostoru nad 70 % stropu paměti už po 2 min; `0` = vypnuto. Jde i přes `HUB_USPAT_TABY_MIN` | `5` na serveru, `0` na počítači |
+| `uspat_taby_min` | po kolika minutách klidu se tab s Claudem uspí (proces skončí, otevřením nebo zprávou se vrátí `--resume` do téže konverzace); nepracující tab bez úloh na pozadí, ne ten, na který se člověk dívá; u prostoru nad 70 % stropu paměti už po 2 min; `0` = vypnuto. Jde i přes `HUB_USPAT_TABY_MIN` | `5` na serveru, `15` na počítači |
 | `verxee_debug_klic` | tlačítka Chyba / Návrh v horní liště: zakládají tickety v Pendulu, v projektu Aladin. Veřejný klíč `ptk_…` z Pendula → projekt → Tickety → Nasazení na web, mezi doménami `127.0.0.1` a `localhost` (na serveru adresa brány, klíč tam nastaví `claude-hub-admin verxee set`). Hlásí se jménem a e-mailem účtu na serveru, na počítači bez něj účtu claude.ai. Vlastní klíč `vxd_…` hlásí do [Verxee Debug](https://alba-rosa.cz/debug/). Prázdný řetězec tlačítka vypne. Přepíná se v ⚙ → Ostatní | klíč projektu Aladin |
 
 Projekt se do panelu dostane, když ve složce je `.git`, `package.json`, `composer.json`,

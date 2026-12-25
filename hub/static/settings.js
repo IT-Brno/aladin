@@ -1075,8 +1075,8 @@
         if (v !== '0') P.set('prah', Number(v));
       });
     const cfg = state.config || {};
-    const usp = vyber([['', naServeru() ? 'Po 5 minutách (výchozí)' : 'Po 45 minutách (výchozí)'], ['5', 'Po 5 minutách'],
-                       ['15', 'Po 15 minutách'], ['30', 'Po 30 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']].filter(([v]) => !(v === '5' && naServeru())),
+    const usp = vyber([['', naServeru() ? 'Po 5 minutách (výchozí)' : 'Po 15 minutách (výchozí)'], ['5', 'Po 5 minutách'],
+                       ['15', 'Po 15 minutách'], ['30', 'Po 30 minutách'], ['45', 'Po 45 minutách'], ['60', 'Po hodině'], ['0', 'Neuspávat']].filter(([v]) => v !== (naServeru() ? '5' : '15')),
       cfg.uspat_taby_min !== undefined && cfg.uspat_taby_min !== '' ? String(cfg.uspat_taby_min) : '',
       (v) => ulozTise({uspat_taby_min: v === '' ? '' : Number(v)}));
     box.appendChild(skupina('Průběh chatu', [

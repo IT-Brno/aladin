@@ -529,6 +529,14 @@ def _hook(projekt):
             reakce = reakce.replace("\\", "/")
         hooks["UserPromptSubmit"] = [{"hooks": [
             {"type": "command", "command": f'"{python}" "{reakce}"', "timeout": 10}]}]
+    # Stav počítače (čas, baterie, disk) ke každé zprávě, ať Claude netvrdí stará čísla.
+    # Jen na počítači člověka: na serveru by popisoval server.
+    stav = "" if core.on_gateway() else _hook_skript("stav_hook.py")
+    if stav:
+        if core.IS_WINDOWS:
+            stav = stav.replace("\\", "/")
+        hooks.setdefault("UserPromptSubmit", []).append({"hooks": [
+            {"type": "command", "command": f'"{python}" "{stav}"', "timeout": 10}]})
     # Sdílený chat: co smí Claude, když píše někdo jiný (hub/sdileni.py) — před každým nástrojem.
     straz = _hook_skript("sdileni_hook.py")
     if straz:

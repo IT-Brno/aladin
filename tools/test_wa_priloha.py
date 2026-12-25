@@ -145,6 +145,25 @@ class Cteni(unittest.TestCase):
         r = wpr.precist({"typ": "dokument", "nazev": "smlouva.pdf", "data": b64(b"%PDF-1.4")}, claude=lambda f, u: "text smlouvy")
         self.assertEqual(r["druh"], "PDF")
 
+    def test_scribe_cestina_a_slovnik(self):
+        poslano = []
+
+        def atrapa(mp3, klic, pole):
+            poslano.append(pole)
+            if len(poslano) == 1:
+                raise wpr.urllib.error.HTTPError("u", 400, "invalid_keyword", {}, None)
+            return {"text": "Ehm, zavolej eee Tomášovi."}
+
+        puvodni, wpr._scribe = wpr._scribe, atrapa
+        try:
+            self.assertEqual(wpr.prepis_scribe(b"x", "k", ("Tomáš 🚀", None, "123")), "Zavolej Tomášovi.")
+        finally:
+            wpr._scribe = puvodni
+        self.assertIn(("language_code", "ces"), poslano[0])
+        self.assertIn(("keyterms", "Aladin"), poslano[0])
+        self.assertEqual([h for j, h in poslano[0] if j == "keyterms"], ["Aladin", "Tomáš"])
+        self.assertNotIn("keyterms", [j for j, _ in poslano[1]])
+
     def test_scribe_mluvci(self):
         out = {"text": "ahoj ano", "words": [
             {"type": "word", "text": "ahoj", "speaker_id": "speaker_0"}, {"type": "spacing", "text": " ", "speaker_id": "speaker_0"},
@@ -157,7 +176,7 @@ class Provoz(base.ProvozZaklad):
     def test_dm_hlasovka_dojde_do_dotazu_a_do_pameti(self):
         wp.wa_priloha.eleven_klic = lambda: "x"
         wp.wa_priloha.zvuk = lambda data, p, tmp: b"mp3"
-        wp.wa_priloha.prepis_scribe = lambda mp3, k: "Potřebuju tisk dvaceti mikin do pátku."
+        wp.wa_priloha.prepis_scribe = lambda mp3, k, jmena=(): "Potřebuju tisk dvaceti mikin do pátku."
         ev = dict(base.dm(base.TEL_K, ""), priloha={"typ": "hlas", "mime": "audio/ogg", "sekundy": 7, "data": b64(b"ogg")})
         out = wp.udalost("a", ev)
         self.assertEqual(self.texty(out), ["Odpověď."])
