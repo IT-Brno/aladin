@@ -45,6 +45,14 @@
 # Ručně: claude-hub-zaloha
 set -uo pipefail
 
+# Nastavení brány (HUB_ZALOHA_… řádky KLIC=hodnota). Čte se tady, ne v systemd, ať ruční
+# spuštění dělá totéž co noční; co je v prostředí, má přednost.
+NASTAVENI=${HUB_ZALOHA_NASTAVENI:-/etc/claude-hub/zaloha.conf}
+if [ -r "$NASTAVENI" ]; then
+    while IFS='=' read -r k v; do
+        [[ "$k" =~ ^HUB_ZALOHA_[A-Z_]+$ ]] && [ -z "${!k+x}" ] && declare "$k=$v"
+    done <"$NASTAVENI"
+fi
 KEY=${HUB_ZALOHA_KEY:-/etc/claude-hub/zalohy.asc}
 DEST=${HUB_ZALOHA_DEST:-/var/backups/claude-hub}
 SRC=${HUB_ZALOHA_SRC:-/home/hub}

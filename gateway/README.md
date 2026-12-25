@@ -770,9 +770,9 @@ zůstávají jen značky `vzdalena` a `vzdalena-plna`, podle kterých hlídač z
 stáří. Úklid starých je stejný (`HUB_ZALOHA_KEEP`, `HUB_ZALOHA_ROZDILY`).
 
 ```ini
-# /etc/systemd/system/claude-hub-zaloha.service.d/uloziste.conf
-[Service]
-Environment=HUB_ZALOHA_VZDALENE=r2:nazev-bucketu
+# /etc/claude-hub/zaloha.conf — platí pro noční i ruční spuštění
+HUB_ZALOHA_VZDALENE=r2:nazev-bucketu
+HUB_ZALOHA_KEEP=2
 ```
 
 Přístup patří do `/etc/claude-hub/zalohy-rclone.conf` (0600, jen root), klíč jen

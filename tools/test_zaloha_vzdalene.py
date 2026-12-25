@@ -50,6 +50,8 @@ class ZalohaVzdalene(unittest.TestCase):
         self.key = os.path.join(self.tmp, "k.asc")
         soubor(self.key, self.verejny)
         soubor(os.path.join(self.tmp, "rc.conf"), b"")
+        # the target comes from the settings file; the count of full ones is overridden by the environment
+        soubor(os.path.join(self.tmp, "zaloha.conf"), f"# cil\nHUB_ZALOHA_VZDALENE={self.cil}\nHUB_ZALOHA_KEEP=9\n".encode())
 
     def zapis(self, rel, text):
         soubor(os.path.join(self.src, rel), text.encode())
@@ -57,7 +59,7 @@ class ZalohaVzdalene(unittest.TestCase):
     def spust(self, *args, cesta=""):
         e = dict(os.environ, HUB_ZALOHA_SRC=self.src, HUB_ZALOHA_DEST=self.dest, HUB_ZALOHA_KEY=self.key,
                  HUB_ZALOHA_GNUPG=os.path.join(self.tmp, "ring"),
-                 HUB_ZALOHA_LOG=os.path.join(self.tmp, "log"), HUB_ZALOHA_VZDALENE=self.cil,
+                 HUB_ZALOHA_LOG=os.path.join(self.tmp, "log"), HUB_ZALOHA_NASTAVENI=os.path.join(self.tmp, "zaloha.conf"),
                  HUB_ZALOHA_RCLONE=os.path.join(self.tmp, "rc.conf"), HUB_ZALOHA_KEEP="2", HUB_ZALOHA_ROZDILY="2",
                  PATH=(cesta + ":" if cesta else "") + os.environ["PATH"])
         return subprocess.run(["bash", SKRIPT, *args], env=e, capture_output=True, text=True)
