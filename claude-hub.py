@@ -440,6 +440,11 @@ def main():
     jen_widget = "--widget" in args
     if jen_widget and (not core.CONFIG.get("widget") or not core.TEST_MODE and not pozadi.zamek()):
         return 0                 # vypnutý, nebo Aladin už běží a widget má
+    # Po přihlášení k počítači: Aladin běží (ikonka v liště, plány, WhatsApp), okno
+    # se otevře až na kliknutí. Kdo má běh na pozadí vypnutý, dostane okno jako dřív.
+    bez_okna_start = "--na-pozadi" in args and bool(core.CONFIG.get("na_pozadi"))
+    if bez_okna_start and not core.TEST_MODE and not pozadi.zamek():
+        return 0                 # už běží
     # Skutečný restart (hub/restart.py) — ne appka (desktop/), která hub pustila
     # jen proto, že ten běžící nestihl odpovědět.
     po_restartu = os.environ.pop("HUB_RESTART", "") == "1"
@@ -526,6 +531,10 @@ def main():
         if jen_widget:
             wait_for_page(None, startup=180)
             return 0
+        if bez_okna_start:
+            core.log("start na pozadí: okno se otevře až na kliknutí")
+            while True:
+                time.sleep(3600)
         if "--no-browser" in args:
             print(url, flush=True)
             while True:
