@@ -353,7 +353,8 @@ def _smaz_strom(name, dfd):
             os.fchmod(fd, 0o700)
         except OSError:
             pass
-    shutil.rmtree(name, dir_fd=dfd)
+    # Přes /proc, ne přes dir_fd: ten umí rmtree až od Pythonu 3.11 (Ubuntu 22.04 má 3.10).
+    shutil.rmtree(f"/proc/self/fd/{dfd}/{name}")
 
 
 def vysypat(user, now=None, log=print):
