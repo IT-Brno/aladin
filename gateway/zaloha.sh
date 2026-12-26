@@ -112,6 +112,7 @@ sbal() {
             --exclude='*/.claude/projects/*/[0-9a-f]*.jsonl.bak' \
             --exclude='users/_smazany-*' \
             --exclude='users/*/Cloud' \
+            --exclude='users/*/.aladin-kos' \
             "$(basename "$SRC")" 2>>"$LOG"
 }
 

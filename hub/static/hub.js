@@ -5197,6 +5197,7 @@ async function reload() {
   if (window.HubUpozorneni) HubUpozorneni.init({toast, focusTab: (id) => focusTab(id),
                                                  aktivni: () => (ACTIVE ? ACTIVE.id : '')});
   if (window.HubOznameni) HubOznameni.apply(hubIO());   // zvonek s oznámeními, jen na serveru
+  if (window.HubUklid) HubUklid.apply(hubIO());         // týdenní úklid místa, jen na serveru
 }
 
 /* ── agenti ───────────────────────────────────────────────────────────────── */

@@ -5,8 +5,9 @@ Hlídač zdraví brány — každou hodinu (claude-hub-zdravi.timer, běží jak
 Dřív se o potížích na bráně správce dozvídal od lidí („padá mi to") nebo
 vůbec: záloha pět dní nevznikla kvůli plnému disku a nikdo o tom nevěděl.
 Tohle zkontroluje, co se dá zjistit bez lidí, a když je něco špatně, pošle
-hlášení do portálu Verxee Debug (stejný klíč jako tlačítko Nahlásit chybu
-v prostorech) — tam ho vidí správce a zpracuje skill /chyby.
+ticket do Pendula (stejný projekt a klíč jako tlačítka Chyba / Návrh v prostorech)
+do vlastní kategorie „Hlídač serveru“, ať se nemíchá s hlášeními od lidí.
+Když kategorie v projektu není (tickety → Kategorie), jde ticket pod „Jiné“.
 
     disk      volné místo na disku
     paměť     dostupná paměť stroje
@@ -34,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -43,9 +45,9 @@ USERS = "/home/hub/users"
 ZALOHY = "/var/backups/claude-hub"
 ZALOHA_LOG = "/var/log/claude-hub-zaloha.log"
 KLIC_FILE = "/home/hub/gateway/verxee-debug-klic"
-# Schválně starý portál a jen klíče vxd_…: automatická hlášení nesmí do ticketů v Pendulu.
-KLIC_VYCHOZI = "vxd_acc213c5649c28723f438849"
-API = "https://alba-rosa.cz/debug/api.php?a=nahlasit"
+KLIC_VYCHOZI = "ptk_6e8f57e87d599a94dfbdf261"   # stejný jako gateway/workspace.py VERXEE_VYCHOZI
+API = "https://pendulum.brnenskaburzoazie.cz/tickets.php?a=nahlasit"
+KATEGORIE = "Hlídač serveru"
 
 DISK_MIN_GB = 8            # pod tolik volného místa (nebo pod 10 %) je to problém
 PAMET_MIN = 0.10           # dostupná paměť pod 10 % celkové
@@ -77,7 +79,7 @@ def _klic():
             klic = fh.read().strip()
     except OSError:
         klic = ""
-    return klic if re.fullmatch(r"vxd_[a-f0-9]{24}", klic) else KLIC_VYCHOZI
+    return klic if re.fullmatch(r"ptk_(\d{1,9}\.)?[a-f0-9]{24}", klic) else KLIC_VYCHOZI
 
 
 def disk():
@@ -276,11 +278,19 @@ def nahlas(problemy, nove, domena):
               if len(nove) < len(problemy) else "") +
              "\n\nRučně: claude-hub-zdravi --vypis")
     adresa = f"https://{domena}/"
-    data = {"druh": "chyba", "typ": "pomalost" if any(k.startswith(("zamrza", "oom", "pamet")) for k in nove) else "jine",
+    data = {"druh": "chyba", "typ": KATEGORIE,
             "priorita": "blokuje" if any(k in ("disk", "brana") for k in nove) else "vadi",
             "titulek": "Brána: " + ", ".join(k.split(":")[0] for k in nove),
             "popis": popis[:4900], "url": adresa, "kde": "administrace",
-            "uzivatel": {"jmeno": "Hlídač brány"}}
+            "uzivatel": {"jmeno": "Hlídač serveru"}}
+    ok, proc, kod = _posli(data, klic, adresa)
+    if not ok and kod == 400:              # projekt kategorii nemá: ať se hlášení neztratí
+        ok, proc, kod = _posli({**data, "typ": "jine"}, klic, adresa)
+    return ok, proc
+
+
+def _posli(data, klic, adresa):
+    """Vrátí (povedlo se, důvod, stav HTTP)."""
     req = urllib.request.Request(API, data=urllib.parse.urlencode({"data": json.dumps(data, ensure_ascii=False)}).encode(),
                                  headers={"X-Verxee-Chyby": "1", "X-Debug-Klic": klic, "X-Debug-Web": "claude-code-hub",
                                           "Origin": adresa.rstrip("/"), "Referer": adresa,
@@ -288,9 +298,15 @@ def nahlas(problemy, nove, domena):
     try:
         with urllib.request.urlopen(req, timeout=30) as res:
             odp = json.loads(res.read().decode("utf-8", "replace") or "{}")
-        return bool(odp.get("ok")), odp.get("chyba", "")
+        return bool(odp.get("ok")), odp.get("chyba", ""), 200
+    except urllib.error.HTTPError as exc:
+        try:
+            proc = json.loads(exc.read().decode("utf-8", "replace")).get("chyba", "")
+        except (OSError, ValueError, AttributeError):
+            proc = ""
+        return False, f"{exc.code} {proc}".strip(), exc.code
     except Exception as exc:
-        return False, str(exc)
+        return False, str(exc), 0
 
 
 def main():

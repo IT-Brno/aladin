@@ -1491,6 +1491,9 @@ class Handler(BaseHTTPRequestHandler):
             # Místo na disku po lidech a zvonek s oznámeními (uloziste.py, oznameni.py).
             if route == "/gw/uloziste":
                 return self._gw_uloziste(method, user)
+            # Týdenní úklid klikáním (uklid_tydne.py).
+            if route == "/gw/uloziste/uklid":
+                return self._gw_uklid_tydne(method, user)
             # Google Disk / OneDrive jako složka v prostoru (cloud.py).
             if route == "/gw/cloud":
                 return self._gw_cloud(method, user)
@@ -3752,6 +3755,42 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         except (TypeError, ValueError) as exc:
             return self._json({"error": str(exc)}, 400)
         return self._json({"error": "Neznámá akce."}, 400)
+
+    def _gw_uklid_tydne(self, method, user):
+        """Okno „co z tohohle ještě potřebuješ" (hub/static/uklid.js): nabídka
+        z rozboru, smazání zaškrtnutého, koš a vypínač. Každý jen svůj prostor."""
+        from . import uklid_tydne as ut
+        if method == "GET":
+            return self._json(ut.prehled(user))
+        if method != "POST":
+            return self._json({"error": "Jen GET nebo POST."}, 405)
+        form = self._read_form()
+        if not self._account_post_ok():
+            return self._json({"error": "Uklízet jde jen v Aladinovi."}, 403)
+        akce = str(form.get("akce") or "")
+        try:
+            if akce == "smazat":
+                ids = form.get("ids")
+                if not isinstance(ids, list):
+                    raise ValueError("Nic není zaškrtnuté.")
+                return self._json({"ok": True, **ut.smazat(user, ids)})
+            if akce == "vratit":
+                return self._json({"ok": True, "cesta": ut.vratit(user, str(form.get("id") or ""))})
+            if akce == "nechat":
+                ut.nechat(user, str(form.get("id") or ""))
+            elif akce == "videno":
+                ut.videno(user)
+            elif akce == "nastavit":
+                ut.nastavit(user, bool(form.get("zapnout")))
+            elif akce == "ukazat-nechane":
+                ut.ukazat_nechane(user)
+            else:
+                raise ValueError("Neznámá akce.")
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 400)
+        except OSError as exc:
+            return self._json({"error": f"Nepovedlo se to: {exc.strerror or exc}"}, 502)
+        return self._json({"ok": True})
 
     def _gw_cloud(self, method, user):
         """Nastavení → Úložiště → Cloud: připojení Google Disku / OneDrivu,

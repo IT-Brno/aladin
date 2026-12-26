@@ -17,6 +17,7 @@ a čím. Tady se to počítá:
 * **Limit** na člověka (`HUB_GW_KVOTA_GB`, výchozí 3 GB; admin mění v Nastavení
   → Úložiště nebo `claude-hub-admin uloziste <e-mail> --limit 5`). Limit nic
   nevypíná — od 80 % je člověk „blízko", nad ním „nad" a dostane oznámení.
+  Jednou týdně se mu navíc ukáže okno, kde zaškrtne, co může pryč (uklid_tydne.py).
 * **Soubory sdílené mezi domovy** (po sloučení mezipamětí, gateway/uklid.py)
   se počítají poměrem: soubor, který mají tři lidé, započte každému třetinu.
   Součet přes lidi tak sedí na skutečné místo na disku.
@@ -100,6 +101,9 @@ _PRAVIDLA = {
 # Mezipaměti, které se v nálezech hlásí po podsložkách (`.cache/uv`,
 # `.cache/puppeteer`), ne jako jeden balík.
 _PO_PODSLOZKACH = {(".cache",)}
+# Pracovní odkladiště chatů (CLAUDE_CODE_TMPDIR, workspace.py): ~/.cache/claude-tmp/<účet>/<projekt>/<chat>.
+# Jako celek se používá pořád, ale složky po dávno skončených chatech v něm zůstávají.
+ODKLADISTE = (".cache", "claude-tmp")
 STAZENE = {"Stažené", "Downloads", "Stažené soubory"}
 REGEN = {"node_modules": "node_modules", ".venv": "venv", "venv": "venv"}
 ARCHIVY = (".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".zst", ".7z", ".rar", ".iso", ".dmg")
@@ -260,6 +264,7 @@ class _Domov:
         self.dup = []                # (st_size, bajty, rel, ino)
         self.obrazky = {}            # složka -> [počet, bajty, nejnovější]
         self.stare_chaty = [0, 0]
+        self.odkladiste = []         # (bajty, složka chatu, na který se dlouho nesáhlo)
         self.dev = None
 
     def projdi(self):
@@ -315,7 +320,7 @@ class _Domov:
                     # node_modules a .venv jdou znovu nainstalovat; aktivitu
                     # projektu podle nich nepoznáš (npm install je „změní").
                     zaz = {"druh": regen, "cesta": "/".join(cparts), "bajtu": b,
-                           "projekt": "/".join(parts) or "."}
+                           "projekt": "/".join(parts) or ".", "pouzito": a}
                     self.regen.append(zaz)
                     self.regen_cekaji.setdefault(parts, []).append(zaz)
                 else:
@@ -349,7 +354,11 @@ class _Domov:
             z = self.slozky.setdefault(cparts[0], {})
             z.update({"cesta": cparts[0], "bajtu": b, "kat": ckat, "zmeneno": m})
         elif len(parts) == 1:
-            self.pod.setdefault(parts[0], {})[cparts[1]] = b
+            self.pod.setdefault(parts[0], {})[cparts[1]] = (b, m)
+        if len(parts) == 4 and parts[:2] == ODKLADISTE and b >= MB:
+            naposled = m or a
+            if naposled and self.now - naposled >= MEZIPAMET_DNI * 86400:
+                self.odkladiste.append((b, "/".join(cparts)))
         # Mezipaměť: složka, kde kategorie přešla na mezipaměti (u `.cache`
         # až její podsložky). Hlásí se, když za něco stojí.
         jde = (ckat == "mezipameti" and kat != "mezipameti" and cparts not in _PO_PODSLOZKACH) \
@@ -358,6 +367,8 @@ class _Domov:
             self.mezipameti.append({"cesta": "/".join(cparts), "bajtu": b, "pouzito": a})
 
     def _soubor(self, parts, name, st, velk, kat):
+        if parts and parts[0] == ".aladin-kos":
+            return                                # koš týdenního úklidu (uklid_tydne.py)
         rel = "/".join(parts + (name,))
         low = name.lower()
         if velk >= 10 * MB and low.endswith(ARCHIVY):
@@ -434,12 +445,18 @@ class _Domov:
             d = dni(c["pouzito"])
             nalezy.append({"druh": "mezipamet", "cesta": c["cesta"], "bajtu": c["bajtu"], "dni": d,
                            "uvolnit": d is not None and d >= MEZIPAMET_DNI})
+        stare = sorted(self.odkladiste, reverse=True)[:200]
+        if sum(b for b, _ in stare) >= 20 * MB \
+                and not any(n["cesta"] == "/".join(ODKLADISTE) and n["uvolnit"] for n in nalezy):
+            nalezy.append({"druh": "odkladiste", "cesta": "/".join(ODKLADISTE), "cesty": [c for _, c in stare],
+                           "bajtu": sum(b for b, _ in stare), "pocet": len(stare), "dni": MEZIPAMET_DNI,
+                           "uvolnit": True})
         for r in sorted(self.regen, key=lambda r: -r["bajtu"])[:15]:
             if r["bajtu"] < 20 * MB:
                 continue
             d = dni(r.get("zmeneno"))
             nalezy.append({"druh": r["druh"], "cesta": r["cesta"], "bajtu": r["bajtu"], "dni": d,
-                           "projekt": r["projekt"], "uvolnit": d is not None and d >= STARE_DNI})
+                           "projekt": r["projekt"], "pouzito_dni": dni(r["pouzito"]), "uvolnit": d is not None and d >= STARE_DNI})
         nalezy += sorted(self._duplicity(), key=lambda d: -d["bajtu"])[:10]
         for x in sorted(self.archivy, key=lambda x: -x["bajtu"])[:10]:
             nalezy.append({"druh": "archiv", "cesta": x["cesta"], "bajtu": x["bajtu"],
@@ -467,10 +484,10 @@ class _Domov:
         for name, z in self.slozky.items():
             if "bajtu" not in z:
                 continue
-            pod = sorted(self.pod.get(name, {}).items(), key=lambda kv: -kv[1])[:6]
+            pod = sorted(self.pod.get(name, {}).items(), key=lambda kv: -kv[1][0])[:6]
             slozky.append({"cesta": name, "bajtu": z["bajtu"], "kat": z["kat"],
                            "dni": dni(z.get("zmeneno")),
-                           "pod": [{"cesta": f"{name}/{k}", "bajtu": v} for k, v in pod if v >= MB]})
+                           "pod": [{"cesta": f"{name}/{k}", "bajtu": v, "dni": dni(m)} for k, (v, m) in pod if v >= MB]})
         slozky.sort(key=lambda s: -s["bajtu"])
         return {"celkem": celkem, "usetreno": usetreno, "souboru": self.souboru, "chyby": self.chyby,
                 "kategorie": dict(self.kat), "slozky": slozky[:15], "nalezy": nalezy,
@@ -822,6 +839,13 @@ def noc(users, log=print):
         cloud.automaticky(users, log=log)
     except Exception as exc:                      # cloud nesmí zastavit rozbor
         log(f"cloud: {exc}")
+    # Koš týdenního úklidu: co v něm leží přes týden, jde pryč (uklid_tydne.py).
+    from . import uklid_tydne
+    for u in users:
+        try:
+            uklid_tydne.vysypat(u, log=log)
+        except Exception as exc:                  # koš nesmí zastavit rozbor
+            log(f"koš: {u['email']}: {exc}")
     skenuj(users, log=log)
     poslano = upozornit(users, log=log)
     zapsat_stav(noc={"den": time.strftime("%Y-%m-%d"), "cas": int(time.time()),

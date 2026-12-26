@@ -936,6 +936,10 @@ dlouho nesáhlo, stejné kopie souborů, staré archivy a snímky obrazovky.
 **Uklidit s Claudem** otevře nový chat, kterému to přijde jako zadání; Claude
 velikosti ověří, navrhne seznam a **před mazáním se zeptá**. Sám se nic nemaže.
 
+- **Jednou týdně** se každému samo otevře okno **Co z tohohle můžeme smazat?**
+  Zaškrtneš, co už nepotřebuješ, a je to pryč. Dočasné věci zmizí hned, složky
+  a soubory počkají týden v koši. Kdykoli jindy je okno v ⚙ → Úložiště, kde se
+  dá i vypnout a kde jde věci z koše vrátit.
 - **Každou noc** (od 3:00) brána sloučí stejné soubory v mezipamětech napříč
   lidmi, přepočítá místo a komu dochází (od 80 % limitu) nebo kdo má přes 1 GB
   k uvolnění, tomu pošle **oznámení**. Text i zadání pro Clauda napíše Claudík

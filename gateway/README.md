@@ -127,7 +127,9 @@ který doinstaluje `install.sh`.
 v projektu Aladin. Jiný projekt: `claude-hub-admin verxee set ptk_…` (Pendulum →
 projekt → Tickety → Nasazení na web; mezi doménami klíče musí být adresa brány).
 Prostor ho dostane při dalším startu; `verxee remove` vrátí výchozí, `verxee status`
-ukáže klíč. Hlídač zdraví brány (`gateway/zdravi.py`) do ticketů nepíše nikdy.
+ukáže klíč. Hlídač zdraví brány (`gateway/zdravi.py`) píše do
+stejného projektu, do vlastní kategorie „Hlídač serveru“ (Pendulum → projekt → Tickety →
+Kategorie), ať se nemíchá s hlášeními od lidí. Bez ní jdou jeho tickety pod „Jiné“.
 
 **Web účtu (FTP)** — kam Claude v prostoru zveřejňuje appky a stránky:
 
@@ -835,6 +837,18 @@ tlačítko se zadáním pro Clauda a kdy si ho přečetl / klikl na Clauda / zav
 Hub je bere přes `/gw/oznameni` (cookie, změny jen se `X-Hub-Account`),
 admin `/gw/oznameni/admin`. Další části brány pošlou oznámení přes
 `oznameni.pridat(uid, email, title, text, kind=…, action={"label", "prompt"})`.
+
+**Týdenní úklid klikáním** (`uklid_tydne.py`, okno `hub/static/uklid.js`): jednou
+za `HUB_GW_TYDENNI_UKLID_DNI` (7) se člověku samo otevře okno, kde zaškrtne, co
+může pryč. Nabídka vzniká z posledního rozboru a server smaže jen to, co v ní
+je — od klienta bere číslo položky, ne cestu. Nenabízí se nastavení, Obsidian,
+soubory uvnitř databází a programů ani projekt, jehož prostředí někdo tento
+týden používal. Dočasné věci (mezipaměti, odkladiště starých chatů, node_modules,
+.venv) se smažou hned, všechno ostatní jde na týden do `~/.aladin-kos` a jde
+vrátit; koš vysypává noční běh a nejde do zálohy. „Nechat" položku vyřadí,
+„Už neukazovat" okno vypne, obojí jde vrátit v ⚙ → Úložiště. Stav je
+v `uloziste/uklid_tydne.json`; celé vypnout: `HUB_GW_TYDENNI_UKLID=0`.
+Endpoint `/gw/uloziste/uklid`, každý jen svůj prostor.
 
 Limit (`HUB_GW_KVOTA_GB`, 3) nic nevypíná — jeden uživatel systému pro všechny
 prostory tvrdou kvótu na disk neumí.

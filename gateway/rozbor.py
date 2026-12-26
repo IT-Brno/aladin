@@ -85,6 +85,8 @@ def popis(n):
         return f"Archiv ~/{cesta} — {v}" + (f", starý {dni_text(d)}" if d else "")
     if druh == "obrazky":
         return f"{n.get('pocet') or 0} obrázků ve složce ~/{cesta} — {v}"
+    if druh == "odkladiste":
+        return f"Pracovní soubory po chatech starších než {dni_text(d)} v ~/{cesta} — {v}"
     if druh == "velky":
         return f"Velký soubor ~/{cesta} — {v}"
     if druh == "chaty":

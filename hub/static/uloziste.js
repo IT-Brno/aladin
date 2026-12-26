@@ -213,7 +213,7 @@
     box.appendChild(el('div', 'set-title', 'Úložiště'));
     box.appendChild(el('div', 'set-note',
       'Kolik místa na serveru zabírá tvůj prostor a čím. Počítá se každou noc; „Přepočítat" to spočítá hned. ' +
-      'Nic se tu samo nemaže — co jde uvolnit, projdeš s Claudem a on se před smazáním zeptá.'));
+      'Nic se tu nemaže samo — co může pryč, vybereš ty.'));
     const body = el('div');
     box.appendChild(body);
     let cekam = null;
@@ -270,6 +270,7 @@
             'Sloučením stejných souborů v mezipaměti s kolegy ušetřeno ' + velikost(ja.usetreno) + ' (do limitu se ti počítá jen tvůj díl).'));
         }
         body.appendChild(karta);
+        if (global.HubUklid) body.appendChild(HubUklid.sekce(io));
         kresliNalezy(body, ja);
         if ((ja.slozky || []).length) {
           const s = el('div', 'ul-pod');

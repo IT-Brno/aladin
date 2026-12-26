@@ -1033,7 +1033,7 @@ Description=Claude Code Hub - hlidac zdravi brany
 
 [Timer]
 # Disk, paměť, záloha, brána, zabití kvůli paměti a zamrzání stránek
-# v prostorech — problém jde jako hlášení do Verxee Debug (nejvýš 1× za den).
+# v prostorech — problém jde jako ticket do Pendula (nejvýš 1× za den).
 OnCalendar=hourly
 RandomizedDelaySec=10min
 Persistent=true
@@ -1043,7 +1043,7 @@ WantedBy=timers.target
 EOF
     quiet systemctl daemon-reload
     quiet systemctl enable --now claude-hub-zdravi.timer
-    ok "každou hodinu, hlášení do Verxee Debug (ručně: claude-hub-zdravi --vypis)"
+    ok "každou hodinu, tickety do Pendula (ručně: claude-hub-zdravi --vypis)"
 }
 
 main() {

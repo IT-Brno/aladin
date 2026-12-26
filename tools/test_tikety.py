@@ -4,12 +4,13 @@ zprávy zpátky a odpověď. Místo Pendula běží místní atrapa se stejnými
     python3 tools/test_tikety.py
 """
 import http.server
+import io
 import json
 import os
-import re
 import sys
 import threading
 import unittest
+import urllib.error
 import urllib.parse
 from unittest import mock
 
@@ -236,15 +237,38 @@ class Tikety(tp.ProvozZaklad):
             self.assertEqual(most(op="odeslano", id="z1")[0], 200)
             odeslano.assert_called_once_with("z1")
 
-    def test_hlidac_do_ticketu_nikdy(self):
-        with open(zdravi.__file__, encoding="utf-8") as fh:
-            kod = fh.read()
-        self.assertNotRegex(kod, r"pendulum\.|tickets\.php|ptk_[a-f0-9]")
-        p = os.path.join(config.GATEWAY_DIR, "klic-pendula")
-        with open(p, "w") as fh:
-            fh.write(workspace.VERXEE_VYCHOZI)
-        with mock.patch.object(zdravi, "KLIC_FILE", p):              # ani když správce nastaví klíč z Pendula
-            self.assertTrue(re.fullmatch(r"vxd_[a-f0-9]{24}", zdravi._klic()))
+    def test_hlidac_pise_do_vlastni_kategorie(self):
+        self.assertEqual(zdravi.KLIC_VYCHOZI, workspace.VERXEE_VYCHOZI)
+        self.assertIn("/tickets.php?a=nahlasit", zdravi.API)
+        p = os.path.join(config.GATEWAY_DIR, "klic-hlidace")
+        for obsah, ceka in ((workspace.VERXEE_VYCHOZI, workspace.VERXEE_VYCHOZI),
+                            ("ptk_12." + "a" * 24, "ptk_12." + "a" * 24),
+                            ("vxd_" + "a" * 24, workspace.VERXEE_VYCHOZI)):     # klíč starého portálu už neplatí
+            with open(p, "w", encoding="ascii") as fh:
+                fh.write(obsah)
+            with mock.patch.object(zdravi, "KLIC_FILE", p):
+                self.assertEqual(zdravi._klic(), ceka)
+
+        poslano = []
+
+        def pendulum(kategorie):
+            def otevri(req, timeout=0):
+                data = json.loads(urllib.parse.parse_qs(req.data.decode())["data"][0])
+                poslano.append(data)
+                if data["typ"] not in ("jine", kategorie):
+                    raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO('{"ok":false,"chyba":"Vyber typ chyby."}'.encode()))
+                return io.BytesIO(b'{"ok":true,"id":1,"tajne":"x"}')
+            return otevri
+        problemy = [("disk", "Na disku zbývá 6 GB"), ("zaloha", "Záloha je stará")]
+        with mock.patch.object(zdravi.urllib.request, "urlopen", pendulum("Hlídač serveru")):
+            self.assertEqual(zdravi.nahlas(problemy, ["disk"], "aladin.example.cz"), (True, ""))
+        self.assertEqual([d["typ"] for d in poslano], ["Hlídač serveru"])
+        self.assertIn("Trvá dál", poslano[0]["popis"])
+        self.assertEqual(poslano[0]["priorita"], "blokuje")
+        poslano.clear()
+        with mock.patch.object(zdravi.urllib.request, "urlopen", pendulum("něco jiného")):   # projekt bez kategorie: hlášení se neztratí
+            self.assertTrue(zdravi.nahlas(problemy, ["zaloha"], "aladin.example.cz")[0])
+        self.assertEqual([d["typ"] for d in poslano], ["Hlídač serveru", "jine"])
 
 
 if __name__ == "__main__":
