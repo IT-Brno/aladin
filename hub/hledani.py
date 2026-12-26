@@ -27,6 +27,7 @@ import unicodedata
 
 from . import chats
 from . import core
+from . import hledani_index
 
 MIN_DOTAZ = 2                    # nejmíň znaků dotazu
 MAX_DOTAZ = 200
@@ -212,15 +213,55 @@ def _projdi_soubor(path, slova, nastroje, zrusit, konec, st, uz=()):
     Konverzace se hodí, když v ní (nebo v jejím názvu, `uz`) jsou všechna
     slova — nemusí být v jedné zprávě. Dřív se hledalo jen ve zprávách, kde
     byla všechna slova naráz, a „faktura Lukom“ nenašla chat, kde se o faktuře
-    a o Lukomu psalo v různých zprávách. Úryvky jsou zprávy s nejvíc shodami."""
+    a o Lukomu psalo v různých zprávách. Úryvky jsou zprávy s nejvíc shodami.
+
+    Text se bere z indexu (hub/hledani_index.py); když index nejde, čte se
+    přímo přepis."""
+    def stop():
+        return zrusit.is_set() or time.monotonic() >= konec
+    try:
+        rozepsane = hledani_index.dopln(path, st, stop)
+        zdroj = hledani_index.zpravy(path, slova, nastroje, rozepsane)
+    except Exception as exc:                 # rozbitý index, plný disk, cizí SQLite
+        core.log_error("index hledání", exc)
+        hledani_index.zahod()
+        zdroj = _z_prepisu(path, slova, nastroje, st, stop)
     nalezy, pocet = [], 0
     videno = set(uz)
+    for role, when, text, mam in zdroj:
+        if stop():
+            break
+        pocet += 1
+        videno.update(mam)
+        # Úryvek se počítá, až když se ví, které zprávy se ukážou — u dlouhých
+        # výpisů nástrojů to byla většina času hledání.
+        nalez = {"shod": len(mam), "role": role, "when": when, "text": text}
+        if len(nalezy) < LIMIT_NALEZU * 4:
+            nalezy.append(nalez)
+        elif nalez["shod"] > min(n["shod"] for n in nalezy):
+            nalezy.remove(min(nalezy, key=lambda n: n["shod"]))
+            nalezy.append(nalez)
+    if not all(w in videno for w in slova):
+        return [], 0                         # chybí některé slovo — konverzace se nehodí
+    # Nejlepší úryvky (nejvíc slov naráz), v pořadí, jak šly v konverzaci.
+    nejlepsi = sorted(range(len(nalezy)), key=lambda i: (-nalezy[i]["shod"], i))[:LIMIT_NALEZU]
+    out = []
+    for i in sorted(nejlepsi):
+        n = nalezy[i]
+        u = _uryvek(n["text"], slova, cast=True)
+        if u:
+            out.append(dict(u, role=n["role"], when=n["when"]))
+    return out, pocet
+
+
+def _z_prepisu(path, slova, nastroje, st, stop):
+    """(role, kdy, text, nalezená slova) přímo z přepisu — záloha, když index nejde použít."""
     try:
         fh = open(path, "rb")
     except OSError:
-        return nalezy, 0
+        return
     with fh:
-        while not zrusit.is_set() and time.monotonic() < konec:
+        while not stop():
             try:
                 line = _cteni_radku(fh, MAX_RADEK)
             except (OSError, ValueError, MemoryError):
@@ -237,35 +278,15 @@ def _projdi_soubor(path, slova, nastroje, zrusit, konec, st, uz=()):
                 continue
             try:
                 entry = json.loads(line)
-            except Exception:                # poškozený / useknutý řádek, hluboké vnoření
-                continue
-            if not isinstance(entry, dict):
-                continue
-            try:
+                if not isinstance(entry, dict):
+                    continue
                 for role, text in _texty(entry, nastroje):
-                    u = _uryvek(text, slova, cast=True)
-                    if not u:
-                        continue
-                    pocet += 1
-                    slozeny = None
-                    for w in slova:
-                        if w not in videno:
-                            slozeny = slozeny if slozeny is not None else fold(text[:MAX_TEXT])
-                            if w in slozeny:
-                                videno.add(w)
-                    nalez = dict(u, role=role, when=_cas(entry, int(st.st_mtime)))
-                    if len(nalezy) < LIMIT_NALEZU * 4:
-                        nalezy.append(nalez)
-                    elif u["shod"] > min(n["shod"] for n in nalezy):
-                        nalezy.remove(min(nalezy, key=lambda n: n["shod"]))
-                        nalezy.append(nalez)
-            except Exception:                # nečekaný tvar zprávy
+                    slozeny = fold(text[:MAX_TEXT])
+                    mam = [w for w in slova if w in slozeny]
+                    if mam:
+                        yield role, _cas(entry, int(st.st_mtime)), text[:MAX_TEXT], mam
+            except Exception:                # poškozený řádek, nečekaný tvar zprávy
                 continue
-    if not all(w in videno for w in slova):
-        return [], 0                         # chybí některé slovo — konverzace se nehodí
-    # Nejlepší úryvky (nejvíc slov naráz), v pořadí, jak šly v konverzaci.
-    nejlepsi = sorted(range(len(nalezy)), key=lambda i: (-nalezy[i]["shod"], i))[:LIMIT_NALEZU]
-    return [nalezy[i] for i in sorted(nejlepsi)], pocet
 
 
 def _seznam_prepisu():
@@ -306,6 +327,11 @@ def _beh(job, slova, nastroje):
     try:
         soubory = _seznam_prepisu()
         job["celkem"] = len(soubory)
+        try:
+            hledani_index.uklid(p for p, _ in soubory)
+        except Exception as exc:
+            core.log_error("index hledání", exc)
+            hledani_index.zahod()
         konec = time.monotonic() + LIMIT_CASU
         for path, st in soubory:
             if job["zrusit"].is_set():

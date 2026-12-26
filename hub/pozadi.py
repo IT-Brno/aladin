@@ -20,6 +20,7 @@ Běh na pozadí: appka nemusí skončit se zavřením okna a počítač nemusí 
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -332,9 +333,22 @@ def spanek(zapnout):
 
 
 # Xfce: správce napájení řeší víko i nečinnost sám. {vlastnost: (co spánek spouští, náhrada)}
-# víko: 1 uspat, 2 hibernovat → 3 zamknout; nečinnost v minutách: 14 = nikdy.
-_XFCE = {"lid-action-on-ac": (lambda v: v in (1, 2), 3), "lid-action-on-battery": (lambda v: v in (1, 2), 3),
-         "inactivity-on-ac": (lambda v: v > 14, 14), "inactivity-on-battery": (lambda v: v > 14, 14)}
+# víko: 1 uspat, 2 hibernovat → 3 zamknout; nečinnost v minutách: „nikdy“ je od
+# verze 4.20 nula, dřív to bylo 14. Ve 4.20 znamená 14 opravdu čtrnáct minut:
+# správce se pak pokusil uspat, zámek spánku ho odmítl a na obrazovce vyskakovalo
+# „Access denied due to active block inhibitor“.
+_XFCE = {"lid-action-on-ac": (lambda v: v in (1, 2), 3), "lid-action-on-battery": (lambda v: v in (1, 2), 3)}
+
+
+def _xfce_pravidla():
+    try:
+        r = subprocess.run(["xfce4-power-manager", "--version"], capture_output=True, text=True, timeout=5)
+        m = re.search(r"(\d+)\.(\d+)", r.stdout)
+        nova = not m or (int(m[1]), int(m[2])) >= (4, 19)
+    except (OSError, subprocess.SubprocessError):
+        nova = True
+    necinnost = (lambda v: v > 0, 0) if nova else (lambda v: v > 14, 14)
+    return {**_XFCE, "inactivity-on-ac": necinnost, "inactivity-on-battery": necinnost}
 
 
 def _xfce(jmeno, hodnota=None):
@@ -356,15 +370,18 @@ def xfce_napajeni(zapnout):
         return
     puvodni = dict(core.CONFIG.get("xfce_napajeni") or {})
     nove = dict(puvodni)
+    pravidla = _xfce_pravidla()
     if zapnout:
-        for jmeno, (spi, nahrada) in _XFCE.items():
+        for jmeno, (spi, nahrada) in pravidla.items():
             v = _xfce(jmeno)
             if v is not None and spi(v):
-                nove[jmeno] = v
+                # 14 si dřív nastavil Aladin sám — skutečnou původní hodnotu nepřepsat.
+                if not (v == 14 and jmeno in puvodni):
+                    nove[jmeno] = v
                 _xfce(jmeno, nahrada)
     else:
         for jmeno, v in puvodni.items():
-            if jmeno in _XFCE and isinstance(v, int) and _xfce(jmeno) == _XFCE[jmeno][1]:
+            if jmeno in pravidla and isinstance(v, int) and _xfce(jmeno) == pravidla[jmeno][1]:
                 _xfce(jmeno, v)
         nove = {}
     if nove != puvodni:

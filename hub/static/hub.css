@@ -6507,7 +6507,10 @@ html.usporny .hriste { display: none !important; }
 html.okno-skryte *, html.okno-skryte *::before, html.okno-skryte *::after { animation-play-state: paused !important; }
 html.okno-v-pozadi .hriste, html.okno-v-pozadi .hriste *, html.okno-v-pozadi .claudik, html.okno-v-pozadi .claudik *,
 html.okno-v-pozadi .tab-visi, html.okno-v-pozadi .tab-visi *, html.okno-v-pozadi .cteni-kostra *,
-html.okno-v-pozadi .kostra-ja, html.okno-v-pozadi .kostra-on span { animation-play-state: paused !important; }
+html.okno-v-pozadi .kostra-ja, html.okno-v-pozadi .kostra-on span,
+html.okno-v-pozadi .cteni-spin svg *, html.okno-v-pozadi .cteni-pozadi-tecka, html.okno-v-pozadi .cl-lampa svg,
+html.okno-v-pozadi .tab.pracuje .tab-agent, html.okno-v-pozadi .tab.na-pozadi .tab-agent,
+html.okno-v-pozadi .ag.bezi *, html.okno-v-pozadi .ps-oci, html.okno-v-pozadi .cl-emo { animation-play-state: paused !important; }
 
 /* Přihlášení k serveru vypršelo (hub.js ukazRelogin): proužek nahoře s jedním tlačítkem. */
 .relogin-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 9000;

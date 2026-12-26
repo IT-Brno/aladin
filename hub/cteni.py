@@ -421,7 +421,7 @@ def vystupy_prikazu(prikaz, obrazky=False):
 _OBR_ZNACKY = (b"/.claude/hub-images/", b"/.cache/claude-tmp/")
 _OBR_KONCE = b" \t\r\n\"'\\()<>]"
 _OBR_PRIPONY = (b".png", b".jpg", b".jpeg", b".gif", b".webp", b".svg", b".avif", b".bmp")
-_SOUBORY_CACHE = {}        # cesta → (velikost, mtime, množina)
+_SOUBORY_CACHE = {}        # klíč → (přečteno bajtů, množina)
 _SOUBORY_ZAMEK = threading.Lock()
 
 
@@ -446,88 +446,88 @@ def _obrazky_v_radku(line, out):
             pos = line.find(znacka, kon)
 
 
+def _prirustkove(klic, path, radek):
+    """Projde jen řádky, které v přepisu od minula přibyly, a přidá, co v nich
+    `radek` najde. Přepis dlouhého chatu má stovky MB a roste každou chvíli —
+    číst ho při každém dotazu celý trvalo vteřiny."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return set()
+    with _SOUBORY_ZAMEK:
+        pos, out = _SOUBORY_CACHE.get(klic) or (0, set())
+        if size < pos:                      # přepis někdo nahradil kratším
+            pos, out = 0, set()
+        if size > pos:
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(pos)
+                    for line in fh:
+                        # Rozepsaný poslední řádek započítáme, ale příště ho
+                        # přečteme znovu celý.
+                        radek(line, out)
+                        if line.endswith(b"\n"):
+                            pos += len(line)
+            except OSError:
+                return set(out)
+            if len(_SOUBORY_CACHE) > 60:
+                _SOUBORY_CACHE.clear()
+            _SOUBORY_CACHE[klic] = (pos, out)
+        return set(out)
+
+
 def obrazky_chatu(path):
     """Obrázky, které se v chatu objevily (přiložené, scratchpad) — jen rychlé
     hledání v surovém textu, bez čtení JSONu. Pro náhledy ve sdíleném chatu."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return set()
-    klic = ("obr", path)
-    with _SOUBORY_ZAMEK:
-        hit = _SOUBORY_CACHE.get(klic)
-        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
-            return set(hit[2])
-        out = set()
-        try:
-            with open(path, "rb") as fh:
-                for line in fh:
-                    if b"hub-images" in line or b"claude-tmp" in line:
-                        _obrazky_v_radku(line, out)
-        except OSError:
-            return out
-        if len(_SOUBORY_CACHE) > 60:
-            _SOUBORY_CACHE.clear()
-        _SOUBORY_CACHE[klic] = (st.st_size, st.st_mtime, set(out))
-        return out
+    return _prirustkove(("obr", path), path, _obrazky_radku)
+
+
+def _obrazky_radku(line, out):
+    if b"hub-images" in line or b"claude-tmp" in line:
+        _obrazky_v_radku(line, out)
 
 
 def soubory_chatu(path):
     """Co Claude v chatu zapsal nebo upravil (Edit/Write), výstupy příkazů a
     obrázky, které se v chatu objevily — víc se ze sdíleného chatu stáhnout ani
     ukázat nedá (gateway/server.py /gw/relace/soubor)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return set()
-    with _SOUBORY_ZAMEK:
-        hit = _SOUBORY_CACHE.get(path)
-        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime:
-            return set(hit[2])
-        out = set()
+    return _prirustkove(path, path, _soubory_radku)
+
+
+def _soubory_radku(line, out):
+    if b"hub-images" in line or b"claude-tmp" in line:
+        _obrazky_v_radku(line, out)
+    if b'"assistant"' in line \
+            and (b'"type":"text"' in line or b'"type": "text"' in line) and _VYSTUP_HRUBA.search(line):
+        # Soubor, na který Claude v odpovědi odkazuje celou cestou (PDF z Pythonu
+        # apod.) — chat ho tak ukazuje i ve sdíleném tabu a na odkazu.
         try:
-            fh = open(path, "rb")
-        except OSError:
-            return out
-        with fh:
-            for line in fh:
-                if b"hub-images" in line or b"claude-tmp" in line:
-                    _obrazky_v_radku(line, out)
-                if b'"type":"text"' in line.replace(b'"type": "text"', b'"type":"text"') \
-                        and b'"assistant"' in line and _VYSTUP_HRUBA.search(line):
-                    # Soubor, na který Claude v odpovědi odkazuje celou cestou (PDF z Pythonu
-                    # apod.) — chat ho tak ukazuje i ve sdíleném tabu a na odkazu.
-                    try:
-                        e2 = json.loads(line)
-                        m2 = e2.get("message") if isinstance(e2, dict) else None
-                        for c2 in (m2.get("content") if isinstance(m2, dict) else None) or ():
-                            if isinstance(c2, dict) and c2.get("type") == "text":
-                                out.update(vystupy_prikazu(c2.get("text")))
-                                # obrázek zmíněný celou cestou (scratchpad v /tmp apod.)
-                                out.update(m[:500] for m in _OBR_TEXT_RE.findall(str(c2.get("text"))[:20000]))
-                    except ValueError:
-                        pass
-                if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
-                                                  and b'"Bash"' not in line):
-                    continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                obsah = ((entry.get("message") or {}).get("content")
-                         if isinstance(entry, dict) and isinstance(entry.get("message"), dict) else None)
-                if not isinstance(obsah, list):
-                    continue
-                for cast in obsah:
-                    if isinstance(cast, dict) and cast.get("type") == "tool_use":
-                        p = _do_prehledu(cast.get("name"), cast.get("input"))
-                        if p.get("soubor"):
-                            out.add(p["soubor"])
-                        out.update(p.get("vystupy") or ())
-        if len(_SOUBORY_CACHE) > 60:
-            _SOUBORY_CACHE.clear()
-        _SOUBORY_CACHE[path] = (st.st_size, st.st_mtime, set(out))
-        return out
+            e2 = json.loads(line)
+            m2 = e2.get("message") if isinstance(e2, dict) else None
+            for c2 in (m2.get("content") if isinstance(m2, dict) else None) or ():
+                if isinstance(c2, dict) and c2.get("type") == "text":
+                    out.update(vystupy_prikazu(c2.get("text")))
+                    # obrázek zmíněný celou cestou (scratchpad v /tmp apod.)
+                    out.update(m[:500] for m in _OBR_TEXT_RE.findall(str(c2.get("text"))[:20000]))
+        except ValueError:
+            pass
+    if b'"tool_use"' not in line or (b"file_path" not in line and b"notebook_path" not in line
+                                      and b'"Bash"' not in line):
+        return
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return
+    obsah = ((entry.get("message") or {}).get("content")
+             if isinstance(entry, dict) and isinstance(entry.get("message"), dict) else None)
+    if not isinstance(obsah, list):
+        return
+    for cast in obsah:
+        if isinstance(cast, dict) and cast.get("type") == "tool_use":
+            p = _do_prehledu(cast.get("name"), cast.get("input"))
+            if p.get("soubor"):
+                out.add(p["soubor"])
+            out.update(p.get("vystupy") or ())
 
 
 def _popis(name, vstup):

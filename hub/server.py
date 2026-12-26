@@ -1768,6 +1768,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Konverzace je otevřená v tabu — nejdřív ho zavři."}, 409)
             try:
                 moved = chats.delete_chat(chat_id)
+                if moved:                   # text smazaného chatu nesmí zůstat v indexu
+                    from . import hledani, hledani_index
+                    try:
+                        hledani_index.uklid(p for p, _ in hledani._seznam_prepisu())
+                    except Exception as exc:
+                        core.log_error("index hledání", exc)
                 try:
                     from . import kontext_soubory
                     kontext_soubory.zapomen(chat_id)     # soubory v kontextu smazaného chatu
@@ -3853,6 +3859,8 @@ def start():
     threading.Thread(target=chats.warm_up, daemon=True).start()
     threading.Thread(target=account.oprav_mista, name="mista-chatu", daemon=True).start()
     threading.Thread(target=hlidej_prepisy, args=(HUB,), name="prepisy", daemon=True).start()
+    from . import hledani_index
+    hledani_index.zahrej()                  # index pro hledání v historii
     threading.Thread(target=HUB.hlidej_nazvy, name="nazvy-tabu", daemon=True).start()
     # Naplánované úlohy: v nastavený čas nový tab s Claudem a zadáním (hub/naplanovane.py).
     from . import naplanovane

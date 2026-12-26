@@ -3244,7 +3244,7 @@
     const klidnyPohyb = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)');
     function jisker() {
       const lampa = prace && prace.querySelector('.cteni-spin');
-      if (!lampa || (klidnyPohyb && klidnyPohyb.matches) || document.hidden) return;
+      if (!lampa || (klidnyPohyb && klidnyPohyb.matches) || document.hidden || !document.hasFocus()) return;
       if (lampa.querySelectorAll('.cteni-let').length >= 8) return;
       let znak = JISKRY[Math.floor(Math.random() * JISKRY.length)];
       const kusy = mount.querySelectorAll('.cteni-text');
@@ -3282,7 +3282,7 @@
         lampa.innerHTML = LAMPA_SVG;
         prace.append(lampa, el('span', 'cteni-slovo'),
                      el('span', 'cteni-cas'), el('span', 'cteni-tok'));
-        if (!tikaniJisker) tikaniJisker = setInterval(jisker, 650);
+        if (!tikaniJisker) tikaniJisker = setInterval(jisker, 1300);
       }
       naKonec();                            // vždycky na konci konverzace
       // Sloveso od Claude Code je anglické („Bloviating") — jen pro pokročilé.

@@ -27,6 +27,8 @@ Bez serveru (appka na počítači nepřihlášená k bráně) komunita není:
 `prehled()` vrátí `dostupne: False` s vysvětlením a stránka ukáže jen moje
 položky.
 """
+import time
+import threading
 import hashlib
 import ipaddress
 import json
@@ -429,13 +431,40 @@ def _zdroj_marketplace(m):
     return None
 
 
+_PLUGINY = {"otisk": None, "do": 0.0, "data": None}
+_PLUGINY_ZAMEK = threading.Lock()
+
+
+def _pluginy_cli():
+    """(nainstalované pluginy, marketplaces) z `claude plugin …`. Každé spuštění
+    CLI trvá přes půl vteřiny a Komunita ho chtěla při každém otevření — platí,
+    dokud se nezmění soubory pluginů, nejvýš pět minut."""
+    from . import core, pluginy
+    otisk = []
+    for cesta in ("plugins/installed_plugins.json", "plugins/known_marketplaces.json", "settings.json"):
+        try:
+            otisk.append(os.stat(os.path.join(core.CLAUDE_DIR, cesta)).st_mtime_ns)
+        except OSError:
+            otisk.append(0)
+    with _PLUGINY_ZAMEK:
+        if _PLUGINY["otisk"] == otisk and time.monotonic() < _PLUGINY["do"]:
+            return _PLUGINY["data"]
+        trhy = []
+        vlakno = threading.Thread(target=lambda: trhy.extend(_marketplaces()), daemon=True)
+        vlakno.start()                      # obě volání běží naráz
+        rc, out, _ = pluginy._cli(["list", "--json"], timeout=60)
+        vlakno.join()
+        data = pluginy._json_z(out) if rc == 0 else None
+        if not isinstance(data, list):
+            return [], trhy                 # nepovedené si nepamatujeme
+        if trhy or not data:                # bez seznamu marketplaces taky ne
+            _PLUGINY.update(otisk=otisk, do=time.monotonic() + 300, data=(data, trhy))
+        return data, trhy
+
+
 def _pluginy_inventar():
-    from . import pluginy
-    rc, out, _ = pluginy._cli(["list", "--json"], timeout=60)
-    data = pluginy._json_z(out) if rc == 0 else None
-    if not isinstance(data, list):
-        return []
-    trhy = {str(m.get("name")): m for m in _marketplaces() if isinstance(m, dict)}
+    data, seznam = _pluginy_cli()
+    trhy = {str(m.get("name")): m for m in seznam if isinstance(m, dict)}
     videne, out = set(), []
     for p in data:
         if not isinstance(p, dict):

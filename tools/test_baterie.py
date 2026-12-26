@@ -172,25 +172,40 @@ class ZaBehu(unittest.TestCase):
 
 
 class Xfce(unittest.TestCase):
-    def test_prepne_a_vrati(self):
-        hodnoty = {"lid-action-on-ac": 3, "lid-action-on-battery": 1, "inactivity-on-ac": 14, "inactivity-on-battery": 15}
-        puvodni, cfg = dict(hodnoty), {}
-
+    def _zkus(self, verze, hodnoty, cfg):
+        """Zapne nespaní a vrátí (hodnoty se zapnutým, funkce na vypnutí)."""
         def xf(j, v=None):
             if v is not None:
                 hodnoty[j] = v
             return hodnoty[j]
-        with mock.patch.object(pozadi, "_xfce", xf), mock.patch.object(pozadi.shutil, "which", lambda _: "/x"), \
-                mock.patch.object(pozadi, "IS_WINDOWS", False), mock.patch.object(pozadi, "IS_MAC", False), \
-                mock.patch.object(pozadi.core, "TEST_MODE", False), mock.patch.object(pozadi.core, "CONFIG", cfg), \
-                mock.patch.object(pozadi.core, "save_config", cfg.update):
-            pozadi.xfce_napajeni(True)
-            pozadi.xfce_napajeni(True)
-            self.assertEqual(hodnoty, {**puvodni, "lid-action-on-battery": 3, "inactivity-on-battery": 14})
-            hodnoty["inactivity-on-battery"] = 30      # mezitím změnil člověk — nechat
-            pozadi.xfce_napajeni(False)
+        for p in (mock.patch.object(pozadi, "_xfce", xf), mock.patch.object(pozadi.shutil, "which", lambda _: "/x"),
+                  mock.patch.object(pozadi, "IS_WINDOWS", False), mock.patch.object(pozadi, "IS_MAC", False),
+                  mock.patch.object(pozadi.core, "TEST_MODE", False), mock.patch.object(pozadi.core, "CONFIG", cfg),
+                  mock.patch.object(pozadi.core, "save_config", cfg.update),
+                  mock.patch.object(pozadi.subprocess, "run", return_value=mock.Mock(stdout=f"Xfce Power Manager {verze}\n"))):
+            p.start()
+            self.addCleanup(p.stop)
+        pozadi.xfce_napajeni(True)
+        pozadi.xfce_napajeni(True)
+
+    def test_prepne_a_vrati(self):
+        hodnoty = {"lid-action-on-ac": 3, "lid-action-on-battery": 1, "inactivity-on-ac": 14, "inactivity-on-battery": 15}
+        puvodni, cfg = dict(hodnoty), {}
+        self._zkus("4.18.4", hodnoty, cfg)
+        self.assertEqual(hodnoty, {**puvodni, "lid-action-on-battery": 3, "inactivity-on-battery": 14})
+        hodnoty["inactivity-on-battery"] = 30      # mezitím změnil člověk — nechat
+        pozadi.xfce_napajeni(False)
         self.assertEqual(hodnoty, {**puvodni, "inactivity-on-battery": 30})
         self.assertEqual(cfg["xfce_napajeni"], {})
+
+    def test_od_420_je_nikdy_nula(self):
+        # 14 je pozůstatek po starším Aladinovi, 20 skutečné nastavení člověka.
+        hodnoty = {"lid-action-on-ac": 3, "lid-action-on-battery": 3, "inactivity-on-ac": 14, "inactivity-on-battery": 14}
+        cfg = {"xfce_napajeni": {"inactivity-on-battery": 20}}
+        self._zkus("4.20.0", hodnoty, cfg)
+        self.assertEqual((hodnoty["inactivity-on-ac"], hodnoty["inactivity-on-battery"]), (0, 0))
+        pozadi.xfce_napajeni(False)
+        self.assertEqual(hodnoty["inactivity-on-battery"], 20)
 
 
 if __name__ == "__main__":
