@@ -6,6 +6,7 @@ zpráv z nich je zlomek. Ten se drží v ~/.claude/hub-hledani.db a při další
 hledání se dočte jen to, co v přepisu přibylo. Index je jen mezipaměť:
 chybějící nebo rozbitý se postaví znovu a smazaná konverzace z něj zmizí.
 """
+import hashlib
 import json
 import os
 import sqlite3
@@ -14,7 +15,7 @@ import time
 
 from . import core
 
-VERZE = 1                        # jiný tvar tabulek = index postavit znovu
+VERZE = 2                        # jiný tvar tabulek = index postavit znovu
 DAVKA = 4 * 1024 * 1024          # po kolika přečtených bajtech uložit
 
 _ZAMEK = threading.RLock()
@@ -38,7 +39,7 @@ def _otevri():
     if db.execute("PRAGMA user_version").fetchone()[0] != VERZE:
         db.executescript("""
             DROP TABLE IF EXISTS soubory; DROP TABLE IF EXISTS zpravy;
-            CREATE TABLE soubory (path TEXT PRIMARY KEY, pos INTEGER, ino INTEGER);
+            CREATE TABLE soubory (path TEXT PRIMARY KEY, pos INTEGER, mtime INTEGER, otisk TEXT);
             CREATE TABLE zpravy (path TEXT, role TEXT, kdy INTEGER, nastroj INTEGER,
                                  text TEXT, slozeny TEXT);
             CREATE INDEX zpravy_path ON zpravy (path);
@@ -97,44 +98,60 @@ def _cisty(radek):
                  for v in radek)
 
 
+def _otisk(fh, pos):
+    """Otisk přečtené části (začátek a konec). Přepis nahrazený jiným se podle
+    velikosti ani čísla souboru poznat nedá: ext4 číslo smazaného hned použije znovu."""
+    h = hashlib.sha1()
+    fh.seek(0)
+    h.update(fh.read(min(pos, 4096)))
+    fh.seek(max(0, pos - 1024))
+    h.update(fh.read(min(pos, 1024)))
+    return h.hexdigest()
+
+
 def dopln(path, st, stop=lambda: False):
     """Dočte do indexu, co v přepisu přibylo. Vrací řádky z rozepsaného
     posledního řádku (hledá se i v nich, uloží se až celé)."""
     with _ZAMEK:
         db = _otevri()
-        zaznam = db.execute("SELECT pos, ino FROM soubory WHERE path=?", (path,)).fetchone()
+        zaznam = db.execute("SELECT pos, mtime, otisk FROM soubory WHERE path=?", (path,)).fetchone()
         pos = zaznam[0] if zaznam else 0
-        if zaznam and (st.st_size < pos or zaznam[1] != st.st_ino):   # nahrazený přepis
-            zapomen(path)
-            pos = 0
-        if st.st_size <= pos:
-            return []
+        if zaznam and st.st_size == pos and zaznam[1] == st.st_mtime_ns:
+            return []                              # od minula se nic nezměnilo
         rozepsane, nove, od = [], [], pos
 
-        def uloz():
+        def uloz(fh):
+            otisk = _otisk(fh, pos)
+            fh.seek(pos)
             with db:
                 db.executemany("INSERT INTO zpravy VALUES (?,?,?,?,?,?)",
                                [(path,) + _cisty(r) for r in nove])
-                db.execute("INSERT OR REPLACE INTO soubory VALUES (?,?,?)", (path, pos, st.st_ino))
+                db.execute("INSERT OR REPLACE INTO soubory VALUES (?,?,?,?)", (path, pos, st.st_mtime_ns, otisk))
             nove.clear()
 
         try:
             with open(path, "rb") as fh:
+                if zaznam and (st.st_size < pos or _otisk(fh, pos) != zaznam[2]):   # nahrazený přepis
+                    zapomen(path)
+                    pos = od = 0
                 fh.seek(pos)
-                for line in fh:
+                while True:
+                    line = fh.readline()
+                    if not line:
+                        break
                     if not line.endswith(b"\n"):
                         rozepsane = _radky(line, st.st_mtime)
                         break
                     nove.extend(_radky(line, st.st_mtime))
                     pos += len(line)
                     if pos - od >= DAVKA:
-                        uloz()
+                        uloz(fh)
                         od = pos
                         if stop():
                             break
+                uloz(fh)
         except (OSError, MemoryError):
             pass
-        uloz()
         return rozepsane
 
 

@@ -57,6 +57,13 @@ class Index(unittest.TestCase):
         self.assertEqual(self._najdi("faktura")[0], 0)
         self.assertEqual(self._najdi("smlouva")[0], 1)
 
+    def test_nahrazeny_delsim_se_stejnym_cislem_souboru(self):
+        self._pis(_zprava("stará faktura"), "wb")
+        self._najdi("faktura")
+        self._pis(_zprava("nová smlouva") * 20, "wb")       # stejný soubor, jiný a delší obsah
+        self.assertEqual(self._najdi("faktura")[0], 0)
+        self.assertEqual(self._najdi("smlouva")[0], 20)
+
     def test_smazany_chat_zmizi(self):
         self._pis(_zprava("tajemství"), "wb")
         self._najdi("tajemstvi")
