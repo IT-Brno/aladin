@@ -52,6 +52,11 @@ def _refresh_windows_path():
             parts += [os.path.expandvars(p) for p in str(value).split(";") if p]
         except OSError:
             continue
+    # claude.exe od instalátoru Anthropicu: do PATH ho sám nepřidá, a terminál
+    # v Aladinovi by pak po restartu appky hlásil „claude: command not found".
+    local_bin = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    if os.path.isdir(local_bin):
+        parts.append(local_bin)
     have = os.environ.get("PATH", "").split(os.pathsep)
     seen = {p.lower() for p in have}
     extra = [p for p in parts if p.lower() not in seen]
@@ -116,6 +121,9 @@ DEFAULTS = {
     # Položky panelu vlevo, které si člověk zapnul nebo vypnul
     # (projekty, obsidian, terminal → bool); chybějící = výchozí v hub.js.
     "panel": {},
+    # Own "Agents" section in the left panel with one endless thread per agent
+    # (hub/vlakno.py); off unless the person turns it on in Settings.
+    "agenti_sekce": False,
     # Účet na bráně (serverový hub). Heslo se neukládá — jen token zařízení,
     # který brána vydá při přihlášení a kdykoli zneplatní.
     "gw_server": "",
@@ -570,8 +578,11 @@ def je_spustitelny(path):
     return not IS_WINDOWS and os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def open_path(path):
-    """Otevře složku, soubor nebo URI výchozí aplikací. False = neotevřeno."""
+def open_path(path, overit=False):
+    """Otevře složku, soubor nebo URI výchozí aplikací. False = neotevřeno.
+
+    `overit`: chvíli počkat, jestli to spouštěč (xdg-open, open) nevzdá — bez
+    prohlížeče skončí hned s chybou a volající pak ukáže odkaz ke zkopírování."""
     path = str(path)
     if "://" in path.split("?", 1)[0] or path.startswith("mailto:"):
         if not path.startswith(SAFE_SCHEMES):
@@ -579,6 +590,7 @@ def open_path(path):
             return False
     elif not os.path.exists(path):
         return False
+    proc = None
     try:
         if IS_WINDOWS:
             if "://" in path or path.startswith("mailto:"):
@@ -587,10 +599,15 @@ def open_path(path):
             else:
                 os.startfile(path)  # noqa: S606 — the whole point of this function
         elif IS_MAC:
-            subprocess.Popen(["open", "--", path])
+            proc = subprocess.Popen(["open", "--", path])
         else:
-            subprocess.Popen(["xdg-open", path],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            proc = subprocess.Popen(["xdg-open", path],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if overit and proc:
+            try:
+                return proc.wait(timeout=3) == 0
+            except subprocess.TimeoutExpired:
+                pass                    # pořád běží = prohlížeč se otevřel
         return True
     except Exception:
         return False
@@ -3886,7 +3903,7 @@ ALADIN_PROMPT = (
     "Členové, Hlas, Počítač, O Aladinovi), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, "
     "čtení odpovědí nahlas a hovor (ElevenLabs), statistiky spotřeby, vestavěný prohlížeč "
     "a ovládání počítače ze serveru (nástroje `pocitac`). Na serveru se uživatelé přepínají mezi vlastním "
-    "prostorem, cizími prostory (Možnosti → Kde chat běží) a firmami. Verzi appky najdeš dole v postranním "
+    "prostorem, cizími prostory (čip místa dole u pole na psaní) a firmami. Verzi appky najdeš dole v postranním "
     "panelu; co kde najít, ví README repa IT-Brno/aladin. Co v Aladinovi nevíš jistě, neuhaduj — řekni "
     "to a nabídni, že se podíváš do nastavení nebo README.\n"
     "\n## Co si uživatel přeje, to platí i příště\n"

@@ -109,5 +109,40 @@ class Instalace(unittest.TestCase):
         self.assertIn("kód 3", V.JOB["error"])
 
 
+
+class Path(unittest.TestCase):
+    """Doplnění PATH na Windows (zapis_do_path) nad falešným registrem."""
+
+    def registr(self, hodnota, typ=2):
+        import contextlib
+        import types
+        uloz = {"Path": (hodnota, typ)}
+        r = types.SimpleNamespace(HKEY_CURRENT_USER=1, KEY_READ=1, KEY_WRITE=2, REG_EXPAND_SZ=2, REG_SZ=1)
+        r.OpenKey = lambda *a: contextlib.nullcontext("k")
+
+        def query(_k, jmeno):
+            if uloz[jmeno][0] is None:
+                raise FileNotFoundError
+            return uloz[jmeno]
+        r.QueryValueEx = query
+        r.SetValueEx = lambda _k, jmeno, _0, t, v: uloz.update({jmeno: (v, t)})
+        return r, uloz
+
+    def test_prida_jednou_a_nic_nesmaze(self):
+        r, uloz = self.registr("%JAVA%/bin;/opt/x;", 2)
+        with mock.patch.dict(sys.modules, {"winreg": r}):
+            self.assertTrue(V.zapis_do_path("/u/.local/bin"))
+            self.assertEqual(uloz["Path"], ("%JAVA%/bin;/opt/x;/u/.local/bin", 2))
+            self.assertFalse(V.zapis_do_path("/u/.local/bin"))
+        r, uloz = self.registr(None)
+        with mock.patch.dict(sys.modules, {"winreg": r}):
+            self.assertTrue(V.zapis_do_path("/u/.local/bin"))
+        self.assertEqual(uloz["Path"][0], "/u/.local/bin")
+
+    def test_mimo_windows_nic(self):
+        with mock.patch.dict(sys.modules, {"winreg": None}):
+            self.assertFalse(V.zapis_do_path("/u/.local/bin"))
+
+
 if __name__ == "__main__":
     unittest.main()

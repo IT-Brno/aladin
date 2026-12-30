@@ -185,7 +185,7 @@
       const vlastni = stav.zdroj === 'vlastni';
       popis.textContent = vlastni ? 'Vlastní obrázek.'
         : stav.zdroj === 'system' ? 'Bere se z tvého účtu v počítači.'
-        : stav.prostor ? 'Zatím tu žádná není. Vyber ji tady, nebo ji sem pošli z Aladina v počítači.'
+        : stav.prostor ? 'Zatím tu žádná není. Vyber ji tady, nebo ji sem pošli z počítače.'
         : 'V systému žádnou nemáš, tak se ukazují iniciály.';
       tl.textContent = '';
       const zmen = el('button', 'btn primary', stav.verze ? 'Změnit…' : 'Vybrat…');

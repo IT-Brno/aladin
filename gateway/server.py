@@ -38,6 +38,7 @@ from . import webauthn
 from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, tikety, wa_provoz, wa_poznamky
 from . import dvafa, google_login, obnova
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
+               tabule_sdilene,
                slozky, totp, workspace)
 from .accounts import Accounts
 
@@ -119,7 +120,32 @@ def tries_left(left):
 
 _pk_reg = {}       # user_id → (výzva pro přidání passkeye, platí do)
 _2fa_nove = {}     # user_id → (tajemství pro zapnutí 2FA z hubu, platí do) — /gw/2fa/setup
+_2fa_rozdelane = {}   # (user_id, klíč prohlížeče) → (tajemství rozdělaného zapnutí 2FA, platí do)
+NASTAVENI_2FA_TTL = 30 * 60
+KOLACEK_2FA = "hub_2fa"
 _pk_login = {}     # id výzvy → (výzva pro přihlášení passkeyem, platí do)
+
+
+def _rozdelane_2fa(uid, klic):
+    """Tajemství pro zapnutí 2FA: v tomtéž prohlížeči půl hodiny pořád stejné.
+
+    Na telefonu se od stránky odskakuje do ověřovací aplikace, a prohlížeč ji
+    po návratu často načte znovu — s novým tajemstvím by kód z aplikace už
+    neseděl. Jiný prohlížeč dostane jiné, i kdyby znal heslo."""
+    now = time.time()
+    with _ticket_lock:
+        for k, (_s, exp) in list(_2fa_rozdelane.items()):
+            if exp < now:
+                _2fa_rozdelane.pop(k, None)
+        secret, _exp = _2fa_rozdelane.get((uid, klic)) or (totp.new_secret(), 0)
+        _2fa_rozdelane[(uid, klic)] = (secret, now + NASTAVENI_2FA_TTL)
+    return secret
+
+
+def _rozdelane_2fa_smaz(uid):
+    with _ticket_lock:
+        for k in [k for k in _2fa_rozdelane if k[0] == uid]:
+            _2fa_rozdelane.pop(k, None)
 
 
 def _ticket_new(uid, label="", secret=""):
@@ -129,7 +155,7 @@ def _ticket_new(uid, label="", secret=""):
         for old, t in list(_tickets.items()):
             if t["exp"] < now:
                 _tickets.pop(old, None)
-        _tickets[ticket] = {"uid": uid, "exp": now + LOGIN_TTL, "tries": 0,
+        _tickets[ticket] = {"uid": uid, "exp": now + (NASTAVENI_2FA_TTL if secret else LOGIN_TTL), "tries": 0,
                             "secret": secret, "label": label}
     return ticket
 
@@ -191,6 +217,9 @@ def _errlog(where, exc):
 _OTEVRIT_TYPY = {".pdf": "application/pdf", ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".wav": "audio/wav",
                  ".m4a": "audio/mp4", ".webm": "video/webm"}
 
+ZNOVU_PRIHLASIT = ("Přihlášení vypršelo nebo ho server nezná — nic se neuložilo. "
+                   "Začni prosím znovu.")
+
 class HubProc:
     """Jedna běžící instance `claude-hub.py --no-browser` pro jednoho uživatele.
 
@@ -231,6 +260,12 @@ class HubProc:
         # S jakým přihlášením Clauda prostor nastartoval (workspace.auth_mark) —
         # připojené předplatné se do běžícího prostoru dostane až restartem.
         self.auth_mark = ""
+        # Zámek předání přihlášení (dvě rychlá přepnutí po sobě musí dojít ve
+        # správném pořadí) a poslední otisk, který prostor nevzal.
+        self.auth_zamek = threading.Lock()
+        self.auth_pokus = ""
+        # S jakým nastavením brzdy se prostor naposledy ptal (brzda.znacka).
+        self.brzda_mark = ""
         # S jakým webem od správce prostor jede (workspace.web_mark) — změnu za
         # běhu mu pošle HubManager (preved_web), bez restartu.
         self.web_mark = ""
@@ -264,12 +299,16 @@ class HubProc:
         env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
         env.pop("GOOGLE_OAUTH_CLIENT_ID", None)
         env.pop("GOOGLE_OAUTH_CLIENT_SECRET", None)
-        env.update(workspace.session_env(self.user))
+        prihlaseni = workspace.session_env(self.user)
+        env.update(prihlaseni)
+        from . import brzda
+        self.brzda_mark = brzda.znacka()
         # Google Disk / OneDrive do ~/Cloud dřív, než sandbox naběhne. Chyba
         # cloudu start nezastaví (cloud.pred_startem ji jen zapíše do logu).
         from . import cloud
         cloud.pred_startem(self.user, home)
-        self.auth_mark = workspace.auth_mark(self.user)
+        # Z toho, co prostor opravdu dostal — mezitím se mohlo přepnout jinam.
+        self.auth_mark = workspace.otisk_prihlaseni(prihlaseni)
         # Docker prostředí brány do kontejneru nepouští (HUB_WEB tam nedojde) —
         # web pak doručí HubManager za běhu, jako po změně.
         self.web_mark = "" if self.mode == "docker" else workspace.web_mark(self.user)
@@ -406,8 +445,15 @@ class HubManager:
         self._lock = threading.Lock()
         threading.Thread(target=self._reaper, daemon=True).start()
 
-    def get(self, user):
+    def running(self, uid):
+        """Is the user's space up? Does not count as activity."""
+        with self._lock:
+            proc = self.procs.get(uid)
+            return bool(proc and proc.alive())
+
+    def get(self, user, evict=True):
         """Vrátí běžící instanci uživatele; když neběží, spustí ji.
+        `evict=False` (budík): nikoho neuspávat a nechat jedno místo lidem.
 
         Vyhodí RuntimeError, když je server plný a nejde nic uvolnit.
         """
@@ -422,7 +468,10 @@ class HubManager:
                 # uklidit, ať nová instance nevedle staré neběží dvě.
                 self.procs.pop(uid, None)
                 proc.stop()
-            self._make_room()
+            if evict:
+                self._make_room()
+            elif sum(p.alive() for p in self.procs.values()) >= max(1, self.max_sessions - 1):
+                raise RuntimeError("Server je plný, naplánované probuzení počká.")
             proc = HubProc(user, self.mode)
             proc.start()
             self.procs[uid] = proc
@@ -499,6 +548,96 @@ class HubManager:
                         self.preved_web(proc.user)
                 except Exception as exc:
                     _errlog("web do prostoru", exc)
+                try:
+                    self._dorovnej(proc)
+                except Exception as exc:
+                    _errlog("přihlášení do prostoru", exc)
+
+    def _dorovnej(self, proc):
+        """Změna z claude-hub-admin (jiný proces) nebo nepovedené předání dojde
+        do běžícího prostoru nejpozději do minuty."""
+        if not proc.alive():
+            return
+        from . import brzda
+        if getattr(proc, "brzda_mark", None) != brzda.znacka():
+            self._obnov_stopku(proc)          # změna brzdy z claude-hub-admin
+        if workspace.nezname(proc.user):
+            return                      # prostor zůstává na tom, na čem jel
+        mark = workspace.auth_mark(proc.user)
+        if mark != proc.auth_mark and mark != proc.auth_pokus:
+            self.preved_vic([proc.uid])
+
+    def _preved_jednomu(self, user):
+        proc = self.procs.get(user["id"])
+        if not proc or not proc.alive():
+            return False
+        with proc.auth_zamek:
+            if workspace.nezname(user):
+                return False
+            env = workspace.session_env(user)
+            mark = workspace.otisk_prihlaseni(env)
+            out = hub_post(proc, "predplatne-host", {"action": "prihlaseni", "env": {
+                k: env.get(k, "") for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")}}, timeout=10)
+            proc.auth_pokus = mark
+            if out.get("ok"):
+                proc.auth_mark = mark
+        return bool(out.get("ok"))
+
+    def preved_prihlaseni(self, user):
+        """Nové přihlášení Clauda (připojené / přepnuté / odpojené předplatné)
+        pošle do běžícího prostoru — nové chaty na něm jedou hned, bez restartu.
+        Neběžící prostor ho vezme při startu sám (workspace.session_env)."""
+        self.preved_vic([user["id"]], {user["id"]: user})
+
+    def _obnov_stopku(self, proc):
+        from . import brzda
+        znacka = brzda.znacka()
+        if hub_post(proc, "predplatne-host", {"action": "stopka"}, timeout=10).get("ok"):
+            proc.brzda_mark = znacka
+
+    def obnov_stopku(self):
+        """Změna brzdy platí hned: běžící prostory se brány zeptají znovu a co
+        čekalo a už čekat nemá, odejde."""
+        with self._lock:
+            live = [p for p in self.procs.values() if p.alive()]
+        vlakna = [threading.Thread(target=self._obnov_stopku, args=(p,), daemon=True) for p in live]
+        for t in vlakna:
+            t.start()
+        for t in vlakna:
+            t.join(timeout=12)
+
+    def preved_zmenene(self):
+        """Po změně, která se může týkat kohokoli (aktivní předplatné serveru,
+        hromadné přepnutí): jen prostory, kterým by teď vyšlo jiné přihlášení."""
+        with self._lock:
+            live = list(self.procs.values())
+        ids = [p.uid for p in live
+               if p.alive() and not workspace.nezname(p.user)
+               and workspace.auth_mark(p.user) != p.auth_mark]
+        if ids:
+            self.preved_vic(ids)
+
+    def preved_vic(self, ids, znam=None):
+        """Totéž pro víc účtů naráz (podle čísla): každý ve svém vlákně, ať
+        jeden zaseknutý prostor nezdrží ostatní."""
+        from . import spotreba
+        ids = list(dict.fromkeys(ids))
+        if len(ids) > 1 or not znam:
+            # Zapamatovaná procenta limitu patřila předchozímu předplatnému.
+            spotreba.zapomen_plan(ids)
+        cile = []
+        for uid in ids:
+            proc = self.procs.get(uid)
+            if proc:
+                cile.append((znam or {}).get(uid) or proc.user)
+        if len(cile) == 1:
+            self._preved_jednomu(cile[0])
+            return
+        vlakna = [threading.Thread(target=self._preved_jednomu, args=(u,), daemon=True) for u in cile]
+        for t in vlakna:
+            t.start()
+        for t in vlakna:
+            t.join(timeout=12)
 
     def preved_web(self, user):
         """Přidělený / změněný / odebraný web pošle do běžícího prostoru (hub
@@ -610,6 +749,8 @@ code{font-family:ui-monospace,SFMono-Regular,monospace;color:var(--fg);overflow-
 a.button{display:block;text-align:center;margin-top:22px;padding:12px;border-radius:9px;
 background:var(--fg);color:var(--bg);font-weight:600;text-decoration:none;border:1px solid var(--fg)}
 a.button:hover{background:#d4d4d4;border-color:#d4d4d4}
+@media (pointer:coarse){.jen-pc{display:none!important}}
+@media not all and (pointer:coarse){.jen-tel{display:none!important}}
 a.button.druhy,button.druhy,#pklogin{background:transparent;color:var(--fg);border:1px solid var(--line2)}
 a.button.druhy:hover,button.druhy:hover,#pklogin:hover{background:#171717;border-color:var(--fg)}
 </style>
@@ -762,7 +903,6 @@ color:var(--bright);font:inherit;font-size:15px}
     </ol>
   </section>
 
-  <div class=foot><button id=odpojit class="btn danger" hidden>Odpojit předplatné (zpět na firemní přístup)</button></div>
 </main>
 <script>
 const $ = (i) => document.getElementById(i);
@@ -838,7 +978,20 @@ function polozka(it, lim, bezi) {
     $('pripojit').scrollIntoView({behavior: 'smooth', block: 'center'});
   }; ak.appendChild(o);
   const x = el('button', 'btn small danger', 'Odebrat');
-  x.onclick = () => { if (confirm('Odebrat předplatné „' + it.label + '“ z prostoru?')) akce('odebrat', {id: it.id}); };
+  x.onclick = () => {
+    // Odebírá-li se to, na kterém se jede, musí se vybrat, na čem dál.
+    const jine = [...((posledni.rezim || {}).predplatna || []).filter((i) => i.id !== it.id)
+      .map((i) => ({dalsi: i.id, popis: 'přepnout na „' + i.label + '“'})),
+      ...(posledni.server_dostupny ? [{dalsi: 'server', popis: 'přepnout na předplatné serveru'}] : [])];
+    if (!it.active || !jine.length) {
+      if (confirm('Odebrat předplatné „' + it.label + '“ z prostoru?')) akce('odebrat', {id: it.id});
+      return;
+    }
+    x.hidden = true;
+    ak.appendChild(el('div', 'pp-meta', 'Právě se používá. Na čem má Claude jet dál?'));
+    jine.forEach((v) => { const b = el('button', 'btn small', 'Odebrat a ' + v.popis);
+      b.onclick = () => akce('odebrat', {id: it.id, dalsi: v.dalsi}); ak.appendChild(b); });
+  };
   ak.appendChild(x);
   box.appendChild(ak);
   if (upravuje === it.id) {
@@ -868,27 +1021,30 @@ function kresliSpotrebu(sp) {
   if (lim.usd) casti.push(lim.usd + ' $');
   if (lim.tokeny) casti.push(tisice(lim.tokeny) + ' tokenů');
   if (lim.pct) casti.push(lim.pct + ' % předplatného');
-  $('spotrebaPozn').textContent = casti.length ? 'Týdenní limit od správce: ' + casti.join(' · ') + (lim.stopka ? ' (se stopkou)' : '') + '.'
+  $('spotrebaPozn').textContent = casti.length ? 'Týdenní limit od administrátora: ' + casti.join(' · ') + (lim.stopka ? ' (se stopkou)' : '') + '.'
     : 'Na předplatném se neplatí — čísla ukazují, kolik by to stálo přes API.';
 }
 function kresli(d) {
   posledni = d;
   const u = d.ucet || {}, p = d.prihlaseni || {}, mode = (d.rezim || {}).mode;
   const seznam0 = (d.rezim || {}).predplatna || [];
+  const naServeru = (d.rezim || {}).zdroj === 'server';   // jede na předplatném serveru, ne na svém
   const akt = mode === 'predplatne' ? seznam0.find((it) => it.active) : null;
-  const [cls, txt] = akt ? ['ok', akt.label] : (REZIM[mode] || ['nic', mode || '?']);
+  const [cls, txt] = akt ? ['ok', akt.label] : naServeru && mode === 'predplatne' ? ['ok', 'Předplatné serveru']
+    : (REZIM[mode] || ['nic', mode || '?']);
   $('pill').className = 'pill ' + cls; $('rezim').textContent = txt;
   // U předplatného údaje z přehledu; u přihlášeného účtu Claude je zná Claude Code sám.
   $('ucet').textContent = akt ? [akt.tarif_nazev, akt.email].filter(Boolean).join(' · ')
     : (u.email ? u.email + (u.plan ? ' · ' + u.plan : '') : '');
-  $('pozn').hidden = !d.needs_restart;
-  $('pozn').textContent = 'Nové přihlášení se do prostoru ještě nepředalo — zkus obnovit stránku za chvíli.';
+  $('pozn').hidden = !d.needs_restart && !naServeru;
+  $('pozn').textContent = naServeru ? 'Tenhle účet jede na předplatném serveru. Když mu připojíš vlastní, přepne se na něj.'
+    : 'Nové přihlášení se do prostoru ještě nepředalo — zkus obnovit stránku za chvíli.';
   const bezi = ['starting', 'waiting', 'token'].includes(p.state);
   const pripojeno = mode === 'predplatne';
   // Úspěch jen tehdy, když předplatné opravdu platí — ne podle starého stavu přihlášení.
   if (pripojeno && (prave || p.state === 'done')) $('ok').hidden = false;
   if (!pripojeno) $('ok').hidden = true;
-  chyba(p.state === 'error' ? p.error : '');
+  chyba(p.state === 'error' ? p.error : (d.rezim || {}).chyba || '');
   const seznam = seznam0;
   $('limityZnovu').hidden = !seznam.length;
   const pol = $('polozky'); pol.textContent = '';
@@ -903,9 +1059,6 @@ function kresli(d) {
   $('noveUdaje').hidden = bezi;
   $('zrusitObnovu').hidden = !obn || bezi;
   if (obn && !bezi) { $('noveEmail').value = obn.email || ''; $('noveTarif').value = obn.tarif || ''; }
-  $('pripojit').hidden = false;
-  $('odpojit').hidden = !pripojeno || bezi;
-  if (seznam.length > 1) $('odpojit').textContent = 'Odpojit všechna předplatná (zpět na firemní přístup)';
   $('prihlasit').hidden = bezi;
   $('k1').className = bezi ? 'hotovo' : 'on';
   $('k2').className = bezi && p.url ? 'on' : '';
@@ -925,7 +1078,7 @@ async function akce(a, extra, btn) {
   chyba('');
   try {
     const d = await gw('/gw/pristup/predplatne', {akce: a, ...(extra || {})});
-    prave = a === 'kod' || (prave && a !== 'odpojit');
+    prave = a === 'kod' || (prave && a !== 'odebrat');
     kresli(d);
     if (a === 'kod' && (d.prihlaseni || {}).state !== 'error') setTimeout(nacti, 1500);
   } catch (e) { chyba(e.message); }
@@ -942,7 +1095,6 @@ $('limityZnovu').onclick = async () => { const b = $('limityZnovu'); b.disabled 
 $('poslat').onclick = () => { const k = $('kod').value.trim(); if (!k) return; akce('kod', {kod: k}); $('kod').value = ''; };
 $('kod').onkeydown = (e) => { if (e.key === 'Enter') $('poslat').click(); };
 $('zrusit').onclick = () => akce('zrusit');
-$('odpojit').onclick = () => { if (confirm('Odpojit vlastní předplatné? Claude v prostoru pojede zase přes firemní přístup.')) { prave = false; akce('odpojit'); } };
 $('zpet').onclick = async () => { await gw('/gw/pristup', {akce: 'odejit'}).catch(() => {}); location.href = '/'; };
 nacti();
 </script></html>""").encode("utf-8")
@@ -1145,6 +1297,10 @@ def code_page(ticket, error="", passkey=False):
 </form>{PASSKEY_JS if passkey else ""}""")
 
 
+KOD_NESEDI = ("Kód nesedí. Opiš ten, který aplikace ukazuje právě teď "
+              f"(mění se po 30 sekundách), u účtu {totp.ISSUER} s tvým e-mailem.")
+
+
 def setup_page(ticket, secret, email, error="", odklad=0):
     """Při prvním přihlášení: zapnutí dvoufázového ověření. Je povinné
     (gateway/dvafa.py); `odklad` = kolik sekund ho ještě jde odložit."""
@@ -1161,12 +1317,21 @@ def setup_page(ticket, secret, email, error="", odklad=0):
 kromě hesla i kód z telefonu. Zabere to minutu.</p>
 <ol class=steps>
 <li>Nainstaluj si do mobilu aplikaci na ověřovací kódy — třeba
-<b>Google Authenticator</b> nebo <b>Microsoft Authenticator</b>.</li>
-<li>V aplikaci přidej účet a naskenuj tenhle QR kód:</li>
+<b>Google Authenticator</b> nebo <b>Microsoft Authenticator</b>
+(na iPhonu stačí Hesla).</li>
+<li>Přidej v ní účet<span class=jen-pc>: naskenuj tenhle QR kód</span>.</li>
 </ol>
-<div class=qr>{svg}</div>
-<p class=hint>Nejde skenovat? Zadej v aplikaci ručně klíč
+<a class="button jen-tel" href="{html.escape(totp.uri(secret, email))}">Přidat do ověřovací aplikace</a>
+<div class="qr jen-pc">{svg}</div>
+<p class=hint><span class=jen-pc>Nejde skenovat?</span><span class=jen-tel>Neotevřelo se nic?</span>
+Zadej v aplikaci ručně klíč
 <code class=key>{html.escape(totp.grouped(secret))}</code></p>
+<button type=button class=druhy id=kopklic data-klic="{html.escape(secret)}">Zkopírovat klíč</button>
+<script>document.getElementById('kopklic').onclick = async (e) => {{
+  const b = e.target;
+  try {{ await navigator.clipboard.writeText(b.dataset.klic); b.textContent = 'Zkopírováno'; }}
+  catch (_) {{ getSelection().selectAllChildren(document.querySelector('.key')); b.textContent = 'Klíč je označený, zkopíruj ho'; }}
+}};</script>
 <ol class=steps start=3><li>Opiš šesticiferný kód, který aplikace ukáže:</li></ol>
 <input type=hidden name=ticket value="{html.escape(ticket)}">
 <input name=code inputmode=numeric autocomplete=one-time-code autofocus required
@@ -1360,6 +1525,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_handoff(method)
             if route == "/gw/pc/sdilene":
                 return self._gw_pc_sdilene()
+            if route == "/gw/pc/tabule":
+                return self._gw_tabule(method, None, parsed.query)
             # Osobní nastavení na serveru (gateway/nastaveni_sync.py): appka na
             # počítači tokenem zařízení, prostor žetonem prostoru (jen loopback).
             if route in ("/gw/nastaveni", "/gw/nastaveni/historie", "/gw/nastaveni/obnovit",
@@ -1469,6 +1636,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._gw_recovery(method, user)
             if route == "/gw/passkey":
                 return self._gw_passkey(method, user)
+            if route == "/gw/tabule":
+                return self._gw_tabule(method, user, parsed.query)
             if route == "/gw/sdilene":
                 if method == "POST":
                     return self._gw_shared_change(user)
@@ -1970,7 +2139,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._login_error("Špatný e-mail nebo heslo. " + tries_left(left))
         return self._po_hesle(user, label)
 
-    def _po_hesle(self, user, label, google=False):
+    def _po_hesle(self, user, label, google=False, pro_appku=False):
         """Heslo sedí (přihlášení nebo nově nastavené z pozvánky) nebo Google
         ověřil e-mail: dál na druhý krok, nebo jeho zapnutí, když ho účet ještě
         nemá a je povinné (gateway/dvafa.py)."""
@@ -1987,14 +2156,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, code_page(ticket, passkey=state["passkeys"] > 0), HTML)
         # Ověřování ještě nemá: tajemství vznikne teď a do účtu se zapíše, až
         # ho člověk potvrdí prvním kódem z aplikace.
-        secret = totp.new_secret()
+        klic = self._cookies().get(KOLACEK_2FA, "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", klic):
+            klic = secrets.token_urlsafe(32)
+        secret = _rozdelane_2fa(user["id"], klic)
         ticket = _ticket_new(user["id"], label, secret)
         if self._wants_json():
             # Appka na počítači odklad nedostane: token z ní platí měsíce.
             return self._json({"need": "setup", "ticket": ticket, "secret": secret,
                                "uri": totp.uri(secret, user["email"])})
-        odklad = self.accounts.dvafa_stav(user["id"])["zbyva_s"]
-        return self._send(200, setup_page(ticket, secret, user["email"], odklad=odklad), HTML)
+        odklad = 0 if pro_appku else self.accounts.dvafa_stav(user["id"])["zbyva_s"]
+        return self._send(200, setup_page(ticket, secret, user["email"], odklad=odklad), HTML, {
+            "Set-Cookie": f"{KOLACEK_2FA}={klic}; Path=/; HttpOnly; SameSite=Lax; Max-Age={NASTAVENI_2FA_TTL}"
+                          + ("; Secure" if self._https() else "")})
 
     def _client_ip(self):
         # nginx před bránou posílá skutečnou adresu v X-Real-IP; brána sama
@@ -2186,6 +2360,10 @@ class Handler(BaseHTTPRequestHandler):
         if wait:
             _ticket_drop(ticket_id)
             return self._login_error(too_many(wait), 429)
+        if ticket["secret"] and self.accounts.ma_2fa(user["id"]):
+            # A setup page opened before 2FA was switched on elsewhere must not replace it.
+            _ticket_drop(ticket_id)
+            return self._login_error("Ověření už je zapnuté — přihlas se znovu.")
         if form.get("pozdeji") and ticket["secret"] and not self._wants_json():
             # „Nastavím později“: jen během odkladu, který spočítá brána.
             if self.accounts.dvafa_stav(user["id"])["zbyva_s"] <= 0:
@@ -2200,10 +2378,18 @@ class Handler(BaseHTTPRequestHandler):
             ok = bool(totp.verify(ticket["secret"], code))
             if ok:
                 recovery = self.accounts.enable_totp(user["id"], ticket["secret"])
+                _rozdelane_2fa_smaz(user["id"])
                 # Kód, kterým se nastavení potvrdilo, ať už podruhé neprojde.
                 self.accounts.second_factor(user["id"], code, allow_recovery=False)
         else:
             ok = bool(self.accounts.second_factor(user["id"], code))
+        if not ok and ticket["secret"]:
+            # Zapnutí se hádat nedá (klíč člověk vidí před sebou): překlep ani kód
+            # z jiného účtu v aplikaci nesmí přihlášení na hodinu zamknout.
+            if self._wants_json():
+                return self._json({"error": KOD_NESEDI, "left": LOGIN_TRIES}, 401)
+            return self._send(200, setup_page(ticket_id, ticket["secret"], user["email"], KOD_NESEDI,
+                                              self.accounts.dvafa_stav(user["id"])["zbyva_s"]), HTML)
         if not ok:
             locked, left = self._failed(keys)
             left = min(left, _ticket_miss(ticket_id))
@@ -2216,11 +2402,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": message, "left": left}, 401)
             if not left:
                 return self._send(200, login_page(message), HTML)
-            page = (setup_page(ticket_id, ticket["secret"], user["email"], message,
-                               self.accounts.dvafa_stav(user["id"])["zbyva_s"])
-                    if ticket["secret"] else
-                    code_page(ticket_id, message, passkey=self.accounts.twofa(user["id"])["passkeys"] > 0))
-            return self._send(200, page, HTML)
+            return self._send(200, code_page(ticket_id, message,
+                                             passkey=self.accounts.twofa(user["id"])["passkeys"] > 0), HTML)
         _ticket_drop(ticket_id)
         token = self.accounts.issue_token(user, ticket["label"], mfa=True)
         return self._login_done(token, user, recovery)
@@ -2277,7 +2460,7 @@ class Handler(BaseHTTPRequestHandler):
         self.accounts.passkey_used(cred["id"], count)
         self.accounts.fail_clear(keys[0][0])
         token = self.accounts.issue_token(user, ticket["label"], mfa=True)
-        return self._send(200, json.dumps({"ok": True, "redirect": "/"}),
+        return self._send(200, json.dumps({"ok": True, "redirect": self._cil_po_prihlaseni()}),
                           "application/json; charset=utf-8", {"Set-Cookie": self._set_cookie(token)})
 
     def _passkey_login(self, form):
@@ -2358,6 +2541,10 @@ class Handler(BaseHTTPRequestHandler):
             _zarizeni.pop(nonce, None)                  # token se vydá jednou
         return self._json({"stav": "hotovo", "token": z["token"], "user": z["user"]})
 
+    def _zar_cookie(self, nonce):
+        flags = "; Secure" if self._https() else ""
+        return {"Set-Cookie": f"hub_zar={nonce}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600{flags}"}
+
     def _zarizeni_stranka(self, method):
         """Prohlížeč: přihlášení (heslem i passkeyem) a potvrzení pro appku."""
         query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -2372,19 +2559,15 @@ class Handler(BaseHTTPRequestHandler):
         user = self._user()
         if not user:
             # Přihlásit se; po přihlášení brána vrátí sem (cookie hub_zar).
-            flags = "; Secure" if self._https() else ""
-            return self._redirect("/login", extra={"Set-Cookie": f"hub_zar={nonce}; Path=/; HttpOnly; "
-                                                                 f"SameSite=Lax; Max-Age=600{flags}"})
-        if self.accounts.token_mfa(self._cookies().get(config.SESSION_COOKIE, "")) != dvafa.MFA_PLNE:
-            # Přihlášení jen heslem (odklad 2FA) appku nepřihlásí — token appky
-            # by platil jako plné přihlášení (gateway/dvafa.py).
-            return self._send(200, _page("Přihlášení appky — Aladin", """
-<div class=card>
-<h1>Nejdřív dvoufázové ověření</h1>
-<p class=sub>Appku na počítači jde přihlásit, až budeš mít zapnuté ověření
-kódem z telefonu. Zapneš ho v Aladinu nahoře v pruhu, nebo v Nastavení → Účet.</p>
-<a class=button href="/">Do Aladina</a>
-</div>"""), HTML)
+            return self._redirect("/login", extra=self._zar_cookie(nonce))
+        plne = self.accounts.token_mfa(self._cookies().get(config.SESSION_COOKIE, "")) == dvafa.MFA_PLNE
+        if not plne and (self.accounts.ma_2fa(user["id"]) or self.accounts.pravidlo.povinne(user)):
+            # Přihlášení jen heslem (odklad 2FA) appku nepřihlásí — token appky by platil
+            # jako plné přihlášení (gateway/dvafa.py). Druhý krok (nebo jeho zapnutí, bez
+            # „později“) se udělá rovnou tady a brána se pak vrátí na potvrzení appky.
+            if self._cookies().get("hub_zar") != nonce:
+                return self._redirect("/zarizeni?n=" + nonce, extra=self._zar_cookie(nonce))
+            return self._po_hesle(user, self.headers.get("User-Agent", "")[:60], pro_appku=True)
         if method != "POST":
             return self._send(200, _page("Přihlášení appky — Aladin", f"""
 <form class=card method=post action="/zarizeni">
@@ -2397,7 +2580,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 </form>"""), HTML)
         if not self._same_origin():
             return self._send(403, error_page("Tohle jde jen z téhle stránky."), HTML)
-        token = self.accounts.issue_token(user, "Appka · " + z["label"], mfa=True)
+        token = self.accounts.issue_token(user, "Appka · " + z["label"], mfa=plne)
         with _ticket_lock:
             z["token"], z["user"] = token, user
         return self._send(200, _page("Hotovo — Aladin", """
@@ -2520,12 +2703,13 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         form = self._read_form()
         now = time.time()
         if form.get("akce") == "start":
-            secret = totp.new_secret()
+            relace_klic = hashlib.sha256(self._cookies().get(config.SESSION_COOKIE, "").encode()).hexdigest()
+            secret = _rozdelane_2fa(user["id"], relace_klic)
             with _ticket_lock:
                 for k, (_s, exp) in list(_2fa_nove.items()):
                     if exp < now:
                         _2fa_nove.pop(k, None)
-                _2fa_nove[user["id"]] = (secret, now + 15 * 60)
+                _2fa_nove[user["id"]] = (secret, now + NASTAVENI_2FA_TTL)
             uri = totp.uri(secret, user["email"])
             return self._json({"secret": secret, "klic": totp.grouped(secret), "uri": uri,
                                "qr": qr.svg(uri, quiet=2, scale=5)})
@@ -2541,11 +2725,10 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"error": "Nastavení vypršelo, začni znovu."}, 400)
         code = str(form.get("code") or "")
         if not totp.verify(secret, code):
-            locked, left = self._failed(keys)
-            return self._json({"error": "Kód nesedí. " + (locked or tries_left(left))},
-                              429 if locked else 400)
+            return self._json({"error": KOD_NESEDI}, 400)      # bez zámku, viz _login_second
         with _ticket_lock:
             _2fa_nove.pop(user["id"], None)
+        _rozdelane_2fa_smaz(user["id"])
         recovery = self.accounts.enable_totp(user["id"], secret)
         self.accounts.second_factor(user["id"], code, allow_recovery=False)
         self.accounts.fail_clear(keys[0][0])
@@ -2662,8 +2845,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 _errlog("reakce ve sdíleném chatu", exc)
                 return self._json({"error": "Reakci se nepodařilo uložit."}, 500)
 
-        # Čtení a psaní — vždycky přes majitelův hub, a jen když mu prostor běží
-        # (kvůli dívání se neprobouzí spící prostor).
+        # Čtení a psaní — vždycky přes majitelův hub. Kvůli dívání se spící prostor
+        # neprobouzí; zpráva nebo příloha od toho, kdo smí psát, ho zapne.
         if route == "/gw/relace/priloha":
             if method != "POST" or not self._account_post_ok():
                 return self._json({"error": "Přílohu jde poslat jen z hubu."}, 403)
@@ -2724,31 +2907,36 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                                           "from": (query.get("from") or ["0"])[0]}
         owner = shared.ACCOUNTS.by_id(entry.get("owner")) if shared.ACCOUNTS else None
         proc = self.hubs.procs.get(entry.get("owner")) if self.hubs else None
-        if not owner or not proc or not proc.alive():
+        if not owner or not self.hubs:
+            if tool != "sdilet_cteni":
+                return self._json({"error": "Majitel už tu účet nemá."}, 404)
+        if tool == "sdilet_cteni" and (not owner or not proc or not proc.alive()):
             # Majitelův prostor neběží — číst jde i tak, přímo z uloženého přepisu
-            # (jen čtení, bez „Claude pracuje“). Psát se do chatu bez prostoru nedá.
-            if tool == "sdilet_cteni":
-                path = relace.prepis_offline(owner, entry.get("chat"))
-                if path:
-                    from hub import cteni as _cteni
-                    try:
-                        start = max(0, int(args.get("from") or 0))
-                    except (TypeError, ValueError):
-                        start = 0
-                    result = _cteni.read(path, start, tail=not start)
-                    result["pracuje"] = False
-                    result["bezi"] = False
-                    if _role != "majitel":
-                        result["blocks"] = relace.pro_ostatni(rid, entry, result.get("blocks"))
-                    relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user,
-                                       majitel_offline=True)
-                    relace.reakce_do(result, owner, entry["chat"], user, _role,
-                                     (query.get("reakce") or ["0"])[0])
-                    return self._json(result)
-            return self._json({"offline": True, "zprava": "Majitel má prostor vypnutý — zpráva by nikam nedošla. "
-                                                          "Čtení funguje, psát jde, až ho zapne."})
+            # (jen čtení, bez „Claude pracuje“).
+            path = relace.prepis_offline(owner, entry.get("chat"))
+            if path:
+                from hub import cteni as _cteni
+                try:
+                    start = max(0, int(args.get("from") or 0))
+                except (TypeError, ValueError):
+                    start = 0
+                result = _cteni.read(path, start, tail=not start)
+                result["pracuje"] = False
+                result["bezi"] = False
+                if _role != "majitel":
+                    result["blocks"] = relace.pro_ostatni(rid, entry, result.get("blocks"))
+                relace.pridej_stav(result, relace.verejne(user, rid, entry), _role, user,
+                                   majitel_offline=True)
+                relace.reakce_do(result, owner, entry["chat"], user, _role,
+                                 (query.get("reakce") or ["0"])[0])
+                return self._json(result)
+            return self._json({"offline": True, "zprava": "Majitel má prostor vypnutý a uložený chat "
+                                                          "se nepodařilo přečíst."})
         try:
-            result = mcp._hub_call(self, owner, tool, args, timeout=20)
+            if tool == "sdilet_cteni":
+                result = mcp._hub_call(self, owner, tool, args, timeout=20)
+            else:
+                result = self._volat_sdileny(owner, entry, tool, args)
         except mcp.ToolError as exc:
             return self._json({"error": str(exc)}, 502)
         if tool == "sdilet_cteni":
@@ -3177,16 +3365,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"ok": True, "path": znacka, "na_pocitac": True})
             args = {"chat": entry["chat"], "name": str(form.get("name") or "")[:120], "data": str(form.get("data") or "")}
             try:
-                try:
-                    res = mcp._hub_call(self, owner, "sdilet_priloha", args, timeout=60)
-                except mcp.ToolError as exc:
-                    if "zavřený" not in str(exc):
-                        raise
-                    # Chat je zavřený (nebo prostor spal): otevřít, stejně jako u zprávy, a znovu.
-                    mcp._hub_call(self, owner, "sdilet_otevrit", {"chat": entry["chat"],
-                                                                  "title": entry.get("titulek") or ""}, timeout=90)
-                    time.sleep(4)
-                    res = mcp._hub_call(self, owner, "sdilet_priloha", args, timeout=60)
+                res = self._volat_sdileny(owner, entry, "sdilet_priloha", args, timeout=60)
             except mcp.ToolError as exc:
                 return self._json({"error": str(exc)}, 502)
             relace._log(owner, "odkaz-priloha", rid, ip=self._client_ip())
@@ -3216,21 +3395,25 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             relace.host_napsal(rid, hid)
             return self._json({"ok": True, "na_pocitac": True})
         try:
-            result = mcp._hub_call(self, owner, nastroj, args, timeout=30)
+            result = self._volat_sdileny(owner, entry, nastroj, args)
         except mcp.ToolError as exc:
-            if "zavřený" not in str(exc):
-                return self._json({"error": str(exc)}, 502)
-            # Majitel chat zavřel (nebo mu prostor spal): otevřít a poslat znovu.
-            try:
-                mcp._hub_call(self, owner, "sdilet_otevrit", {"chat": entry["chat"],
-                                                              "title": entry.get("titulek") or ""}, timeout=90)
-                time.sleep(4)
-                result = mcp._hub_call(self, owner, nastroj, args, timeout=30)
-            except mcp.ToolError as exc2:
-                return self._json({"error": str(exc2)}, 502)
+            return self._json({"error": str(exc)}, 502)
         relace._log(owner, "odkaz-zprava", rid, jmeno=jmeno, ip=self._client_ip())
         relace.host_napsal(rid, hid)
         return self._json({"ok": True, **(result if isinstance(result, dict) else {})})
+
+    def _volat_sdileny(self, owner, entry, nastroj, args, timeout=30):
+        """Zápis do sdíleného chatu. Volat až po ověření práva psát: spící prostor
+        se tím spustí a zavřený chat otevře, ať se na to nemusí klikat."""
+        try:
+            return mcp._hub_call(self, owner, nastroj, args, timeout=timeout)
+        except mcp.ToolError as exc:
+            if "zavřený" not in str(exc):
+                raise
+        mcp._hub_call(self, owner, "sdilet_otevrit", {"chat": entry["chat"],
+                                                      "title": entry.get("titulek") or ""}, timeout=90)
+        time.sleep(4)
+        return mcp._hub_call(self, owner, nastroj, args, timeout=timeout)
 
     def _relace_zapnout(self, method, user):
         """Zapnout sdílený chat znovu: spustí majiteli prostor, když spal, a otevře
@@ -3312,6 +3495,30 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         relace._log(user, "pokracovat", str(form.get("id") or form.get("ulozeny") or ""))
         return self._json({"ok": True, "chat": meta["id"], "hotovo": bool((result or {}).get("hotovo"))})
 
+    def _gw_tabule(self, method, user, query):
+        """Tabule sdílené mezi lidmi (gateway/tabule_sdilene.py). Okno na serveru
+        přihlášením prohlížeče, appka na počítači (user=None) tokenem zařízení."""
+        pc = user is None
+        if pc:
+            user = self._bearer()
+            if not user:
+                return self._json({"error": "Neplatný token."}, 401)
+        form = {}
+        if method == "POST":
+            if int(self.headers.get("Content-Length") or 0) > tabule_sdilene.MAX_TELO:
+                self.close_connection = True
+                return self._json({"error": "Je to moc velké."}, 413)
+            form = self._read_form()
+            if not pc and not self._account_post_ok():     # token cizí web nepošle
+                return self._json({"error": "Tohle jde jen v hubu."}, 403)
+        try:
+            out, kod = tabule_sdilene.api(user, method, urllib.parse.parse_qs(query),
+                                          form if isinstance(form, dict) else {})
+        except OSError as exc:
+            _errlog("sdílené tabule", exc)
+            return self._json({"error": "Nepodařilo se to uložit, zkus to prosím znovu."}, 500)
+        return self._json(out, kod)
+
     def _gw_shared_change(self, user):
         """Sdílené Obsidiany naklikáním (panel v hubu): založit, členové,
         odejít, smazat. Oprávnění ověřuje shared.py podle registru."""
@@ -3347,14 +3554,17 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
     def _gw_team(self, method, user):
         """Nastavení → Tým: lidé a jejich účty. Jen admin, změny jen z hubu."""
-        from . import tym
+        from . import brzda, tym
         if user.get("role") != "admin":
-            return self._json({"error": "Tým spravují admini."}, 403)
+            return self._json({"error": "Tým spravují administrátoři."}, 403)
         if method == "GET":
             from . import posta
             nastaveni = posta.verejne()
-            return self._json({"lide": tym.people(self.accounts, self.hubs), "ja": user["id"],
+            return self._json({"lide": tym.people(self.accounts, self.hubs, user), "ja": user["id"],
+                               "majitel": self.accounts.is_owner(user),
+                               "spravuje_predplatne": self.accounts.manages_subscriptions(user),
                                "dvafa": self.accounts.pravidlo.verejne(),
+                               "brzda": brzda.zapnuta(), **tym.stav_brzdy(self.accounts),
                                "posta": nastaveni is not None, "posta_nastaveni": nastaveni,
                                "ja_email": user.get("email", "")})
         if method != "POST":
@@ -3479,17 +3689,10 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         return hub_post(hub, name, payload, timeout)
 
     def _preved_prihlaseni(self, user):
-        """Nové přihlášení Clauda (připojené / odpojené předplatné) pošle do
-        běžícího prostoru — nové chaty na něm jedou hned, bez restartu.
-        Neběžící prostor ho vezme při startu sám (workspace.session_env)."""
-        proc = self.hubs.procs.get(user["id"]) if self.hubs else None
-        if not proc or not proc.alive():
-            return
-        env = workspace.session_env(user)
-        out = self._hub_call(proc, "predplatne-host", {"action": "prihlaseni", "env": {
-            k: env.get(k, "") for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")}}, timeout=10)
-        if out.get("ok"):
-            proc.auth_mark = workspace.auth_mark(user)
+        """Nové přihlášení Clauda do běžícího prostoru účtu
+        (HubManager.preved_prihlaseni)."""
+        if self.hubs:
+            self.hubs.preved_prihlaseni(user)
 
     def _owner_notice(self, owner, text):
         """Toast vlastníkovi — jen když jeho prostor běží (nebudí ho kvůli tomu)."""
@@ -3520,14 +3723,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             nazev = lambda: next((it["label"] for it in workspace.predplatna_verejne(owner)[0]   # noqa: E731
                                   if it["id"] == sid), "předplatné")
             try:
-                if akce == "odpojit":
-                    # Stejné jako „Odpojit“ u vlastníka: zpátky na firemní přístup.
-                    workspace.remove_predplatne(owner)
-                    pristup.log(owner["id"], user["id"], "predplatne-odpojit")
-                    self._preved_prihlaseni(owner)
-                    self._owner_notice(owner, f"{jmeno} odpojil(a) vlastní předplatné — nové chaty "
-                                              "jedou zase přes firmu.")
-                elif akce == "aktivovat":
+                if akce == "aktivovat":
                     n = nazev()
                     if workspace.set_active_predplatne(owner, sid):
                         self._preved_prihlaseni(owner)
@@ -3542,7 +3738,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                     pristup.log(owner["id"], user["id"], "predplatne-upravit", nazev=nazev())
                 elif akce == "odebrat":
                     n = nazev()
-                    if workspace.remove_predplatne(owner, sid):
+                    if workspace.odeber_predplatne(owner, sid, form.get("dalsi")):
                         self._preved_prihlaseni(owner)
                         pristup.log(owner["id"], user["id"], "predplatne-odebrat", nazev=n)
                         self._owner_notice(owner, f"{jmeno} odebral(a) předplatné „{n}“ z tvého prostoru.")
@@ -3554,22 +3750,33 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 except ValueError as exc:
                     return self._json({"error": str(exc)}, 400)
             if akce in ("prihlasit", "kod", "zrusit"):
+                from . import predplatna
+                ceka = predplatna.ceka(owner)
+                if ceka and ceka["server"]:
+                    # Administrátorovo přihlášení pro server: odkaz ani kód jen jemu.
+                    return self._json({"error": "Vlastník prostoru právě přihlašuje jiné předplatné — "
+                                                "zkus to za chvíli."}, 409)
+                if akce == "kod" and not ceka:
+                    return self._json({"error": ZNOVU_PRIHLASIT}, 409)
                 try:
                     hub = self.hubs.get(owner)
                 except RuntimeError as exc:
                     return self._json({"error": str(exc)}, 503)
                 action = {"prihlasit": "start", "kod": "kod", "zrusit": "zrusit"}[akce]
+                run = ""
                 if akce == "prihlasit":
                     # Nové předplatné, nebo obnovení vybraného (stejné místo i název).
-                    from . import predplatna
                     obnovit = str(form.get("obnovit") or "")[:16]
                     if obnovit and obnovit not in {it["id"] for it in workspace.predplatna_verejne(owner)[0]}:
                         return self._json({"error": "Tohle předplatné už neexistuje — obnov stránku."}, 400)
                     email = str(form.get("email") or "").strip()
-                    predplatna.cekej(owner, replace=obnovit, label=str(form.get("nazev") or "")[:80],
-                                     email=email, tarif=str(form.get("tarif") or ""))
+                    self._hub_call(hub, "predplatne-host", {"action": "zrusit"})
+                    run = predplatna.cekej(owner, replace=obnovit, label=str(form.get("nazev") or "")[:80],
+                                           email=email, tarif=str(form.get("tarif") or ""))
                 out = self._hub_call(hub, "predplatne-host",
-                                     {"action": action, "code": str(form.get("kod") or "")[:500]})
+                                     {"action": action, "run": run, "code": str(form.get("kod") or "")[:500]})
+                if akce == "zrusit":
+                    predplatna.zrus(owner)
                 pristup.log(owner["id"], user["id"], "predplatne-" + akce)
                 if out.get("error") and not out.get("state"):
                     return self._json({"error": out["error"]}, 502)
@@ -3582,8 +3789,12 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
         def rezim():
             # Vlastník pustil hosta spravovat předplatné — vidí všechna (bez tokenů).
-            return workspace.claude_state(owner)
+            st = workspace.claude_state(owner)
+            if st["zdroj"] == "server":
+                st.pop("label", None)          # jak se jmenuje, patří administrátorům
+            return st
         out = {"vlastnik": owner.get("name") or owner["email"], "vlastnik_email": owner["email"],
+               "server_dostupny": workspace.server_povolen(owner) and workspace.server_dostupny(),
                "rezim": rezim(), "prihlaseni": {"state": "idle", "url": "", "error": ""}, "ucet": {}}
         if out["rezim"].get("predplatna"):
             try:
@@ -3596,9 +3807,14 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             _errlog("predplatne spotreba", exc)
         proc = self.hubs.procs.get(owner["id"]) if self.hubs else None
         if proc and proc.alive():
+            ceka = predplatna.ceka(owner)
             st = self._hub_call(proc, "predplatne-host", {"action": "stav"}, timeout=10)
             out["ucet"] = st.get("account") or {}
-            out["prihlaseni"] = {k: st.get(k, "") for k in ("state", "url", "error")}
+            # Odkaz a průběh jen u přihlášení osobního předplatného vlastníka.
+            if ceka and not ceka["server"] and ceka["run"] == st.get("run"):
+                out["prihlaseni"] = {k: st.get(k, "") for k in ("state", "url", "error")}
+            else:
+                st = {}
             if st.get("state") == "token":
                 out["prihlaseni"], sid = self._vyzvedni_predplatne(
                     owner, proc, f"Správa předplatného: {jmeno}"[:80])
@@ -3613,7 +3829,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
     def _gw_ucty(self, method, user):
         """Statistiky → Uživatelé: kdo se kdy zaregistroval a naposledy přihlásil (jen správce)."""
         if user.get("role") != "admin":
-            return self._json({"error": "Přehled uživatelů vidí správci."}, 403)
+            return self._json({"error": "Přehled uživatelů vidí administrátoři."}, 403)
         if method == "POST":
             form = self._read_form()
             if not self._account_post_ok():
@@ -3624,6 +3840,9 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 return self._json({"error": "Neznámá akce."}, 400)
             if email == str(user.get("email") or "").lower():
                 return self._json({"error": "Sám sebe zablokovat nejde."}, 400)
+            target = self.accounts.get(email)
+            if target and target["role"] == "admin" and not self.accounts.is_owner(user):
+                return self._json({"error": "Účty ostatních administrátorů mění jen hlavní administrátor."}, 403)
             try:
                 self.accounts.set_disabled(email, akce == "blokovat")
             except ValueError as exc:
@@ -3635,26 +3854,37 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         from . import archiv
         lide = [{"email": r["email"], "name": r["name"], "role": r["role"], "created": r["created"],
                  "naposledy": r["naposledy"], "zarizeni": r["zarizeni"],
-                 "disabled": bool(r["disabled"]), "verejny": bool(r["verejny"])}
+                 "disabled": bool(r["disabled"]), "verejny": bool(r["verejny"]),
+                 "statistiky": bool(r["stats"])}
                 for r in archiv.bez_archivu(self.accounts.prehled())]
         return self._json({"lide": lide, "ted": time.time(), "ja": user.get("email")})
 
     def _gw_spotreba(self, method, user):
-        """Statistiky → Tým: spotřeba po lidech. Admin vidí všechny a nastavuje
-        týdenní limity (USD / procenta / tokeny, stopka) a výjimku do konce
-        týdne, ostatní jen sebe (a jestli jsou u svého limitu)."""
+        """Statistiky → Tým: spotřeba po lidech. Administrátor vidí všechny
+        a nastavuje týdenní limity (USD / procenta / tokeny, stopka) a výjimku
+        do konce týdne, správce všechny jen vidí, ostatní jen sebe."""
         from . import spotreba
         admin = user.get("role") == "admin"
         if method == "GET":
             from . import archiv
-            data = spotreba.prehled(archiv.bez_archivu(self.accounts.list()), None if admin else user["email"],
+            vsichni = admin or self.accounts.sees_statistics(user)
+            ucty = self.accounts.list()
+            data = spotreba.prehled(archiv.bez_archivu(ucty), None if vsichni else user["email"],
                                     wait=2.0)
             data["admin"] = admin
+            data["vsichni"] = vsichni
+            if vsichni:
+                externi = {r["id"] for r in ucty if r["verejny"]}
+                for row in data.get("lide") or []:
+                    row["externi"] = row["id"] in externi
+            if vsichni and not admin:
+                data["lide"] = [row if row["id"] == user["id"] else spotreba.jen_statistiky(row)
+                                for row in data.get("lide") or []]
             return self._json(data)
         if method != "POST":
             return self._json({"error": "Jen GET nebo POST."}, 405)
         if not admin:
-            return self._json({"error": "Limity nastavují admini."}, 403)
+            return self._json({"error": "Limity nastavují administrátoři."}, 403)
         form = self._read_form()
         if not self._account_post_ok():
             return self._json({"error": "Limity jde měnit jen v hubu."}, 403)
@@ -3662,6 +3892,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             row = next((r for r in self.accounts.list() if r["id"] == int(form.get("id"))), None)
             if not row:
                 raise ValueError("Tenhle člověk tu účet nemá.")
+            if row["owner"] and not self.accounts.is_owner(user):
+                return self._json({"error": "Účet hlavního administrátora mění jen on sám."}, 403)
             akce = str(form.get("akce") or "")
             if akce == "povolit":
                 do = spotreba.povolit(row["email"], user["email"])
@@ -3719,7 +3951,13 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if self.command == "POST":
             self._read_form()
         from . import spotreba
-        return self._json(registrace.stopka(spotreba.stopka_pro(self.accounts.list(), user), user))
+        out = registrace.stopka(spotreba.stopka_pro(self.accounts.list(), user), user)
+        if not out.get("stopka"):
+            from . import brzda, predplatna
+            st = predplatna.stopka(user) or brzda.stopka(user)
+            if st:
+                out = {**out, "stopka": st}
+        return self._json(out)
 
     def _gw_uloziste(self, method, user):
         """Nastavení → Úložiště: kolik kdo zabírá a čím, limity, úklid. Každý
@@ -3747,6 +3985,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 row = next((r for r in self.accounts.list() if r["id"] == int(form.get("id"))), None)
                 if not row:
                     raise ValueError("Tenhle člověk tu účet nemá.")
+                if row["owner"] and not self.accounts.is_owner(user):
+                    return self._json({"error": "Účet hlavního administrátora mění jen on sám."}, 403)
                 return self._json({"ok": True, "kvota": uloziste.set_limit(row["email"], form.get("gb"))})
             if akce in ("uklid", "rozbor"):
                 if not uloziste.spustit(akce):
@@ -4170,7 +4410,22 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             if not bearer and not self._account_post_ok():
                 return self._json({"error": "Jde to jen z nastavení aplikace."}, 403)
             form = self._read_form()
-            if form.get("pridat") and not bearer:
+            if "zdroj" in form:
+                # Předplatné serveru, nebo moje osobní — přepne si každý sám.
+                try:
+                    if workspace.prepni_zdroj(user, form.get("zdroj")):
+                        self._preved_prihlaseni(user)
+                except PermissionError as exc:
+                    return self._json({"error": str(exc)}, 403)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+            elif form.get("odpojit_klic") is True or form.get("odhlasit_ucet") is True:
+                # Vlastní klíč API / přihlášený účet: odpojit si ho smí každý sám.
+                done = (workspace.remove_own_api_key(user) if form.get("odpojit_klic") is True
+                        else workspace.remove_own_login(user))
+                if done:
+                    self._preved_prihlaseni(user)
+            elif form.get("pridat") and not bearer:
                 err = self._predplatne_pridat(user, form)
                 if err:
                     return err
@@ -4189,15 +4444,22 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         if pridani or (not bearer and query.get("pridani")):
             pridani = self._predplatne_pridani(user)
         state = workspace.claude_state(user)
+        state["vlastni_klic"] = workspace.has_own_api_key(user)
         proc = self.hubs.procs.get(user["id"]) if self.hubs else None
         state["running"] = bool(proc and proc.alive())
-        state["needs_restart"] = bool(state["running"] and
+        state["needs_restart"] = bool(state["running"] and not workspace.nezname(user) and
                                       proc.auth_mark != workspace.auth_mark(user))
         if pridano:
             state["pridano"] = pridano
         if pridani is not None:
             state["pridani"] = pridani
-        if query.get("limity") and state["predplatna"]:
+        if state["server_povolen"]:
+            # Stav a společný limit serveru; limit jen tomu, kdo na něm jede.
+            stav = predplatna.serverovy_stav(cekat=2.5 if query.get("limity") else 0.0)
+            if state["zdroj"] != "server":
+                stav = {"stav": stav["stav"], "nazev": "", "limit": None}
+            state["server"] = {**stav, "nazev": ""}
+        if query.get("limity") and (state["predplatna"] or state["mode"] == "predplatne"):
             try:
                 cekat = min(8.0, max(0.0, float((query.get("cekat") or ["0"])[0])))
             except ValueError:
@@ -4215,19 +4477,39 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         akce = str(form.get("pridat") or "")
         if akce not in ("start", "kod", "zrusit"):
             return self._json({"error": "Neznámá akce."}, 400)
+        # Kam token půjde, se rozhodne při startu; „kod“ a „zrusit“ se řídí tím,
+        # ne tím, co teď pošle stránka.
+        ceka = predplatna.ceka(user)
+        server = form.get("cil") == "server" if akce == "start" else bool(ceka and ceka["server"])
+        if (server or form.get("cil") == "server") and not self.accounts.manages_subscriptions(user):
+            if ceka and ceka["server"]:          # mezitím o roli přišel
+                predplatna.zrus(user)
+                proc = self.hubs.procs.get(user["id"]) if self.hubs else None
+                if proc and proc.alive():
+                    self._hub_call(proc, "predplatne-host", {"action": "zrusit"})
+            return self._json({"error": "Předplatné serveru spravují administrátoři."}, 403)
+        run = ""
         if akce == "start":
+            if server:
+                try:
+                    workspace.zkontroluj(workspace.SERVER)
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
             try:
                 hub = self.hubs.get(user)
             except RuntimeError as exc:
                 return self._json({"error": str(exc)}, 503)
-            predplatna.cekej(user, form.get("replace"), form.get("label"))
+            # Vždycky nový běh: rozdělané přihlášení s jiným cílem se nepřevezme.
+            self._hub_call(hub, "predplatne-host", {"action": "zrusit"})
+            run = predplatna.cekej(user, form.get("replace"), form.get("label"), server=server)
         else:
             hub = self.hubs.procs.get(user["id"]) if self.hubs else None
+            if akce == "kod" and not ceka:
+                return self._json({"error": ZNOVU_PRIHLASIT}, 409)
             if not hub or not hub.alive():
                 return self._json({"error": "Prostor neběží — začni přihlášení znovu."}, 409)
         out = self._hub_call(hub, "predplatne-host",
-                             {"action": {"start": "start", "kod": "kod", "zrusit": "zrusit"}[akce],
-                              "code": str(form.get("kod") or "")[:500]})
+                             {"action": akce, "run": run, "code": str(form.get("kod") or "")[:500]})
         if akce == "zrusit":
             predplatna.zrus(user)
         if out.get("error") and not out.get("state"):
@@ -4237,8 +4519,12 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
     def _predplatne_pridani(self, user):
         """Jak je na tom přidání v prostoru ({state, url, error}); hotový token
         si rovnou vyzvedne a uloží."""
+        from . import predplatna
         proc = self.hubs.procs.get(user["id"]) if self.hubs else None
         if not proc or not proc.alive():
+            return {"state": "idle", "url": "", "error": ""}
+        ceka = predplatna.ceka(user)
+        if ceka and ceka["server"] and not self.accounts.manages_subscriptions(user):
             return {"state": "idle", "url": "", "error": ""}
         st = self._hub_call(proc, "predplatne-host", {"action": "stav"}, timeout=10)
         out = {k: st.get(k, "") for k in ("state", "url", "error")}
@@ -4246,23 +4532,45 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             out, sid = self._vyzvedni_predplatne(user, proc, "v prostoru")
             if sid:
                 out["id"] = sid
+        elif st.get("state") in ("starting", "waiting") and (not ceka or ceka["run"] != st.get("run")):
+            out = {"state": "error", "url": "", "error": ZNOVU_PRIHLASIT}
         return out
 
     def _vyzvedni_predplatne(self, owner, proc, source):
         """Token z `claude setup-token` v hubu prostoru → k předplatným účtu.
         Vrací ({state, url, error}, id přidaného nebo "")."""
         from . import predplatna
-        token = self._hub_call(proc, "predplatne-host", {"action": "vyzvednout"}).get("token")
-        meta = predplatna.vyzvedni_meta(owner)
+        got = self._hub_call(proc, "predplatne-host", {"action": "vyzvednout"})
+        token = got.get("token")
+        if not token:                    # vyzvedl ho souběžný dotaz
+            return {"state": "idle", "url": "", "error": ""}, ""
+        meta = predplatna.vyzvedni_meta(owner, got.get("run"))
+        if not meta:
+            # Nevíme, komu token patří — neukládá se nikam.
+            del token, got
+            return {"state": "error", "url": "", "error": ZNOVU_PRIHLASIT}, ""
+        cil = owner
+        if meta["server"]:
+            # Mezitím mohl o roli přijít.
+            if not self.accounts.manages_subscriptions(owner):
+                return {"state": "error", "url": "", "error":
+                        "Předplatné serveru spravují administrátoři."}, ""
+            cil, source = workspace.SERVER, "administrátor"
         try:
-            sid = workspace.save_predplatne(owner, token, source, label=meta["label"],
+            sid = workspace.save_predplatne(cil, token, source, label=meta["label"],
                                             replace=meta["replace"], email=meta.get("email", ""),
                                             tarif=meta.get("tarif", ""))
         except ValueError as exc:
             return {"state": "error", "url": "", "error": str(exc)}, ""
         finally:
             del token
-        self._preved_prihlaseni(owner)
+        if meta["server"]:
+            from . import tym
+            tym._log(owner, "", "server-pridat")
+            if self.hubs:
+                self.hubs.preved_zmenene()
+        else:
+            self._preved_prihlaseni(owner)
         return {"state": "done", "url": "", "error": ""}, sid
 
     # ---- most na počítač uživatele (gateway/pocitac.py) ----
@@ -4941,7 +5249,9 @@ def serve():
     # assume_https zapneme, když je za bránou nginx s TLS (řekne to env).
     assume_https = os.environ.get("HUB_GW_ASSUME_HTTPS", "") == "1"
     gw = Gateway((config.HOST, config.PORT), accounts, hubs, assume_https)
-    from . import spotreba, uloziste
+    from . import budik, spotreba, uloziste
+    # Sleeping spaces wake up for their scheduled tasks.
+    budik.start(accounts, hubs)
     spotreba.sledovani(accounts.list)
     # Noční úklid, rozbor místa a oznámení (běží v samostatném procesu).
     uloziste.hlidac()

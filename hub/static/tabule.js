@@ -120,11 +120,20 @@
   function normalizuj(p, kdo) {
     if (!p || typeof p !== 'object') return null;
     const typ = ({rect: 'box', rectangle: 'box', ellipse: 'elipsa', circle: 'elipsa', arrow: 'sipka', line: 'cara',
-      path: 'cara', note: 'listek', sticky: 'listek', frame: 'sekce', section: 'sekce', table: 'tabulka'})[p.typ || p.type] || p.typ || p.type;
-    if (!['box', 'elipsa', 'sipka', 'cara', 'text', 'listek', 'sekce', 'tabulka'].includes(typ)) return null;
+      path: 'cara', note: 'listek', sticky: 'listek', frame: 'sekce', section: 'sekce', table: 'tabulka', image: 'obrazek'})[p.typ || p.type] || p.typ || p.type;
+    if (!['box', 'elipsa', 'sipka', 'cara', 'text', 'listek', 'sekce', 'tabulka', 'obrazek'].includes(typ)) return null;
     const q = {id: nid(), typ, barva: /^#[0-9a-f]{3,8}$/i.test(p.barva || p.color || '') ? (p.barva || p.color) : '',
       text: String(p.text || p.label || '').slice(0, 500), odClauda: true, kdo: kdo || ''};
     if (p.popis) q.popis = String(p.popis).slice(0, 120);
+    if (typ === 'obrazek') {
+      // Claude dává cestu k souboru; server ho při kreslení převezme (nactiObrazek).
+      q.soubor = String(p.soubor || p.file || p.path || '').slice(0, 500);
+      if (!q.soubor) return null;
+      q.x = cislo(p.x); q.y = cislo(p.y); q.w = Math.max(40, Math.min(4000, cislo(p.w || p.width, 400)));
+      q.h = cislo(p.h || p.height, 0) || q.w * 0.62;
+      q.volnaVyska = !cislo(p.h || p.height, 0);
+      return q;
+    }
     if (typ === 'tabulka') {
       const radky = p.radky || p.rows;
       q.radky = (Array.isArray(radky) ? radky : []).filter(Array.isArray).slice(0, 60)
@@ -151,8 +160,9 @@
   }
 
   /* ── stav tabule ───────────────────────────────────────────────────────── */
-  function deska(tab) {
-    const klic = klicTabu(tab);
+  const volna = (klic) => String(klic).startsWith('volna-');
+  function deska(tab, jiny) {
+    const klic = jiny || klicTabu(tab);
     if (!klic) return null;
     if (!DESKY[klic]) {
       DESKY[klic] = {klic, tab, prvky: [], zpet: [], vpred: [], hotove: [], poucen: false, cteni: {next: 0, src: ''},
@@ -162,14 +172,15 @@
     DESKY[klic].tab = tab;
     return DESKY[klic];
   }
-  let ulozT = null;
   function ulozit() {
     if (!D) return;
     const d = D;
-    clearTimeout(ulozT);
-    ulozT = setTimeout(() => {
-      api('tabule', {klic: d.klic, data: {prvky: d.prvky, hotove: d.hotove.slice(-200), poucen: d.poucen, view: d.view, pocatek: d.pocatek}})
-        .catch(() => {});
+    clearTimeout(d.ulozT);              // každá tabule zvlášť, přepnutí nesmí zahodit neuložené
+    d.ulozT = setTimeout(() => {
+      if (d.smazana) return;
+      if (sdilena(d.klic)) return void ulozSdilenou(d);
+      api('tabule', {klic: d.klic, data: {prvky: d.prvky, hotove: d.hotove.slice(-200), poucen: d.poucen, view: d.view, pocatek: d.pocatek,
+        nazev: d.nazev}}).catch((e) => toast('Tabule se neuložila: ' + e.message));
     }, 600);
   }
   function zmena(fn) {
@@ -186,7 +197,7 @@
     if (!D.zpet.length) return;
     D.vpred.push(JSON.stringify(D.prvky));
     D.prvky = JSON.parse(D.zpet.pop());
-    vybrane = null; kresli(); ulozit();
+    vybrane = []; kresli(); ulozit();
   }
   function vpred() {
     if (!D.vpred.length) return;
@@ -402,6 +413,14 @@
       }
     } else if (p.typ === 'tabulka') {
       tabulkaSvg(g, p);
+    } else if (p.typ === 'obrazek') {
+      const data = OBR[p.src];
+      if (data) g.appendChild(sv('image', {href: data, x: p.x, y: p.y, width: p.w, height: p.h, preserveAspectRatio: 'none'}));
+      else {
+        g.appendChild(sv('rect', {x: p.x, y: p.y, width: p.w, height: p.h, rx: 8, fill: V.sekce, stroke: V.sekceOkraj}));
+        g.appendChild(textEl([selhalo(p) ? 'obrázek nejde načíst' : 'obrázek se načítá…'], p.x + p.w / 2, p.y + p.h / 2, 14, V.inkoust, true));
+        nactiObrazek(p);
+      }
     } else if (p.typ === 'listek') {
       const fill = p.barva && LISTKY.includes(p.barva) ? p.barva : (p.odClauda ? '#fed7aa' : LISTKY[0]);
       g.appendChild(sv('rect', {x: p.x + 3, y: p.y + 4, width: p.w, height: p.h, rx: 4, fill: 'rgba(0,0,0,.12)'}));
@@ -414,6 +433,7 @@
   }
   function kresli() {
     if (!svet) return;
+    spojSipky();
     svet.textContent = '';
     // Sekce dospod, ať nepřekrývají, co je v nich.
     const razeni = D.prvky.slice().sort((a, b) => (b.typ === 'sekce') - (a.typ === 'sekce'));
@@ -468,14 +488,37 @@
   }
 
   /* ── výběr ─────────────────────────────────────────────────────────────── */
-  let vybrane = null;
+  let vybrane = [];                 // id vybraných prvků
+  const vybranePrvky = () => D.prvky.filter((p) => vybrane.includes(p.id));
+  const jedenVybrany = () => (vybrane.length === 1 ? D.prvky.find((q) => q.id === vybrane[0]) : null);
   function kresliVyber() {
     vrstvaVyber.textContent = '';
-    const p = vybrane && D.prvky.find((q) => q.id === vybrane);
-    if (!p) { vybrane = null; return; }
-    const r = ram(p);
-    vrstvaVyber.appendChild(sv('rect', {x: r[0] - 6, y: r[1] - 6, width: r[2] - r[0] + 12, height: r[3] - r[1] + 12,
-      fill: 'none', stroke: '#2563eb', 'stroke-width': 1.5 / D.view.z, 'stroke-dasharray': '5 4', rx: 4}));
+    const vyb = vybranePrvky();
+    vybrane = vyb.map((p) => p.id);
+    const z = D.view.z;
+    for (const p of vyb) {
+      const r = ram(p);
+      vrstvaVyber.appendChild(sv('rect', {x: r[0] - 6, y: r[1] - 6, width: r[2] - r[0] + 12, height: r[3] - r[1] + 12,
+        fill: 'none', stroke: '#2563eb', 'stroke-width': 1.5 / z, 'stroke-dasharray': '5 4', rx: 4}));
+    }
+    const p = vyb.length === 1 ? vyb[0] : null;
+    if (p && MENI_VELIKOST.includes(p.typ)) {
+      const r = ram(p), s = 12 / z;
+      vrstvaVyber.appendChild(sv('rect', {x: r[2] + 6 - s / 2, y: r[3] + 6 - s / 2, width: s, height: s, rx: s / 4,
+        fill: '#2563eb', class: 'tb-velikost'}));
+    } else if (p && p.typ === 'sipka') {
+      // Za konce se šipka přepojuje na jiný tvar.
+      [p.body[0], p.body[p.body.length - 1]].forEach((b, i) => vrstvaVyber.appendChild(sv('circle',
+        {cx: b[0], cy: b[1], r: 7 / z, fill: '#ffffff', stroke: '#2563eb', 'stroke-width': 2.5 / z, class: 'tb-konec', 'data-konec': i})));
+    }
+  }
+  /* Ukáže tvar, kterého se konec šipky právě chytne. */
+  function zvyrazniCil(bod, sipka) {
+    const q = tvarPod(bod, sipka);
+    if (!q) return;
+    const r = ram(q);
+    vrstvaVyber.appendChild(sv('rect', {x: r[0] - 5, y: r[1] - 5, width: r[2] - r[0] + 10, height: r[3] - r[1] + 10, rx: 10,
+      fill: 'rgba(37,99,235,.08)', stroke: '#2563eb', 'stroke-width': 2.5 / D.view.z}));
   }
 
   /* ── ovládání plátna ───────────────────────────────────────────────────── */
@@ -504,13 +547,44 @@
     const n = ev.button === 1 || mezernik || nastroj === 'ruka' ? 'ruka' : nastroj;
     if (n === 'ruka') { tah = {typ: 'ruka', s: [ev.clientX, ev.clientY], v: {...D.view}}; return; }
     if (n === 'vyber') {
-      const p = prvekPod(ev);
-      vybrane = p ? p.id : null;
-      kresliVyber();
-      if (p) {
+      const uchyt = document.elementFromPoint(ev.clientX, ev.clientY);
+      const trida = (uchyt && uchyt.getAttribute && uchyt.getAttribute('class')) || '';
+      const sam = jedenVybrany();
+      if (sam && (trida === 'tb-velikost' || trida === 'tb-konec')) {
         D.zpet.push(JSON.stringify(D.prvky)); D.vpred = [];
-        tah = {typ: 'presun', p, s: [x, y], posl: [x, y]};
-      } else tah = {typ: 'ruka', s: [ev.clientX, ev.clientY], v: {...D.view}};
+        if (trida === 'tb-velikost') tah = {typ: 'velikost', p: sam, s: [x, y], w: sam.w, h: sam.h};
+        else {
+          const i = +uchyt.getAttribute('data-konec');
+          sam[i ? 'na' : 'z'] = null;
+          tah = {typ: 'konec', p: sam, i};
+        }
+        return;
+      }
+      const p = prvekPod(ev);
+      if (p && ev.shiftKey) {                       // přidat do výběru / vyndat z něj
+        vybrane = vybrane.includes(p.id) ? vybrane.filter((i) => i !== p.id) : [...vybrane, p.id];
+        kresliVyber();
+        return;
+      }
+      if (p) {
+        if (!vybrane.includes(p.id)) vybrane = [p.id];
+        kresliVyber();
+        const prvky = vyber();                      // sekce veze i to, co v ní leží
+        const veze = new Set(prvky.map((q) => q.id));
+        D.zpet.push(JSON.stringify(D.prvky)); D.vpred = [];
+        for (const q of prvky) {
+          if (q.typ !== 'sipka') continue;
+          if (!veze.has(q.z)) q.z = null;
+          if (!veze.has(q.na)) q.na = null;
+        }
+        tah = {typ: 'presun', p, prvky, s: [x, y], posl: [x, y]};
+        return;
+      }
+      // Prázdné místo: myší se táhne výběrový rám, prstem se posouvá plocha.
+      const puvodni = ev.shiftKey ? vybrane : [];
+      vybrane = puvodni.slice();
+      kresliVyber();
+      tah = ev.pointerType === 'touch' ? {typ: 'ruka', s: [ev.clientX, ev.clientY], v: {...D.view}} : {typ: 'ram', s: [x, y], puvodni};
       return;
     }
     if (n === 'guma') { tah = {typ: 'guma', smazano: false}; gumuj(ev); return; }
@@ -553,8 +627,33 @@
     const [x, y] = naSvet(ev);
     if (tah.typ === 'guma') { gumuj(ev); return; }
     if (tah.typ === 'presun') {
-      posun(tah.p, x - tah.posl[0], y - tah.posl[1]);
+      if (Math.hypot(x - tah.s[0], y - tah.s[1]) * D.view.z > 3) tah.hnuto = true;
+      if (!tah.hnuto) return;
+      tah.prvky.forEach((q) => posun(q, x - tah.posl[0], y - tah.posl[1]));
       tah.posl = [x, y];
+      kresli();
+      return;
+    }
+    if (tah.typ === 'konec') {
+      tah.p.body[tah.i ? tah.p.body.length - 1 : 0] = [x, y];
+      kresli();
+      zvyrazniCil([x, y], tah.p);
+      return;
+    }
+    if (tah.typ === 'ram') {
+      const r = [Math.min(tah.s[0], x), Math.min(tah.s[1], y), Math.max(tah.s[0], x), Math.max(tah.s[1], y)];
+      const uvnitr = D.prvky.filter((q) => { const s = ram(q); return s[0] >= r[0] && s[1] >= r[1] && s[2] <= r[2] && s[3] <= r[3]; });
+      vybrane = [...new Set([...tah.puvodni, ...uvnitr.map((q) => q.id)])];
+      kresliVyber();
+      vrstvaVyber.appendChild(sv('rect', {x: r[0], y: r[1], width: r[2] - r[0], height: r[3] - r[1],
+        fill: 'rgba(37,99,235,.08)', stroke: '#2563eb', 'stroke-width': 1 / D.view.z}));
+      return;
+    }
+    if (tah.typ === 'velikost') {
+      const p = tah.p;
+      p.w = Math.max(30, tah.w + x - tah.s[0]);
+      // Obrázek drží poměr stran (Shift ho pustí), tvary se mění volně.
+      p.h = p.typ === 'obrazek' && !ev.shiftKey ? p.w * tah.h / tah.w : Math.max(30, tah.h + y - tah.s[1]);
       kresli();
       return;
     }
@@ -570,7 +669,7 @@
     if (p.typ === 'cara') {
       const z = p.body[p.body.length - 1];
       if (Math.hypot(z[0] - x, z[1] - y) > 1.5 / D.view.z) p.body.push([Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
-    } else if (p.typ === 'sipka') p.body[1] = [x, y];
+    } else if (p.typ === 'sipka') { p.body[1] = [x, y]; kresli(); zvyrazniCil([x, y], p); return; }
     else {
       p.w = x - tah.s[0]; p.h = y - tah.s[1];
       if (ev.shiftKey) { const m = Math.max(Math.abs(p.w), Math.abs(p.h)); p.w = Math.sign(p.w || 1) * m; p.h = Math.sign(p.h || 1) * m; }
@@ -587,7 +686,19 @@
     tah = null;
     if (t.typ === 'ruka') { ulozit(); return; }
     if (t.typ === 'guma') { if (t.smazano) { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); } return; }
-    if (t.typ === 'presun') { D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); return; }
+    if (t.typ === 'ram') { kresliVyber(); return; }
+    if (t.typ === 'presun' && !t.hnuto) {          // jen klepnutí: nic se nezměnilo
+      D.prvky = JSON.parse(D.zpet.pop());
+      vybrane = [t.p.id];
+      kresli();
+      return;
+    }
+    if (t.typ === 'presun' || t.typ === 'velikost' || t.typ === 'konec') {
+      // Přesunutá šipka se znovu chytí toho, u čeho teď končí.
+      for (const q of t.prvky || [t.p]) if (q.typ === 'sipka') navaz(q);
+      kresli();
+      D.zmenaOd = Date.now(); ulozit(); naplanujAuto(); return;
+    }
     if (t.typ === 'oblast') { if (t.r && t.r[2] - t.r[0] > 12) zeptatSeNa(t.r, t.el); else if (t.el) t.el.remove(); return; }
     const p = t.p;
     const r = ram(p);
@@ -602,6 +713,7 @@
       Object.assign(p, {x, y, w: Math.abs(p.w), h: Math.abs(p.h)});
     }
     D.zmenaOd = Date.now();
+    if (p.typ === 'sipka') navaz(p);
     kresli();
     ulozit();
     if (p.typ === 'box' || p.typ === 'elipsa' || p.typ === 'sekce') upravText(p, true);
@@ -652,8 +764,472 @@
     return ta;
   }
 
+  /* ── obrázky: Ctrl+V, přetažení, soubor, a cesta od Aladina ────────────── */
+  const OBR = {};                 // jméno → data: URL
+  const nacitani = new Map();
+  /* Failed loads (name → time). Kept here, never on the element: that is saved and synced. */
+  const chybneObr = new Map();
+  const ZNOVU_MS = 10000;
+  const selhalo = (p) => Date.now() - (chybneObr.get(p.src || p.soubor) || 0) < ZNOVU_MS;
+  function nactiObrazek(p) {
+    if (p.src && OBR[p.src]) return Promise.resolve();
+    const klic = p.src || p.soubor;
+    if (!klic || selhalo(p)) return Promise.resolve();
+    const deskaKlic = D && D.klic;          // the board may be switched while loading
+    if (!nacitani.has(klic)) {
+      nacitani.set(klic, stahniObrazek(p, deskaKlic)
+        .then((r) => { OBR[r.jmeno] = r.data; return r; }).finally(() => nacitani.delete(klic)));
+    }
+    return nacitani.get(klic).then(async (r) => {
+      if (!p.src) {
+        if (deskaKlic) await obrazekNaBranu(deskaKlic, r.data).catch((e) => toast(e.message));
+        p.src = r.jmeno; delete p.soubor;
+        if (p.volnaVyska) { const v = await rozmery(r.data); p.h = p.w * v.h / v.w; delete p.volnaVyska; }
+        ulozit();
+      }
+      kresli();
+    }, () => {
+      chybneObr.set(klic, Date.now());
+      if (D) kresli();
+      // A board member may still be uploading it: draw again later, which retries.
+      setTimeout(() => { if (D) kresli(); }, ZNOVU_MS + 50);
+    });
+  }
+  const rozmery = (url) => new Promise((ok, chyba) => {
+    const img = new Image();
+    img.onload = () => ok({w: img.naturalWidth || 1, h: img.naturalHeight || 1, img});
+    img.onerror = () => chyba(new Error('Obrázek nejde otevřít.'));
+    img.src = url;
+  });
+  function stred() {
+    const r = svg.getBoundingClientRect();
+    return [(r.width / 2 - D.view.x) / D.view.z, (r.height / 2 - D.view.y) / D.view.z];
+  }
+  function postavObrazek(jmeno, data, w, h, bod) {
+    OBR[jmeno] = data;
+    const k = Math.min(1, 640 / w, 480 / h), [x, y] = bod || stred();
+    const p = {id: nid(), typ: 'obrazek', src: jmeno, x: x - w * k / 2, y: y - h * k / 2, w: w * k, h: h * k};
+    zmena(() => D.prvky.push(p));
+    vyberNastroj('vyber');
+    vybrane = [p.id];
+    kresliVyber();
+  }
+  async function vlozSoubory(soubory, bod) {
+    for (const f of soubory.filter((s) => /^image\/(png|jpe?g|gif|webp|bmp|svg)/.test(s.type))) {
+      try {
+        let data = await new Promise((ok, chyba) => {
+          const c = new FileReader();
+          c.onload = () => ok(c.result); c.onerror = () => chyba(new Error('Soubor nejde přečíst.'));
+          c.readAsDataURL(f);
+        });
+        let {w, h, img} = await rozmery(data);
+        // Velké snímky obrazovky se zmenší, ať tabule zůstane svižná.
+        if (Math.max(w, h) > 1800 || f.size > 3e6 || !/^data:image\/(png|jpeg|gif|webp)/.test(data)) {
+          const k = Math.min(1, 1800 / Math.max(w, h)), c = document.createElement('canvas');
+          c.width = Math.round(w * k); c.height = Math.round(h * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          data = c.toDataURL(f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.9);
+          w = c.width; h = c.height;
+        }
+        const r = await api('tabule-obr', {data});
+        if (!D) return;
+        await obrazekNaBranu(D.klic, r.data);
+        postavObrazek(r.jmeno, r.data, w, h, bod);
+      } catch (e) { toast(e.message); }
+    }
+  }
+  /* Ctrl+V: kde stránka ke schránce nesmí (WebKit na počítači), událost paste nepřijde — zeptá se serveru. */
+  let vlozT = null;
+  function cekejNaVlozeni(vPoli) {
+    clearTimeout(vlozT);
+    vlozT = setTimeout(async () => {
+      if (!D || root.hidden) return;
+      try {
+        const c = await api('clipboard?which=clipboard');
+        if (c.image) {
+          const r = await api('tabule-obr', {soubor: c.image});
+          const v = await rozmery(r.data);
+          await obrazekNaBranu(D.klic, r.data);
+          postavObrazek(r.jmeno, r.data, v.w, v.h);
+        } else if (!vPoli) vlozText(c.text);
+      } catch (_) { if (!vPoli) vlozPrvky(schranka); }
+    }, 200);
+  }
+  const ZNACKA = 'aladin-tabule:';
+  let schranka = [];
+  /* Vybrané prvky; sekce bere i to, co v ní leží. */
+  function vyber() {
+    const vyb = vybranePrvky();
+    const ramy = vyb.filter((p) => p.typ === 'sekce').map(ram);
+    return D.prvky.filter((q) => vybrane.includes(q.id) || ramy.some((r) => {
+      const s = ram(q);
+      return s[0] >= r[0] - 4 && s[1] >= r[1] - 4 && s[2] <= r[2] + 4 && s[3] <= r[3] + 4;
+    }));
+  }
+  function vlozPrvky(prvky, posunout) {
+    if (!D || !prvky || !prvky.length) return;
+    const nova = {};
+    const kopie = JSON.parse(JSON.stringify(prvky)).filter((p) => p && typeof p === 'object' && typeof p.typ === 'string');
+    // A pasted text must not make the window read a file from disk.
+    kopie.forEach((p) => { const id = nid(); nova[p.id] = id; p.id = id; p.odClauda = false; delete p.soubor; });
+    kopie.forEach((p) => {
+      for (const k of ['z', 'na']) if (p[k]) p[k] = nova[p[k]] || null;    // šipka se drží kopií, ne originálů
+    });
+    if (posunout === undefined) {
+      const r = obsahRam(kopie), [x, y] = stred();
+      kopie.forEach((p) => posun(p, x - (r[0] + r[2]) / 2, y - (r[1] + r[3]) / 2));
+    } else kopie.forEach((p) => posun(p, posunout, posunout));
+    zmena(() => D.prvky.push(...kopie));
+    if (sdilena(D.klic)) prenesObrazky(D.klic, kopie);
+    vyberNastroj('vyber');
+    vybrane = kopie.map((p) => p.id);
+    kresliVyber();
+  }
+  /* Pictures pasted from another board have to reach the shared board too. */
+  async function prenesObrazky(klic, prvky) {
+    for (const p of prvky.filter((q) => q.typ === 'obrazek' && q.src)) {
+      try {
+        const data = OBR[p.src] || (await api('tabule-obr?jmeno=' + encodeURIComponent(p.src))).data;
+        await obrazekNaBranu(klic, data);
+      } catch (e) { toast(e.message); }
+    }
+  }
+  /* Do schránky přes server (na počítači stránka ke schránce nesmí), jinak přes prohlížeč. */
+  function kopiruj(vystrihnout) {
+    const v = vyber();
+    if (!v.length || String(global.getSelection() || '')) return;
+    schranka = JSON.parse(JSON.stringify(v));
+    const text = ZNACKA + JSON.stringify(schranka);
+    const pres = () => api('clipboard', {text, which: 'clipboard'}).catch(() => {});
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(pres);
+    else pres();
+    if (vystrihnout) zmena(() => { D.prvky = D.prvky.filter((p) => !v.some((q) => q.id === p.id)); vybrane = []; });
+  }
+  function duplikuj() {
+    const v = vyber();
+    if (!v.length) { toast('Nejdřív něco vyber (nástroj Výběr).'); return; }
+    vlozPrvky(v, 24);
+  }
+  function vlozText(text) {
+    text = String(text || '');
+    if (text.startsWith(ZNACKA)) {
+      try { vlozPrvky(JSON.parse(text.slice(ZNACKA.length))); } catch (_) { /* rozbité */ }
+    } else if (text.trim()) {
+      const [x, y] = stred();
+      zmena(() => D.prvky.push({id: nid(), typ: 'listek', x: x - 110, y: y - 70, w: 220, h: 140, text: text.trim().slice(0, 500), barva: LISTKY[0]}));
+    }
+  }
+  function pripojSchranku() {
+    const vPoli = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    document.addEventListener('paste', (ev) => {
+      if (!D || root.hidden) return;
+      const obrazky = [...((ev.clipboardData && ev.clipboardData.items) || [])]
+        .filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+      const text = (ev.clipboardData && ev.clipboardData.getData('text/plain')) || '';
+      if (obrazky.length || text) clearTimeout(vlozT);           // prázdná událost: obrázek dodá server
+      if (!obrazky.length && (vPoli(ev.target) || !text)) return;   // text do pole se píše normálně
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      if (obrazky.length) vlozSoubory(obrazky);
+      else vlozText(text);
+    }, true);
+    const plocha = root.querySelector('.tb-plocha');
+    plocha.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.stopPropagation(); ev.dataTransfer.dropEffect = 'copy'; });
+    plocha.addEventListener('drop', (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (D) vlozSoubory([...ev.dataTransfer.files], naSvet(ev));
+    });
+  }
+
+  /* ── šipky se drží tvarů ───────────────────────────────────────────────── */
+  const MENI_VELIKOST = ['box', 'elipsa', 'sekce', 'listek', 'obrazek'];
+  function tvarPod(bod, krome) {
+    let nej = null, plocha = Infinity;
+    for (const q of D.prvky) {
+      if (q === krome || q.body || q.typ === 'sekce') continue;
+      const r = ram(q), o = 14;
+      if (bod[0] < r[0] - o || bod[0] > r[2] + o || bod[1] < r[1] - o || bod[1] > r[3] + o) continue;
+      const s = (r[2] - r[0]) * (r[3] - r[1]);
+      if (s < plocha) { plocha = s; nej = q; }
+    }
+    return nej;
+  }
+  function navaz(p) {
+    const a = tvarPod(p.body[0], p), b = tvarPod(p.body[p.body.length - 1], p);
+    p.z = a ? a.id : null;
+    p.na = b && b !== a ? b.id : null;
+  }
+  /* Bod na okraji tvaru směrem k druhému konci šipky. */
+  function naOkraji(q, k) {
+    const r = ram(q), cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, rx = (r[2] - r[0]) / 2 + 4, ry = (r[3] - r[1]) / 2 + 4;
+    const dx = k[0] - cx, dy = k[1] - cy;
+    if (!dx && !dy) return [cx, cy];
+    const t = q.typ === 'elipsa' ? 1 / Math.hypot(dx / rx, dy / ry) : 1 / Math.max(Math.abs(dx) / rx, Math.abs(dy) / ry);
+    return [cx + dx * Math.min(1, t), cy + dy * Math.min(1, t)];
+  }
+  function spojSipky() {
+    const podle = new Map(D.prvky.map((p) => [p.id, p]));
+    const stredem = (q) => { const r = ram(q); return [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]; };
+    for (const p of D.prvky) {
+      if (p.typ !== 'sipka' || !p.body || p.body.length < 2) continue;
+      // Aladinovy šipky (a šablony) se chytí samy; co nakreslil člověk, rozhodne se při puštění.
+      if (p.z === undefined && p.na === undefined && p.odClauda) { const a = tvarPod(p.body[0], p), b = tvarPod(p.body[p.body.length - 1], p); if (a && b && a !== b) { p.z = a.id; p.na = b.id; } }
+      const a = p.z && podle.get(p.z), b = p.na && podle.get(p.na);
+      if (!a && !b) continue;
+      const od = a ? stredem(a) : p.body[0], kam = b ? stredem(b) : p.body[p.body.length - 1];
+      p.body = [a ? naOkraji(a, kam) : p.body[0], b ? naOkraji(b, od) : p.body[p.body.length - 1]];
+    }
+  }
+
+  /* ── šablony ───────────────────────────────────────────────────────────── */
+  const tvar = (id, typ, x, y, w, h, text) => ({id, typ, x, y, w, h, text, barva: BARVY[0]});
+  const spoj = (a, b) => ({id: 's' + a + b, typ: 'sipka', z: a, na: b, body: [[0, 0], [1, 1]], barva: BARVY[0]});
+  const SABLONY = [
+    ['Schéma', () => [tvar('a', 'box', 0, 0, 180, 80, 'Začátek'), tvar('b', 'box', 280, 0, 180, 80, 'Krok'),
+      tvar('c', 'box', 560, 0, 180, 80, 'Výsledek'), spoj('a', 'b'), spoj('b', 'c')]],
+    ['Myšlenková mapa', () => [tvar('s', 'elipsa', 300, 190, 220, 110, 'Téma'),
+      ...[[0, 0], [620, 0], [0, 420], [620, 420]].flatMap(([x, y], i) => [tvar('m' + i, 'box', x, y, 200, 70, 'Nápad ' + (i + 1)), spoj('s', 'm' + i)])]],
+    ['Náčrt obrazovky', () => [tvar('r', 'sekce', 0, 0, 900, 560, 'Obrazovka'), tvar('h', 'box', 20, 20, 860, 60, 'Horní lišta'),
+      tvar('n', 'box', 20, 100, 200, 440, 'Menu'), tvar('o', 'box', 240, 100, 640, 90, 'Nadpis a tlačítka'),
+      tvar('k1', 'box', 240, 210, 310, 150, 'Karta'), tvar('k2', 'box', 570, 210, 310, 150, 'Karta'), tvar('t', 'box', 240, 380, 640, 160, 'Seznam')]],
+  ];
+  function okenko(trida) {
+    const stare = root.querySelector('.' + trida);
+    root.querySelectorAll('.tb-menu').forEach((n) => n.remove());
+    if (stare) return null;
+    const m = el('div', 'tb-menu ' + trida);
+    root.appendChild(m);
+    setTimeout(() => document.addEventListener('pointerdown', function ven(ev) {
+      if (m.contains(ev.target)) return;
+      m.remove(); document.removeEventListener('pointerdown', ven, true);
+    }, true), 0);
+    return m;
+  }
+  function uTlacitka(m, b) {
+    const r = b.getBoundingClientRect(), z = root.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(z.width - 240, r.left - z.left)) + 'px';
+    m.style.top = Math.min(z.height - m.offsetHeight - 8, r.bottom - z.top + 6) + 'px';
+  }
+  function ukazSablony(ev) {
+    const b = ev.currentTarget, m = okenko('tb-sablony');
+    if (!m) return;
+    for (const [nazev, prvky] of SABLONY) {
+      const p = el('button', null, nazev);
+      p.onclick = () => { m.remove(); vlozPrvky(prvky()); ukazNa(obsahRam(D.prvky)); };
+      m.appendChild(p);
+    }
+    uTlacitka(m, b);
+  }
+
+  /* ── samostatné tabule: nepatří chatu, otevřou se z kteréhokoli ────────── */
+  function ukazPrepinac() {
+    const b = root.querySelector('.tb-prepinac');
+    b.textContent = (volna(D.klic) || sdilena(D.klic) ? D.nazev || 'Bez názvu' : 'Tabule tohoto chatu') + ' ▾';
+  }
+  async function prepni(klic, nazev) {
+    const tab = D.tab;
+    dokresliHned(); ulozit(); zrusOblast();
+    root.querySelectorAll('.tb-edit').forEach((n) => n.blur());
+    vybrane = []; clearInterval(cteniT);
+    if (klic && nazev) deska(tab, klic).nazev = nazev;
+    await otevri(tab, klic);
+    if (nazev && !sdilena(klic)) ulozit();
+  }
+  async function ukazTabule(ev) {
+    const b = ev.currentTarget, m = okenko('tb-tabule-menu');
+    if (!m) return;
+    const volba = (text, klic) => {
+      const p = el('button', D.klic === (klic || klicTabu(D.tab)) ? 'on' : null, text);
+      p.onclick = () => { m.remove(); prepni(klic); };
+      m.appendChild(p);
+    };
+    volba('Tabule tohoto chatu');
+    let sdilene = null;
+    try { sdilene = await brana(''); } catch (_) { /* appka na počítači bez brány: sdílet není přes co */ }
+    try { for (const t of (await api('tabule-seznam')).tabule) volba(t.nazev, t.klic); } catch (e) { toast(e.message); }
+    if (sdilene) {
+      for (const t of sdilene.tabule) volba(t.nazev + ' · sdílená', t.id);
+      const s = el('button', 'tb-sdilet', sdilena(D.klic) ? 'Kdo tabuli vidí…' : 'Sdílet tuhle tabuli…');
+      s.onclick = () => { m.remove(); ukazSdileni(b, sdilene); };
+      m.appendChild(s);
+    }
+    const nova = el('input');
+    nova.placeholder = 'Nová tabule: napiš název a Enter';
+    nova.maxLength = 80;
+    nova.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') m.remove();
+      if (e.key !== 'Enter' || !nova.value.trim()) return;
+      m.remove();
+      prepni('volna-' + Date.now().toString(36), nova.value.trim());
+    });
+    m.appendChild(nova);
+    if (volna(D.klic)) {
+      const pryc = el('button', 'tb-menu-pryc', 'Smazat tuhle tabuli');
+      pryc.onclick = async () => {
+        if (!pryc.dataset.jiste) { pryc.dataset.jiste = '1'; pryc.textContent = 'Opravdu? Klepni znovu'; return; }
+        const d = D;
+        d.smazana = true;               // rozdělané uložení by ji založilo znovu
+        try { await api('tabule', {klic: d.klic, smazat: true}); m.remove(); await prepni(); delete DESKY[d.klic]; }
+        catch (e) { d.smazana = false; toast(e.message); }
+      };
+      m.appendChild(pryc);
+    }
+    uTlacitka(m, b);
+  }
+
+  /* ── sdílené tabule: drží je brána (gateway/tabule_sdilene.py) ─────────── */
+  const sdilena = (klic) => String(klic).startsWith('sdil-');
+  let pres = false;                 // appka na počítači: před stránkou žádná brána není
+  async function brana(dotaz, telo) {
+    if (pres) return api('tabule-brana', {dotaz, telo});
+    const r = await fetch('/gw/tabule' + dotaz, telo === undefined ? {credentials: 'same-origin'} : {
+      method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
+      body: JSON.stringify(telo)});
+    let data;
+    try { data = await r.json(); } catch (_) { data = null; }
+    // No gateway in front of us: the local hub answers a plain „404“, which brana.js turns into `stara_brana`.
+    if (r.status === 404 && (!data || typeof data !== 'object' || data.stara_brana)) { pres = true; return brana(dotaz, telo); }
+    if (!r.ok || !data || data.error) throw new Error((data && data.error) || ('HTTP ' + r.status));
+    return data;
+  }
+  const otisky = (prvky) => new Map(prvky.map((p) => [p.id, JSON.stringify(p)]));
+  /* What other members sent never carries a file path to read. */
+  const odJinych = (prvky) => (prvky || []).map((p) => { const q = {...p}; delete q.soubor; return q; });
+  async function obrazekNaBranu(klic, data) {
+    if (sdilena(klic)) await brana('', {akce: 'obrazek', id: klic, data});
+  }
+  async function stahniObrazek(p, klic) {
+    if (!p.src) return api('tabule-obr', {soubor: p.soubor});
+    if (!sdilena(klic)) return api('tabule-obr?jmeno=' + encodeURIComponent(p.src));
+    const r = await brana('?id=' + klic + '&obr=' + encodeURIComponent(p.src));
+    api('tabule-obr', {data: r.data}).catch(() => {});      // kopie pro Aladina, ať ho umí otevřít
+    return r;
+  }
+  async function nactiSdilenou(d) {
+    const t = await brana('?id=' + d.klic);
+    d.nazev = t.nazev; d.verze = t.verze;
+    d.prvky = odJinych(t.prvky);
+    d.zaklad = otisky(d.prvky);
+    return {};
+  }
+  /* Co udělali ostatní, se promítne do plátna i do historie Zpět — vrácení mé změny nesmaže cizí. */
+  function prevezmi(d, t) {
+    const nove = otisky(odJinych(t.prvky));
+    const mazat = new Set([...d.zaklad.keys()].filter((id) => !nove.has(id)));
+    const menit = new Map([...nove].filter(([id, v]) => d.zaklad.get(id) !== v));
+    const slouc = (prvky, drzMoje) => {
+      const out = prvky.filter((p) => !mazat.has(p.id)).map((p) => {
+        if (!menit.has(p.id) || (drzMoje && d.zaklad.get(p.id) !== JSON.stringify(p))) return p;
+        return JSON.parse(menit.get(p.id));
+      });
+      const mam = new Set(out.map((p) => p.id));
+      // Co jsem sám smazal a ještě neodeslal, se nevrací.
+      for (const [id, v] of menit) if (!mam.has(id) && !d.zaklad.has(id)) out.push(JSON.parse(v));
+      return out;
+    };
+    d.prvky = slouc(d.prvky, true);
+    d.zpet = d.zpet.map((s) => JSON.stringify(slouc(JSON.parse(s), false)));
+    d.vpred = d.vpred.map((s) => JSON.stringify(slouc(JSON.parse(s), false)));
+    d.zaklad = nove; d.verze = t.verze; d.nazev = t.nazev;
+  }
+  const rozdelano = () => tah || root.querySelector('.tb-edit') || (D && D.kresli);
+  async function obnovSdilenou(d) {
+    if (d.ptaSe || !d.zaklad || rozdelano()) return;
+    d.ptaSe = true;
+    try {
+      const t = await brana('?id=' + d.klic + '&verze=' + d.verze);
+      if (t.prvky && D === d && !rozdelano() && !d.posilaZmeny) { prevezmi(d, t); kresli(); }
+    } catch (e) {
+      if (/nemáš/.test(e.message) && D === d) { toast('Sdílení téhle tabule skončilo.'); delete DESKY[d.klic]; prepni(); }
+    } finally { d.ptaSe = false; }
+  }
+  async function ulozSdilenou(d) {
+    if (!d.zaklad) return;
+    if (d.posilaZmeny) { d.znovu = true; return; }
+    // A picture still being loaded from disk goes out once it has its name.
+    const ted = otisky(d.prvky.filter((p) => p.typ !== 'obrazek' || p.src));
+    const zmeny = [...ted].filter(([id, v]) => d.zaklad.get(id) !== v).map(([, v]) => JSON.parse(v));
+    const smazane = [...d.zaklad.keys()].filter((id) => !ted.has(id));
+    if (!zmeny.length && !smazane.length) return;
+    d.posilaZmeny = true;
+    try {
+      const t = await brana('', {akce: 'ulozit', id: d.klic, zmeny, smazane});
+      // Odeslané je teď společný základ; co přibylo mezitím, pošle se příště.
+      zmeny.forEach((p) => d.zaklad.set(p.id, JSON.stringify(p)));
+      smazane.forEach((id) => d.zaklad.delete(id));
+      if (D === d && !rozdelano()) { prevezmi(d, t); kresli(); }
+    } catch (e) {
+      toast('Tabule se neuložila: ' + e.message);
+    } finally {
+      d.posilaZmeny = false;
+      if (d.znovu) { d.znovu = false; ulozSdilenou(d); }
+    }
+  }
+  function ukazSdileni(tlacitko, sdilene) {
+    const m = okenko('tb-sdileni');
+    if (!m) return;
+    const t = sdilene.tabule.find((x) => x.id === D.klic);
+    if (t && !t.spravuje) {
+      m.appendChild(el('div', 'tb-menu-p', 'Vidí ji: ' + t.clenove.map((c) => c.name || c.email).join(', ')));
+    } else {
+      m.appendChild(el('div', 'tb-menu-p', sdilene.lide.length ? 'Komu tabuli nasdílet' : 'V týmu zatím nikdo další není.'));
+    }
+    const volby = [];
+    if (!t || t.spravuje) {
+      for (const c of sdilene.lide) {
+        const l = el('label', 'tb-menu-volba');
+        const cb = el('input');
+        cb.type = 'checkbox'; cb.value = c.email;
+        cb.checked = !!t && t.clenove.some((x) => x.email === c.email);
+        l.append(cb, el('span', null, c.name || c.email));
+        volby.push(cb);
+        m.appendChild(l);
+      }
+      const ok = el('button', 'tb-menu-ok', t ? 'Uložit' : 'Nasdílet');
+      ok.hidden = !sdilene.lide.length;
+      ok.onclick = async () => {
+        const emaily = volby.filter((c) => c.checked).map((c) => c.value);
+        if (!t && !emaily.length) { toast('Vyber aspoň jednoho člověka.'); return; }
+        ok.disabled = true;
+        try {
+          if (t) await brana('', {akce: 'clenove', id: t.id, emaily});
+          else await nasdilej(emaily);
+          m.remove();
+          toast('Sdílení uloženo. Ostatní tabuli najdou v přepínači nahoře.');
+        } catch (e) { toast(e.message); ok.disabled = false; }
+      };
+      m.appendChild(ok);
+    }
+    if (t) {
+      const tlPryc = (text, vsem) => {
+        const pryc = el('button', 'tb-menu-pryc', text);
+        pryc.onclick = async () => {
+          if (!pryc.dataset.jiste) { pryc.dataset.jiste = '1'; pryc.textContent = 'Opravdu? Klepni znovu'; return; }
+          try { await brana('', {akce: 'smazat', id: t.id, vsem}); m.remove(); delete DESKY[t.id]; await prepni(); }
+          catch (e) { toast(e.message); }
+        };
+        m.appendChild(pryc);
+      };
+      tlPryc(t.muj ? 'Smazat tabuli všem' : 'Odejít z tabule', false);
+      if (!t.muj && t.spravuje) tlPryc('Smazat tabuli všem', true);
+    }
+    uTlacitka(m, tlacitko);
+  }
+  /* Z tabule chatu nebo samostatné udělá sdílenou: přenesou se prvky i obrázky. */
+  async function nasdilej(emaily) {
+    const puvodni = D.klic;
+    const nazev = volna(puvodni) ? D.nazev : (D.tab && D.tab.title) || 'Tabule';
+    const obrazky = D.prvky.filter((p) => p.typ === 'obrazek');
+    await Promise.all(obrazky.map(nactiObrazek));
+    const t = await brana('', {akce: 'zalozit', nazev, emaily, prvky: D.prvky.filter((p) => p.typ !== 'obrazek' || p.src)});
+    for (const p of obrazky) if (OBR[p.src]) await brana('', {akce: 'obrazek', id: t.id, data: OBR[p.src]});
+    await prepni(t.id, t.nazev);
+    if (volna(puvodni)) { delete DESKY[puvodni]; api('tabule', {klic: puvodni, smazat: true}).catch(() => {}); }
+  }
+
   /* ── export do PNG a odeslání ──────────────────────────────────────────── */
-  function png(oblast) {
+  async function png(oblast) {
+    await Promise.all(D.prvky.filter((p) => p.typ === 'obrazek').map(nactiObrazek));
     const vse = D.prvky.filter((p) => !p.skryty);
     const r = oblast || obsahRam(vse);
     const pad = oblast ? 0 : 40;
@@ -710,7 +1286,7 @@
         f = await png(oblast);
         text = (await api('tabule-poslat', {png: f.png, prvky: proPopis(d.prvky, f.x, f.y, oblast), w: f.w, h: f.h,
           poznamka: (oblast ? 'Otázka k označené části tabule: ' : '') + (poznamka || (oblast ? 'Co si o téhle části myslíš?' : '')),
-          navod: !d.poucen})).text;
+          navod: !d.poucen, sdilena: sdilena(d.klic)})).text;
       } else if (!d.poucen) text = (await api('tabule-poslat', {poznamka})).text;
       const ok = IO.posli ? IO.posli(tab, text) : false;
       if (ok === false) throw new Error('Zprávu teď nejde odeslat. Vrať se do chatu a zkus to tam.');
@@ -927,6 +1503,7 @@
   }
   function prijmiKresbu(blok, kdo, animovat) {
     if (D.hotove.includes(blok.hash) || D.fronta.some((f) => f.hash === blok.hash)) return;
+    if ((volna(D.klic) || sdilena(D.klic)) && !animovat) { D.hotove.push(blok.hash); return; }
     const d = blok.data;
     const prvky = (Array.isArray(d.prvky) ? d.prvky : Array.isArray(d.elements) ? d.elements : []).slice(0, 400)
       .map((p) => normalizuj(p, d.kdo || kdo)).filter(Boolean);
@@ -1253,7 +1830,7 @@
     root = el('div', 'tb');
     root.hidden = true;
     root.innerHTML =
-      '<div class="tb-hlava"><div class="tb-nazev"><b>Tabule</b><span class="tb-chat"></span></div>' +
+      '<div class="tb-hlava"><div class="tb-nazev"><b>Tabule</b><span class="tb-chat"></span></div><button class="tb-btn tb-prepinac" title="Přepnout na jinou tabuli nebo založit novou"></button>' +
       '<div class="tb-hl-akce"><button class="tb-btn tb-vz-prep" title="Barva plátna, tvary a jak má Aladin kreslit" aria-expanded="false">Vzhled</button>' +
       '<button class="tb-btn tb-rail-prep" title="Rozhovor a co Aladin dělá">Rozhovor</button>' +
       '<button class="tb-btn tb-export" title="Stáhnout tabuli jako PNG">PNG</button>' +
@@ -1295,13 +1872,20 @@
       b.style.setProperty('--c', c);
       b.title = 'Barva';
       b.onclick = () => { barva = c; lista.querySelectorAll('.tb-barva').forEach((x) => x.classList.toggle('on', x === b));
-        const p = vybrane && D.prvky.find((q) => q.id === vybrane);
-        if (p) zmena(() => { p.barva = p.typ === 'listek' ? LISTKY[BARVY.indexOf(c) % LISTKY.length] : c; }); };
+        const vyb = D ? vybranePrvky() : [];
+        if (vyb.length) zmena(() => { for (const p of vyb) p.barva = p.typ === 'listek' ? LISTKY[BARVY.indexOf(c) % LISTKY.length] : c; }); };
       if (c === barva) b.classList.add('on');
       lista.appendChild(b);
     }
     lista.appendChild(el('span', 'tb-odd'));
-    const akce = [['Zpět (Ctrl+Z)', '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>', () => zpet()],
+    const soubor = el('input');
+    soubor.type = 'file'; soubor.accept = 'image/*'; soubor.multiple = true; soubor.hidden = true;
+    soubor.onchange = () => { vlozSoubory([...soubor.files]); soubor.value = ''; };
+    root.appendChild(soubor);
+    const akce = [['Vložit obrázek (nebo Ctrl+V, nebo přetáhni)', '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 18l5-5 4 4 3-3 4 4"/>', () => soubor.click()],
+      ['Duplikovat vybrané (Ctrl+D)', '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/>', () => duplikuj()],
+      ['Šablony', '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>', (ev) => ukazSablony(ev)],
+      ['Zpět (Ctrl+Z)', '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>', () => zpet()],
       ['Znovu (Ctrl+Shift+Z)', '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>', () => vpred()],
       ['Smazat vše', '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', () => {
         if (!D.prvky.length) return;
@@ -1349,6 +1933,7 @@
       ulozit();
     }, {passive: false});
     root.querySelector('.tb-x').onclick = zavri;
+    root.querySelector('.tb-prepinac').onclick = ukazTabule;
     const pole = root.querySelector('.tb-pozn');
     root.querySelector('.tb-poslat').onclick = () => poslat(pole.value.trim(), oblast);
     root.querySelector('.tb-oblast').onclick = zrusOblast;
@@ -1382,13 +1967,19 @@
     document.addEventListener('keydown', (ev) => {
       if (!D || root.hidden) return;
       const t = ev.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const vPoli = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+      const ctrl = (ev.ctrlKey || ev.metaKey) && !ev.altKey ? ev.key.toLowerCase() : '';
+      if (ctrl === 'v') { cekejNaVlozeni(vPoli); return; }
+      if (vPoli) return;
+      if (ctrl === 'c' || ctrl === 'x') { kopiruj(ctrl === 'x'); return; }
       if (ev.key === 'Escape') { if (hlasBezi()) return; if (tah) tah = null; else if (oblast) zrusOblast(); else zavri(); ev.preventDefault(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) vpred(); else zpet(); return; }
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'y') { ev.preventDefault(); vpred(); return; }
-      if ((ev.key === 'Delete' || ev.key === 'Backspace') && vybrane) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'd') { ev.preventDefault(); duplikuj(); return; }
+      if (ctrl === 'a') { ev.preventDefault(); vyberNastroj('vyber'); vybrane = D.prvky.map((p) => p.id); kresliVyber(); return; }
+      if ((ev.key === 'Delete' || ev.key === 'Backspace') && vybrane.length) {
         ev.preventDefault();
-        zmena(() => { D.prvky = D.prvky.filter((p) => p.id !== vybrane); vybrane = null; });
+        zmena(() => { D.prvky = D.prvky.filter((p) => !vybrane.includes(p.id)); vybrane = []; });
         return;
       }
       if (ev.key === ' ') { mezernik = true; ev.preventDefault(); return; }
@@ -1399,7 +1990,7 @@
       }
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
       if (ev.key === 'Enter' && t && t.tagName === 'BUTTON') return;      // tlačítko si Enter zpracuje samo
-      const p = vybrane && D.prvky.find((q) => q.id === vybrane);
+      const p = jedenVybrany();
       const jdePsat = p && p.typ !== 'cara' && p.typ !== 'tabulka';
       if (ev.key === 'Enter') { if (jdePsat) { ev.preventDefault(); upravText(p); } return; }
       if (ev.key.length !== 1) return;
@@ -1408,6 +1999,7 @@
     }, true);
     document.addEventListener('keyup', (ev) => { if (ev.key === ' ') mezernik = false; });
     global.addEventListener('resize', () => { if (D && !root.hidden) pohled(); });
+    pripojSchranku();
   }
   function vyskaPole() {
     const p = root.querySelector('.tb-pozn');
@@ -1436,7 +2028,7 @@
       dispatchEvent: (e) => zivy().dispatchEvent(e), focus: () => zivy().focus(),
       setSelectionRange: (a, b) => zivy().setSelectionRange(a, b),
     };
-    H.mic(micB, vstup, {notice: toast});
+    H.mic(micB, vstup, {notice: toast, zapnout: false});
     // Konec nahrávání i přepisu: text se zase smí zavřít kliknutím jinam.
     new MutationObserver(() => {
       if (!micB.classList.contains('rec') && !micB.classList.contains('busy') && cil !== pole) cil._diktuje = false;
@@ -1449,13 +2041,13 @@
     nastroj = id;
     for (const k in tlacitka) tlacitka[k].classList.toggle('on', k === id);
     svg.dataset.nastroj = id;
-    if (id !== 'vyber') { vybrane = null; if (D) kresliVyber(); }
+    if (id !== 'vyber') { vybrane = []; if (D) kresliVyber(); }
   }
 
-  async function otevri(tab) {
+  async function otevri(tab, klic) {
     if (!tab) return;
     if (!root) postav();
-    const d = deska(tab);
+    const d = deska(tab, klic);
     if (!d) { toast('Tenhle tab nemá chat, ke kterému by tabule patřila.'); return; }
     D = d;
     root.hidden = false;
@@ -1467,18 +2059,21 @@
     if (!d.nacteno) {
       d.nacteno = true;
       try {
-        const out = await api('tabule?klic=' + encodeURIComponent(d.klic));
-        const s = out.data || {};
+        const s = sdilena(d.klic) ? await nactiSdilenou(d) : (await api('tabule?klic=' + encodeURIComponent(d.klic))).data || {};
         if (Array.isArray(s.prvky) && !d.prvky.length) d.prvky = s.prvky;
         if (Array.isArray(s.hotove)) d.hotove = s.hotove;
         if (s.poucen) d.poucen = true;
+        if (s.nazev) d.nazev = String(s.nazev);
         if (Array.isArray(s.pocatek)) d.pocatek = s.pocatek;
         if (s.view && Number.isFinite(s.view.z)) d.view = s.view;
-      } catch (_) { /* nová tabule */ }
+      } catch (e) { if (sdilena(d.klic)) { d.nacteno = false; toast(e.message); } /* jinak nová tabule */ }
       if (D !== d) return;
     }
     kresli();
+    // A new member has no saved view; bring what others drew onto the screen (phones).
+    if (sdilena(d.klic) && d.prvky.length) ukazNa(obsahRam(d.prvky));
     kresliRail();
+    ukazPrepinac();
     // Na počítači se dá hned psát; na telefonu by vyjela klávesnice přes plátno.
     if (!global.matchMedia || global.matchMedia('(hover: hover) and (pointer: fine)').matches) root.querySelector('.tb-pozn').focus();
     nactiCteni(true);
@@ -1491,6 +2086,7 @@
       nactiCteni(false);
       if (tik % 2 === 0) nactiAgenty();
       if (tik % 4 === 0) sleduj(true);
+      if (sdilena(D.klic)) obnovSdilenou(D);
       kresliRail();
     }, 1500);
   }

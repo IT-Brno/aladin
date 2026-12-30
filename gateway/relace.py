@@ -107,6 +107,8 @@ def role(user, entry):
     uid = int(user["id"])
     if entry.get("owner") == uid:
         return "majitel"
+    if shared.verejny(user):
+        return ""                       # external: no access to the team's chats
     if uid in entry.get("psat", []):
         return "pise"
     groups = [g for g in entry.get("skupiny") or [] if firmy.ve_skupine(user, g)]
@@ -908,7 +910,8 @@ def verejne(user, rid, entry):
 def pridej_stav(result, pub, moje_role, user=None, majitel_offline=False):
     """K odpovědi s přepisem přidá, kdo chat sdílí, kdo se dívá, co smím a jak se
     jmenuju (podle toho viewer pozná, které bubliny jsou moje)."""
-    psat = moje_role in ("majitel", "pise") and not majitel_offline
+    # Právo psát platí i s vypnutým prostorem: odeslání zprávy ho samo zapne.
+    psat = moje_role in ("majitel", "pise")
     result["relace"] = {"majitel": pub["majitel"], "titulek": pub["titulek"],
                         "clenove": pub["clenove"], "diva": pub["diva"], "pisou": pub["pisou"],
                         "role": moje_role, "psat": psat, "ja": jmeno(user) if user else "",

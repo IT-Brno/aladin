@@ -26,7 +26,7 @@ import threading
 import time
 import urllib.request
 
-from . import core
+from . import core, vlastni_klic
 
 TTL = 60            # jak dlouho platí odpověď brány (dotaz chodí s každou zprávou)
 HOOK = "stopka_hook.py"
@@ -88,10 +88,33 @@ def stav(cerstve=False):
             "stejne_predplatne": bool(st.get("stejne"))}
 
 
-def zablokovano():
+def zapomen():
+    """Příští dotaz jde na bránu; kdyby neodpověděla, platí dosavadní odpověď."""
+    with _lock:
+        _cache["t"] = 0.0
+
+
+def zablokovano(cerstve=False):
     """Stopka, která tu platí ({"text", "do", …}), nebo None."""
-    st = stav().get("stopka")
-    return st if isinstance(st, dict) and st.get("text") else None
+    st = stav(cerstve).get("stopka")
+    if not (isinstance(st, dict) and st.get("text")):
+        return None
+    # Brzda, jejíž čas uběhl, neplatí, i když brána zrovna neodpovídá.
+    if st.get("brzda") and float(st.get("do") or 0) <= time.time():
+        return None
+    return st
+
+
+def plati_pro(st, agent="", cwd=""):
+    """Does this stop hold a tab of `agent` working in `cwd`? The administrator's
+    weekly stop holds everything. The brake and a missing server subscription
+    (`predplatne`) only what runs on that subscription: Claude Code without a
+    key of its own."""
+    if not st or not (st.get("brzda") or st.get("predplatne")):
+        return bool(st)
+    if (agent or core.default_agent()) != "claude":
+        return False
+    return not vlastni_klic.vlastni_klic(cwd, home=core.HOME)
 
 
 def pri_startu():

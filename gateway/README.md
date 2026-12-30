@@ -101,10 +101,54 @@ restartuje hned, jinak hub nabídne restart. Přehled a ruční správa:
 
     claude-hub-admin predplatne status              # kdo jede na čem, kdy token vyprší
     claude-hub-admin predplatne set jmeno@firma.cz  # vložit token ručně (ze setup-token)
-    claude-hub-admin predplatne remove jmeno@firma.cz
+    claude-hub-admin predplatne remove jmeno@firma.cz --id <číslo>
 
-Jedno předplatné patří jednomu člověku; sdílet ho mezi účty nejde (podmínky
-Anthropicu).
+**Předplatné serveru.** Vedle vlastních předplatných účtů má server svůj seznam
+(`claude-predplatne/server.json`, 0600). Spravuje ho každý administrátor
+(⚙ → Členové → *Předplatné serveru*: přidat přihlášením nebo tokenem,
+přejmenovat, přepnout aktivní pro celý server, odebrat); uložený token aplikace
+nikomu nevydá. Na serveru totéž:
+
+    claude-hub-admin predplatne set --server
+    claude-hub-admin predplatne list --server
+    claude-hub-admin predplatne use --server --id <číslo | api>
+    claude-hub-admin predplatne remove --server --id <číslo>
+    claude-hub-admin predplatne zdroj jmeno@firma.cz --na server|vlastni
+
+- Každý účet má v Nastavení → Účet jeden seznam: **Předplatné serveru** a pod
+  ním osobní předplatná (může jich mít víc), používá se právě jedno. Návrat
+  ze serveru na osobní si pamatuje naposledy používané. Kdo odebírá právě
+  používané, vybere, na čem jet dál (nic se nezvolí samo; z příkazové řádky
+  `predplatne remove … --dalsi server|<číslo>`). Přepíná si každý sám,
+  administrátor komukoli (vidí jen názvy), a tlačítkem *Přepnout
+  všechny na předplatné serveru* všem naráz (účet hlavního administrátora za něj
+  nikdo nepřepne). Vlastní předplatná zůstávají uložená i nepoužitá; připojením
+  nebo výběrem vlastního se účet přepne na osobní.
+- Dokud si nikdo nezvolí, rozhoduje stav: kdo má vlastní předplatné, klíč API
+  jen pro sebe nebo je v prostoru přihlášený svým účtem, zůstává na svém;
+  ostatní jedou na serveru, jakmile na něm něco je.
+- Externí účty a účty z veřejné registrace na předplatné serveru samy nejedou;
+  administrátor to může účtu povolit (volby leží v `claude-predplatne/volby.json`).
+- Klíč API serveru (`apikey set`) je v seznamu jako jedna z voleb. Dokud
+  administrátor nic nepřepne, zůstává aktivní i po přidání předplatného.
+- Změna platí v běžících prostorech hned (z `claude-hub-admin` do minuty),
+  rozdělanou práci nepřeruší; spící prostory ji dostanou při probuzení.
+- Poškozený soubor (`volby.json`, `server.json`, `<účet>.json`) se nepovažuje
+  za prázdný: platí poslední dobrá kopie vedle něj (`*.dobra`), nic se do něj
+  nezapisuje a aplikace ukáže chybu. Oprava: kopii vrátit na místo původního
+  souboru. Bez kopie zpráva neodejde a běžící prostor zůstane, jak je.
+- *Přepnout všechny* jde jen na server s funkčním předplatným nebo klíčem API.
+  Kdo je na server zapsaný a ten pro něj nic nemá (i po `apikey remove`),
+  dostane chybu, ne přihlášení v prostoru.
+- Přihlášení nového předplatného platí 15 minut a token se uloží jen tam, kam
+  při startu mířilo; jinak se zahodí a začne se znovu.
+- Když se aktivní předplatné odebere nebo jeho přihlášení přestane platit, nic
+  jiného se samo nepoužije: administrátor i lidé to vidí a nová zpráva neodejde,
+  dokud se nevybere jiné (nebo se člověk nepřepne na osobní).
+- Účty na předplatném serveru mají **společné limity** a token mají v prostředí
+  svého prostoru, takže kdo v prostoru pracuje, se k němu dostane. Jestli je
+  sdílení předplatného mezi lidmi v souladu s podmínkami Anthropicu, si musí
+  ověřit provozovatel serveru.
 
 `apikey set --user <e-mail>` dá jednomu účtu **vlastní klíč**: má pak v Console
 svůj strop, ve spotřebě je poznat a kdo si klíč v prostoru přečte z prostředí,
@@ -145,6 +189,50 @@ v `HUB_WEB` a běžícímu do minuty přes `/api/web-host`. Hub ho zapíše do
 že má web na té adrese a jak na něj nahrávat (curl přes TLS). Totéž jde přes
 `/gw/tym` (akce `web`, `web-pryc`; heslo se nevrací).
 
+### Role a typy účtů
+
+* **Hlavní administrátor** — právě jeden (po aktualizaci nejstarší aktivní admin).
+  Jako jediný dává a bere roli administrátora a nastavuje odchozí poštu. Jeho
+  účet nikdo jiný nemění. Administrátorů může být víc.
+* **Administrátor** — přidává a odebírá členy, spravuje předplatná serveru i všech
+  účtů (připojit, přepnout, odebrat; uložený token nikdy nevidí), určuje správce a typ
+  členů. Stávající admini jsou po aktualizaci administrátoři. Heslo k účtu s vlastním
+  předplatným nedostanou.
+* **Správce** — jen vidí statistiky a spotřebu všech.
+* **Člen** — interní, nebo externí (oddělený od týmu jako účet z veřejné registrace).
+  Přepnutím na externího přijde o všechen týmový přístup (sdílené Obsidiany,
+  napojení, tabule, chaty, cizí prostory). Po návratu na interního se členství
+  vrátí, jen osobní přístupy do cizích prostorů je potřeba udělit znovu.
+
+Token předplatného je v prostředí prostoru, takže kdo se do účtu přihlásí, dosáhne
+na něj.
+
+    claude-hub-admin majitel [jmeno@firma.cz]        # vypsat / předat
+    claude-hub-admin role jmeno@firma.cz admin|spravce|clen
+    claude-hub-admin typ jmeno@firma.cz interni|externi
+    claude-hub-admin predplatne list jmeno@firma.cz
+    claude-hub-admin predplatne remove jmeno@firma.cz --id <číslo>
+
+### Brzda sdíleného předplatného
+
+`gateway/brzda.py`, ve výchozím stavu vypnutá (Nastavení → Členové, nebo
+`claude-hub-admin brzda zapnout|vypnout`). Platí jen pro účty na předplatném
+serveru; kdo jede na osobním, toho se netýká a zpráva mu nabídne přepnutí. Nová zpráva počká, když je z 5hodinového nebo týdenního limitu vyčerpáno
+víc, než dovoluje čára; rozdělaná práce doběhne. Bez čerstvých údajů o limitu
+nebrzdí.
+Netýká se tabů jiných agentů než Claude Code a tabů na vlastním klíči
+(`hub/vlastni_klic.py`). Zprávy a naplánované úlohy, které kvůli brzdě čekají,
+přežijí uspání i restart prostoru: budík (`gateway/budik.py`) ho vzbudí, až je
+brzda pustí.
+
+**Pro koho:** všem na předplatném serveru (výchozí), nebo jen vybraným účtům —
+v Nastavení → Členové zaškrtávací seznam, na serveru
+`claude-hub-admin brzda pro vsichni` / `brzda pro jmeno@firma.cz …`
+(`brzda stav` výběr vypíše). Čára se vždy měří z celkového čerpání serveru.
+Nový účet se do výběru sám nepřidá, smazaný z něj vypadne. Změna z aplikace
+platí v běžících prostorech hned, z příkazové řádky do minuty. Nastavení je
+v `brzda.json` (poškozený: platí kopie `brzda.json.dobra`, nic se nezapisuje).
+
 ## Přihlášení a dvoufázové ověření
 
 Po hesle brána chce ještě šesticiferný kód z aplikace v mobilu (TOTP,
@@ -153,7 +241,7 @@ Povinné je pro všechny — pravidlo serveru (`gateway/dvafa.py`, soubor
 `dvafa.json` vedle databáze). `HUB_GW_REQUIRE_2FA=0` mění jen výchozí hodnotu,
 dokud pravidlo nikdo neuložil.
 
-- **Pravidlo** mění správce v Nastavení → Účet → Členové (Povinné pro všechny
+- **Pravidlo** mění administrátor v Nastavení → Účet → Členové (Povinné pro všechny
   / Dobrovolné + odklad 0, 3, 7, 14, 30 dní), nebo
   `claude-hub-admin 2fa pravidlo [povinne|vypnout] [--odklad DNY]`. Zapnout
   povinné v hubu smí jen správce, který ověření sám má. Změny jdou do `tym.jsonl`.
@@ -362,12 +450,12 @@ s rolí; jeden účet může být ve víc firmách. Dnešní firemní Obsidian j
   klienti a podkategorie (nebo projekty) a tabulka „kdo kam vidí“, smazání
   firmy (generál / admin; složka se odloží do `firmy/_smazana-<zkratka>-<čas>`).
   Brána `GET/POST /gw/firmy`, změny jen ze stránky hubu (`X-Hub-Account`).
-- **V hubu: prostor okna.** Vedle „Server“ v hlavičce je přepínač *Osobní /
+- **V hubu: prostor okna.** Vybírá se čipem místa dole u pole na psaní: *Osobní /
   firmy* (každé okno zvlášť, `sessionStorage`). Podle něj se řídí „Nový chat“
   (ve firmě fialový, chat firmy), seznam chatů a taby (jiný prostor je
   schovaný, běží dál), Projekty (ve firmě **Klienti** — klienti a podkategorie,
-  jak je prostor vidí, u každé „+ chat“), Obsidian i úvodní stránka (v osobním
-  prostoru dlaždice firem, ve firmě její klienti). Chat firmy běží ve složce
+  jak je prostor vidí, u každé „+ chat“), Obsidian i úvodní stránka (ve firmě
+  její klienti). Chat firmy běží ve složce
   `~/firmy/<zkratka>[/<klient>/<podkategorie>]` — podle ní hub pozná, kam patří,
   a v podkategorii dostane Claude pokyn začít jejím `CLAUDE.md`. Tab patří
   jedné firmě (`HUB_VAULT=firma:<zkratka>`, pokyn jen pro ni). Obsidian firmy je
@@ -646,6 +734,27 @@ brána pozná, jestli prostor žije (čte `cgroup.procs`, nespouští nic), a p�
 ho zastavuje — celý, i s Claude Code a vším, co v něm běží. Nečinný se uspí po
 `HUB_GW_IDLE_SLEEP`; psaní do terminálu (websocket) se počítá jako aktivita.
 
+Uspaný prostor s naplánovanou úlohou brána v termínu sama probudí
+(`gateway/budik.py`, kontrola jednou za minutu). Probuzení nikdy neuspí cizí
+prostor a nechává jedno místo volné pro lidi; když místo není, zkouší to dál
+(úlohy se dohánějí do 12 hodin).
+
+Prostor s vlastním spouštěčem úloh může brány požádat o další buzení souborem
+`~/.claude/hub-buzeni.json` (stejný zápis času jako u plánů agentů):
+
+```json
+{"buzeni": [{"typ": "pracovni", "cas": "06:50"},
+            {"typ": "tydne", "cas": "18:00", "dny": [6]},
+            {"typ": "hodinove", "cas": "00:15"}]}
+```
+
+`typ` je `denne`, `pracovni`, `tydne` (`dny` 0 = pondělí), `hodinove` (platí jen
+minuty) nebo `mesicne` (`den` 1–28). Soubor smí mít nejvýš 16 KB a 20 položek,
+neplatná položka se přeskočí. Prostor se takhle probudí nejvýš jednou za hodinu;
+termín, který se nestihne do hodiny, propadá. Brána prostor jen spustí — spouštěč
+si musí prostor po startu nastartovat sám a má `HUB_GW_IDLE_SLEEP` (30 min), než
+se prostor bez prohlížeče a bez pracujícího tabu zase uspí.
+
 Naráz smí běžet `HUB_GW_MAX_SESSIONS` prostorů — když není nastavené, podle
 paměti stroje (600 MB na prostor, nejmíň 4). Při plném stropu brána uspí
 jen prostor, ke kterému není připojený žádný prohlížeč a kde se aspoň
@@ -686,7 +795,7 @@ proxuje do instance hubu toho uživatele.
 | `POST /gw/pocitac/ukol` | počítač si stáhne úkol na později (`take`) nebo hlásí jeho stav (`state`) | `Authorization: Bearer` |
 | `GET /gw/pocitac` | připojené počítače a úkoly na později — štítek a karta v prostoru | cookie |
 | `GET /gw/claude` | na čem Claude v prostoru jede (předplatné / klíč API / přihlášení / nic) a jestli čeká na restart | `Authorization: Bearer` nebo cookie |
-| `POST /gw/claude` | připojit (`token`) nebo odpojit (`remove`) vlastní předplatné | `Authorization: Bearer`, z prohlížeče cookie + `X-Hub-Account` |
+| `POST /gw/claude` | připojit (`token`) nebo odpojit (`remove`) vlastní předplatné, přepnout zdroj (`zdroj`: `server` / `vlastni`), přidat předplatné serveru (`pridat` + `cil: server`, jen administrátor) | `Authorization: Bearer`, z prohlížeče cookie + `X-Hub-Account` |
 
 Appka i prohlížeč můžou být otevřené naráz — obě okna jsou jen pohled do
 jednoho hubu. Výpis tabů jde do všech, tab otevřený, přejmenovaný nebo zavřený
@@ -827,7 +936,7 @@ S oddělenými účty prostorů (`HUB_GW_UCTY=1`) se mezi lidmi neslučuje.
 `HUB_GW_OZNAMENI_DNI` (4) dny, dřív jen při zhoršení (ok → blízko → nad);
 nepřečtené se nepřipomíná. Text a zadání pro Clauda napíše `claude -p
 --model $HUB_GW_ROZBOR_MODEL` (sonnet) bez nástrojů, MCP a nastavení, na
-společném klíči API, jinak na předplatném toho člověka, jinak na přihlášení
+společném klíči API, jinak na předplatném, na kterém ten člověk jede, jinak na přihlášení
 účtu `hub`; bez Clauda (nebo `HUB_GW_ROZBOR_CLAUDE=0`) šablona. Na konec
 zadání se vždy přidá pevný odstavec: ověřit velikosti, ukázat seznam a nic
 nemazat bez souhlasu, na Obsidian, chaty a projekty nesahat.

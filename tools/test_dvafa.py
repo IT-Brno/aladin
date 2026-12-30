@@ -121,7 +121,7 @@ class Brana(unittest.TestCase):
             self.a.db.execute("DELETE FROM login_fails")
 
     # ── HTTP ────────────────────────────────────────────────────────────────
-    def req(self, method, path, form=None, token=None, json_=False, hub=False):
+    def req(self, method, path, form=None, token=None, json_=False, hub=False, cookies=""):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         headers = {"Origin": "http://" + self.host}
         body = None
@@ -138,6 +138,8 @@ class Brana(unittest.TestCase):
             headers["X-Hub-Account"] = "1"
         if token:
             headers["Cookie"] = "gw_session=" + token
+        if cookies:
+            headers["Cookie"] = "; ".join(filter(None, [headers.get("Cookie"), cookies]))
         c.request(method, path, body=body, headers=headers)
         r = c.getresponse()
         data = r.read().decode("utf-8", "replace")
@@ -250,9 +252,38 @@ class Brana(unittest.TestCase):
         st, data, _ = self.req("POST", "/gw/zarizeni", {"label": "PC"}, json_=True)
         n = json.loads(data)["n"]
         st, page, _ = self.req("POST", "/zarizeni", {"n": n}, token=tok)
-        self.assertIn("Nejdřív dvoufázové ověření", page)
+        self.assertEqual(st, 303)                                    # zapamatovat, kam se vrátit
+        st, page, _ = self.req("GET", "/zarizeni?n=" + n, token=tok, cookies="hub_zar=" + n)
+        self.assertIn("Zapni dvoufázové ověření", page)              # rovnou tady, bez „později“
+        self.assertNotIn("Nastavím později", page)
         st, data, _ = self.req("GET", "/gw/zarizeni?n=" + n)
         self.assertEqual(json.loads(data)["stav"], "ceka")          # appka token nedostala
+
+    def test_parovani_appky_zapne_overeni_cestou(self):
+        """Kdo ověření nemá, zapne si ho na téže stránce a brána ho vrátí potvrdit appku."""
+        st, data, _ = self.req("POST", "/gw/zarizeni", {"label": "PC"}, json_=True)
+        n = json.loads(data)["n"]
+        st, page, _ = self.req("POST", "/login", {"email": self.email, "password": HESLO}, cookies="hub_zar=" + n)
+        ticket = re.search(r'name=ticket value="([^"]+)"', page).group(1)
+        klic = re.search(r'data-klic="([^"]+)"', page).group(1)
+        st, page, tok = self.req("POST", "/login/2fa", {"ticket": ticket, "code": totp.code_at(klic, int(time.time()) // 30)}, cookies="hub_zar=" + n)
+        self.assertIn("/zarizeni?n=" + n, page)                      # záložní kódy a dál k appce
+        st, page, _ = self.req("GET", "/zarizeni?n=" + n, token=tok)
+        self.assertIn("Povolit", page)
+        self.req("POST", "/zarizeni", {"n": n}, token=tok)
+        st, data, _ = self.req("GET", "/gw/zarizeni?n=" + n)
+        self.assertTrue(self.platny(json.loads(data)["token"]))
+
+    def test_parovani_appky_bez_povinneho_overeni(self):
+        self.pravidlo.uloz(False, 0)
+        tok = self.a.issue_token(self.a.by_id(self.uid), "heslem")
+        st, data, _ = self.req("POST", "/gw/zarizeni", {"label": "PC"}, json_=True)
+        n = json.loads(data)["n"]
+        self.req("POST", "/zarizeni", {"n": n}, token=tok)
+        st, data, _ = self.req("GET", "/gw/zarizeni?n=" + n)
+        appka = json.loads(data)["token"]
+        self.assertTrue(self.platny(appka))
+        self.assertEqual(self.a.token_mfa(appka), dvafa.MFA_HESLO)   # za plné přihlášení se nevydává
 
     def test_zmena_hesla_nepovysi_odklad(self):
         self.pravidlo.uloz(True, 7)
@@ -283,6 +314,34 @@ class Brana(unittest.TestCase):
         self.assertFalse(self.platny(jinde))       # jinde jen heslem → přihlásit znovu s kódem
         st, data, _ = self.req("POST", "/gw/2fa/setup", {"akce": "start"}, token=tok, hub=True)
         self.assertEqual(st, 400)                                    # už zapnuté
+
+    def test_nastaveni_prezije_navrat_z_aplikace(self):
+        """Odskok do ověřovací aplikace a nové načtení: tentýž prohlížeč má stejný
+        klíč, jiný dostane jiný — a špatný kód účet nezamkne."""
+        udaje = {"email": self.email, "password": HESLO}
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+
+        def prihlas(cookie=""):
+            c.request("POST", "/login", urllib.parse.urlencode(udaje),
+                      {"Content-Type": "application/x-www-form-urlencoded", "Cookie": cookie,
+                       "Origin": "http://" + self.host})
+            r = c.getresponse()
+            page = r.read().decode()
+            return page, (r.getheader("Set-Cookie") or "").split(";")[0], \
+                page.split('data-klic="')[1].split('"')[0]
+        page, cookie, klic = prihlas()
+        self.assertIn("otpauth://totp/", page)
+        self.assertTrue(cookie.startswith("hub_2fa="))
+        self.assertEqual(prihlas(cookie)[2], klic)
+        self.assertNotEqual(prihlas()[2], klic)
+        page = prihlas(cookie)[0]
+        for _ in range(6):
+            st, chyba, tok = self.req("POST", "/login/2fa", {"ticket": self.ticket(page), "code": "000000"})
+            self.assertIn("Kód nesedí", chyba)
+            self.assertNotIn("zablok", chyba)
+        st, _page, tok = self.req("POST", "/login/2fa", {"ticket": self.ticket(page), "code": kod(klic)})
+        self.assertTrue(self.platny(tok))
+        self.assertNotIn(self.uid, [k[0] for k in server._2fa_rozdelane])   # po zapnutí se zahodí
 
     # ── MCP (napojení z appky Claude) ───────────────────────────────────────
     def test_mcp_bez_2fa_nedostane_napojeni(self):

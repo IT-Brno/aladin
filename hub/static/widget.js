@@ -51,9 +51,17 @@ function obarvi() {
   document.documentElement.dataset.theme = tmavy ? 'dark' : 'light';
 }
 async function nactiVzhled() {
-  try { STATE = await api('state'); obarvi(); } catch (_) { /* zkusí se po připojení */ }
+  try { STATE = await api('state'); obarvi(); zamkni(); } catch (_) { /* zkusí se po připojení */ }
 }
 systemTmavy.addEventListener('change', obarvi);
+
+/* Bez přihlášení k serveru jen tlačítko do okna s přihlášením (hub/account.py, zamceno). */
+const zamceno = () => !!(STATE && STATE.config && STATE.config.zamceno);
+function zamkni() {
+  $('prihlas').hidden = !zamceno();
+  $('pole').hidden = $('chaty').hidden = zamceno();
+}
+$('prihlasit').onclick = () => ukaz('');
 
 /* ── seznam ────────────────────────────────────────────────────────────── */
 let mistni = [];
@@ -61,6 +69,7 @@ let otisk = '';
 let nakresleno = '';
 let nacitam = null;
 function nactiChaty() {
+  if (zamceno()) return Promise.resolve();
   nacitam = nacitam || (async () => {
     const nic = () => null;
     const [chaty, zrc, rel, bezi] = await Promise.all([api('chats' + (otisk ? '?h=' + otisk : '')), api('zrcadlo').catch(nic),
@@ -184,6 +193,7 @@ function pripoj() {
     const m = JSON.parse(ev.data);
     if (m.t === 'widget-zavri') window.close();
     else if (m.t === 'widget-vzhled') nactiVzhled();
+    else if (m.t === 'prihlaseni') nactiVzhled().then(nactiChaty);
     else if (m.t === 'pripominka') hlaska(m.titulek + ': ' + m.text);
     else if (m.t === 'okno-jdi' && /^http:\/\/127\.0\.0\.1:\d+\//.test(m.url || '')) {
       const u = new URL(m.url);

@@ -179,6 +179,9 @@
   function kresli() {
     if (!PAGE || PAGE.hidden) return;
     const a = POHLED.id ? agent(POHLED.id) : null;
+    const vlakno = POHLED.co === 'vlakno' && !!a && !!global.HubVlakno && global.HubVlakno.zapnuto();
+    PAGE.classList.toggle('vlakno', vlakno);
+    if (vlakno) return global.HubVlakno.show(vnitrek(), a, {list: () => jdi('seznam'), detail: () => jdi('detail', a.id)});
     if (POHLED.co === 'detail' && a) return kresliDetail(a);
     if (POHLED.co === 'editor') return kresliEditor(a || POHLED.navrh || null);
     return kresliSeznam();
@@ -269,7 +272,7 @@
     card.appendChild(el('div', 'pp-desc', a.popis || prvniRadek(a.pokyny) || 'Bez popisu'));
     card.appendChild(stavRadek(a));
     const foot = el('div', 'ps-karta-tl');
-    const napsat = tl('Napsat', 'primary ps-napsat', (ev) => { ev.stopPropagation(); novyChat(a); });
+    const napsat = tl('Napsat', 'primary ps-napsat', (ev) => { ev.stopPropagation(); napis(a); });
     const firma = IO.firma ? IO.firma() : '';
     napsat.title = firma ? 'Nový chat s agentem ve firmě ' + firma : 'Nový chat s agentem';
     foot.appendChild(napsat);
@@ -420,7 +423,7 @@
     const ta = el('textarea', 'ps-pole-text');
     ta.rows = 2;
     ta.placeholder = 'Napiš agentovi „' + a.nazev + '“…';
-    const posli = tl('Napsat', 'primary', () => { if (ta.value.trim()) novyChat(a, ta.value.trim()); else novyChat(a); });
+    const posli = tl('Napsat', 'primary', () => { napis(a, ta.value.trim()); });
     ta.onkeydown = (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); posli.click(); }
     };
@@ -437,7 +440,7 @@
       for (const s of a.startery) {
         const b = el('button', 'ps-starter', s);
         b.type = 'button';
-        b.onclick = () => (/[:…]$/.test(s) ? (ta.value = s + ' ', ta.focus()) : novyChat(a, s));
+        b.onclick = () => (/[:…]$/.test(s) ? (ta.value = s + ' ', ta.focus()) : napis(a, s));
         st.appendChild(b);
       }
       box.appendChild(st);
@@ -1027,6 +1030,13 @@
 
   /* ── chaty s agentem a zmínky ────────────────────────────────────────── */
 
+  /* „Napsat“ agentovi: se zapnutou sekcí Agenti do jeho vlákna, jinak nový chat. */
+  function napis(a, text) {
+    const V = global.HubVlakno;
+    if (!V || !V.zapnuto()) return novyChat(a, text);
+    jdi('vlakno', a.id);
+    V.send(a, text || '');
+  }
   function novyChat(a, text) {
     skryj();
     IO.novyChat(a, text || '');
@@ -1123,7 +1133,7 @@
   global.HubPostavy = {
     ukaz, skryj, videt, nacti, najdiZminku, zminka, pripojNapovedu, avatar, tvar,
     seznam: () => DATA.agenti,
-    agent,
+    agent, stavAgenta,
     /* Agent chatu (seznam chatů v hub.js ukáže jeho ikonu místo běžné). */
     proChat: (chat) => (chat && DATA.chaty[chat] ? agent(DATA.chaty[chat]) : null),
     /* Nový chat agenta známý dřív, než se seznam znovu načte ze serveru. */

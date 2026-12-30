@@ -581,9 +581,11 @@ def _dorucit(zid, chat, text, kdo, omezeni=None):
             text = sdileni.text_od_ciziho(text)
         sdileni.zapis(chat, core.tab_tag(session.id), omezeni, kdo, session.path, text)
     body = (f"[{kdo}] " if kdo else "") + text
-    data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
-    session.write(data.encode("utf-8"))
-    threading.Timer(0.25, lambda: None if session.exited else session.write(b"\r")).start()
+    from . import fronta
+    if not fronta.podrz(chat, body):
+        data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
+        session.write(data.encode("utf-8"))
+        threading.Timer(0.25, lambda: None if session.exited else session.write(b"\r")).start()
     with _LOCK:
         _BEH["doruceno"].append(zid)
     core.log(f"sdílení: zpráva od {kdo or '?'} doručena do chatu {chat[:8]}")

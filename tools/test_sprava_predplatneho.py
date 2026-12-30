@@ -64,7 +64,7 @@ class SpravaPredplatneho(unittest.TestCase):
         self.a.add("tom@seznam.cz", "heslo-heslo-1", name="Tom", verejny=True)
         self.a.add("jura@firma.cz", "heslo-heslo-2", name="Jura", role="admin")
         self.tom, self.jura = self.a.get("tom@seznam.cz"), self.a.get("jura@firma.cz")
-        workspace.remove_predplatne(self.tom)          # same account id in every test
+        workspace.zapomen_predplatna(self.tom)         # same account id in every test
         self.s1 = workspace.save_predplatne(self.tom, TOK1, "appka", label="Pro — doma")
         self.s2 = workspace.save_predplatne(self.tom, TOK2, "appka", label="Max — práce")
         lim = {self.s1: {"ok": True, "session": {"pct": 12, "resets": ""}, "week": {"pct": 40, "resets": ""}}}
@@ -108,12 +108,12 @@ class SpravaPredplatneho(unittest.TestCase):
 
     def test_email_a_tarif_pri_pripojeni(self):
         # what the guest typed before signing in lands on the new subscription
-        predplatna.cekej(self.tom, label="Max — Renata", email="renata@seznam.cz", tarif="max5")
-        meta = predplatna.vyzvedni_meta(self.tom)
+        run = predplatna.cekej(self.tom, label="Max — druhé", email="druhe@firm.test", tarif="max5")
+        meta = predplatna.vyzvedni_meta(self.tom, run)
         sid = workspace.save_predplatne(self.tom, "sk-ant-oat01-" + "c" * 90, "v prostoru", label=meta["label"],
                                         replace=meta["replace"], email=meta["email"], tarif=meta["tarif"])
         p = next(x for x in workspace.predplatna_verejne(self.tom)[0] if x["id"] == sid)
-        self.assertEqual((p["label"], p["email"], p["tarif_nazev"]), ("Max — Renata", "renata@seznam.cz", "Max 5×"))
+        self.assertEqual((p["label"], p["email"], p["tarif_nazev"]), ("Max — druhé", "druhe@firm.test", "Max 5×"))
         # a bad e-mail never throws away a valid token
         sid2 = workspace.save_predplatne(self.tom, "sk-ant-oat01-" + "d" * 90, "x", email="spatne", tarif="nic")
         p = next(x for x in workspace.predplatna_verejne(self.tom)[0] if x["id"] == sid2)

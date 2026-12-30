@@ -259,7 +259,9 @@ def _zastav(hub, procent, cekat=None):
 
 def pokracuj(hub):
     """„Pokračovat“ v okně: zastavené chaty dostanou pokyn. Vrací, kolik jich bylo."""
-    from . import fronta
+    from . import account, fronta
+    if account.zamceno():
+        return 0                                  # seznam zůstane na po přihlášení
     with _lock:
         chaty, _stav["chaty"] = _stav["chaty"], []
         _uloz()

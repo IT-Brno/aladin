@@ -135,12 +135,6 @@
     <!-- Logo a název = domů na úvodní stránku (i s otevřenými taby). -->
     <button id="btn-home" class="topbar-home" title="Úvodní stránka">
       <svg class="ico brand-ico"><use href="#i-aladin"/></svg><strong>Aladin</strong></button>
-    <button id="btn-place" class="topbar-badge"></button>
-    <!-- Prostor okna: osobní, firma (gateway/firmy.py), nebo cizí prostor, kam
-         mě vlastník pustil (gateway/pristup.py) — hub.js prostorMenu. -->
-    <button id="btn-prostor" class="topbar-prostor" hidden>
-      <span class="prostor-dot"></span><span class="prostor-name">Osobní</span>
-      <svg class="ico prostor-caret"><use href="#i-chevron"/></svg></button>
     <!-- Jen na telefonu: jméno otevřeného tabu uprostřed lišty (mobile.js),
          lišta s taby se tam nevejde. -->
     <span class="topbar-tabwrap"><span id="topbar-tab" class="topbar-tab"></span><span id="topbar-stav" class="topbar-stav"></span></span>
@@ -219,7 +213,7 @@
       <button id="nav-projekty" class="nav-item">
         <span class="nav-ico"><svg class="ico"><use href="#i-folder"/></svg></span> Projekty</button>
       <!-- Vlastní agenti a jejich plány (postavy.js, hub/postavy.py) — dřív „Naplánované“. -->
-      <button id="nav-agenti" class="nav-item nav-claude">
+      <button id="nav-agenti" class="nav-item">
         <span class="nav-ico"><svg class="ico"><use href="#i-agent"/></svg></span> Agenti</button>
       <!-- Poznámky jsou jen v Obsidianu: jedna položka, osobní / firemní /
            sdílené se přepínají uvnitř (vault.js). -->
@@ -331,9 +325,7 @@
       </div>
       <div class="welcome" id="welcome">
         <div class="welcome-scene" id="welcome-scene"></div>
-        <!-- „Hub" tu bývalo napevno. Teď se píše prostředí (renderWelcome):
-             na počítači „Claude Code PC", v prostoru „Claude Code server". -->
-        <div class="welcome-big">Aladin <b id="welcome-place"></b></div>
+        <div class="welcome-big">Aladin</div>
         <div class="welcome-greet" id="welcome-greet"></div>
         <!-- Otevřené chaty (taby) — appka po otevření zůstává tady, na Domů. -->
         <div class="welcome-open" id="welcome-open" hidden></div>
@@ -354,8 +346,8 @@
               <button class="composer-chip" data-act="slash" id="welcome-prompt-slash" hidden>/ příkazy</button>
               <button class="composer-chip" data-act="model" id="welcome-prompt-model" title="Model pro nový chat" hidden><span class="val"></span></button>
               <button class="composer-chip" data-act="mode" id="welcome-prompt-mode"><span class="val"></span></button>
-              <!-- Jediný čip v řadě: všechno ostatní (kde chat poběží, model, režim…) je v nabídce. -->
-              <button class="composer-chip composer-moznosti" data-act="moznosti" id="welcome-prompt-opts" title="Možnosti: kde chat poběží, model, režim…"><svg class="ico"><use href="#i-gear"/></svg><span class="lbl">Možnosti</span> ▾</button>
+              <!-- Vedle místa jediný čip v řadě: všechno ostatní (model, režim…) je v nabídce. -->
+              <button class="composer-chip composer-moznosti" data-act="moznosti" id="welcome-prompt-opts" title="Možnosti: model, příkazy, režim…"><svg class="ico"><use href="#i-gear"/></svg><span class="lbl">Možnosti</span> ▾</button>
             </div>
             <span class="spacer"></span>
             <button id="welcome-prompt-mic" class="composer-mic" title="Diktovat česky — klikni, mluv, klikni znovu" aria-label="Diktovat" hidden><svg class="ico"><use href="#i-mic"/></svg></button>
@@ -363,6 +355,8 @@
             <input type="file" id="welcome-prompt-picker" multiple hidden>
           </div>
         </div>
+        <!-- Kde chat poběží, když motiv nemá na úvodu pole na psaní (hub.js, renderMistoChips). -->
+        <div class="welcome-misto"><button class="composer-chip composer-misto" data-act="misto" id="welcome-misto" hidden></button></div>
         <div class="welcome-actions" id="welcome-actions"></div>
         <!-- Firmy: dlaždice v osobním prostoru, přehled klientů ve firmě. -->
         <div class="welcome-firmy" id="welcome-firmy" hidden></div>
@@ -460,6 +454,7 @@
 <script src="/uloziste.js"></script>
 <script src="/uklid.js"></script>
 <script src="/postavy.js"></script>
+<script src="/agent-vlakno.js"></script>
 <script src="/upozorneni.js"></script>
 <script src="/oznameni.js"></script>
 <script src="/pluginy.js"></script>
@@ -479,6 +474,10 @@
 <script src="/stavradek.js"></script>
 <script src="/rewind.js"></script>
 <script src="/lupa.js"></script>
+<!-- pdf.js (1,8 MB) taky až na požádání, s prvním otevřeným PDF (nahled-souboru.js). -->
+<script type="application/x-lazy" data-lazy="pdf" src="/vendor/pdf.js"></script>
+<script type="application/x-lazy" data-lazy="pdf-worker" src="/vendor/pdf-worker.js"></script>
+<script src="/nahled-souboru.js"></script>
 <script src="/reakce.js"></script>
 <script src="/citace.js"></script>
 <script src="/cteni.js"></script>

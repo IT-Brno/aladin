@@ -81,14 +81,13 @@ dělá jednu aplikaci:
 - **Průvodce prvním spuštěním** — vzhled, složky s projekty, kde bydlí paměť
   a jak se zálohuje. Umí napojit **existující Obsidian vault** (najde si ho sám,
   Obsidian si seznam vede) i stáhnout ho z gitu. Kdykoli později totéž pod ⚙.
-- **Kde právě jsem** — odznak vedle názvu říká prostředí a zároveň ho přepíná:
-  **PC** jede v jantarové, **SERVER** (prostor na bráně) v modré jako cloud.
-  Jedno kliknutí přehodí počítač a server, celé okno se obarví podle toho, kam
-  se to, co napíšu, uloží.
-- **„+" tlačítka podle prostředí** — na počítači **PC**, v prostoru na serveru
-  **Server osobní** a **Server firemní** (fialově, jako firemní Obsidian, do
-  kterého zapisuje celý tým). Holý terminál se ukazuje jen ve vývojářském
-  režimu; v nastavení se dá schovat i zbytek.
+- **Jeden Aladin** — v počítači, v prohlížeči i v telefonu je to tatáž aplikace.
+  Kde chat běží (počítač, tvůj prostor na serveru, cizí prostor, firma), se vybírá
+  **jen čipem dole u pole na psaní** — na úvodu, v chatu i na telefonu. Začatý chat
+  své místo nemění; čip to řekne, nabídne pokračovat na serveru (nebo v počítači),
+  když to jde, a založit nový chat jinde. Seznam vlevo ukazuje, kde který chat běží.
+- **„+" tlačítka** — všude **Nový chat**. Holý terminál se ukazuje jen ve
+  vývojářském režimu; v nastavení se dá schovat i zbytek.
 - **Správa projektů** — u každého `⋯` s možnostmi: přejmenovat, zařadit do
   skupiny, dát fotku, přiřadit GitHub repo (samo se načte z `git remote`),
   archivovat, odebrat z panelu (složka na disku zůstane). Přidat se dá i složka
@@ -151,12 +150,13 @@ dělá jednu aplikaci:
 - **Sdílená napojení** — napojení na službu (WordPress, Ecomail s klíčem, jiné
   MCP) si nastavíš jednou a nasdílíš vybraným lidem. Klíče drží server, nikdo
   z nich je neuvidí; sdílení jde kdykoli zrušit.
-- **Nastavení po sekcích** — vzhled, projekty, taby, paměť, napojení, aktualizace
-  a logy se přepínají tlačítky vlevo; vybraná sekce se pamatuje.
-- **Prostor na serveru** — při startu si vybereš, jestli pracovat na počítači,
-  nebo se přihlásit ke svému prostoru na serveru s bránou. Adresa se ověří,
-  přihlásíš se e-mailem a heslem a appka se příště otevře rovnou tam — se
-  vším, co v prostoru máš. Podrobně níž.
+- **Nastavení a Statistiky na dvě části** — **Server** a **Počítač**, v obojím
+  stejně, ať je jasné, čeho se co týká. Bez počítače se část Počítač neukáže.
+- **Přihlášení k serveru** — appka v počítači ho potřebuje, bez něj ukáže jen
+  přihlašovací obrazovku. Výpadek serveru ani internetu přihlášeného nezastaví.
+  Podrobně v [Přihlášení](#přihlášení).
+- **Prostor na serveru** — vlastní projekty, paměť, napojení a chaty, které běží
+  i s vypnutým počítačem. Podrobně níž.
 - **Bez klíče API** — Claude v prostoru jede na vlastním předplatném Claude
   každého člověka. Appka ho propojí sama při prvním vstupu do prostoru,
   v prohlížeči stačí kliknout na Authorize.
@@ -210,6 +210,7 @@ jedno a totéž a liší se jen dvě věci pod ním:
 - **Windows jede na Git for Windows** — `claude-wrapper.sh` i bashové slash příkazy
   (`/deploy`, `/ftp`, `/audit`) tak běží beze změny na všech systémech.
 - Terminál je [xterm.js](https://xtermjs.org) přibalený v repu (`hub/static/vendor/`),
+  PDF v okně kreslí [pdf.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) tamtéž;
   nic se nestahuje z internetu za běhu.
 
 ## Požadavky
@@ -531,24 +532,43 @@ telefonu nedostane a PWA na ploše umí přesně totéž.
 
 ## Prostor na serveru
 
-Hub nemusí běžet jen na počítači. Na serveru s [bránou](gateway/README.md) má
-každý svůj **prostor** — vlastní projekty, paměť, napojení i session Claude
-Code — a appka se do něj umí přihlásit:
+Na serveru s [bránou](gateway/README.md) má každý svůj **prostor** — vlastní
+projekty, paměť, napojení i session Claude Code.
 
-1. Při prvním spuštění vyber **Na serveru** (nebo kdykoli později ⚙ → *Účet*).
-2. Napiš adresu serveru a klikni **Ověřit**. Appka se brány zeptá, jestli je
-   to opravdu server Code Hubu — heslo tak neodejde na překlepnutou adresu,
-   kde běží něco jiného.
-3. Přihlas se e-mailem a heslem od správce serveru → **Otevřít můj prostor**.
+### Přihlášení
 
-Příště se appka otevře **rovnou ve tvém prostoru**. Když server neodpovídá nebo
-přihlášení vypršelo, řekne proč a nabídne *Zkusit znovu*, přihlášení, nebo
-*Pracovat na tomto počítači*. Na serveru svítí v hlavičce štítek **SERVER**;
-klik na něj otevře *Účet*, odkud se vrátíš na počítač nebo odhlásíš.
+Appka v počítači bez přihlášení k serveru ukáže jen přihlašovací obrazovku a nový
+chat nepustí ani přes své místní API (`hub/account.py`, `zamceno`; `Hub.open`):
+
+1. Napiš adresu serveru a klikni **Přihlásit se**. Appka ověří, že je na ní opravdu
+   server Aladina, a otevře prohlížeč.
+2. V prohlížeči se přihlas (heslo a kód, Google, passkey), nebo si založ účet, a potvrď
+   *Povolit*. Appka mezitím čeká a sama pokračuje. Když se prohlížeč neotevře, ukáže
+   odkaz ke zkopírování.
+
+Stejně to funguje všude: vypršelé přihlášení, Nastavení → *Účet* i další server. Kdo ještě
+nemá dvoufázové ověření a server ho chce, zapne si ho cestou na téže stránce.
+
+Co se nesmí stát:
+
+- **Kdo byl přihlášený, zůstává** i po aktualizaci. Stačí přihlášení k jednomu
+  z uložených serverů.
+- **Výpadek nikoho nezamkne.** Bez odpovědi serveru se pracuje dál, nahoře je jen
+  řádek, že server neodpovídá. Přihlášení se zahodí, až když ho brána výslovně
+  odmítne (změna hesla, odhlášení všech zařízení, zrušený účet).
+- **Odmítnuté přihlášení nic neutne.** Rozdělaná práce běží dál, rozepsaný text,
+  zprávy ve frontě i naplánované úlohy počkají. Po přihlášení je všechno zpátky,
+  i chaty otevřené před zavřením appky.
+- V prostoru na serveru se nic dalšího nezamyká, přihlášení tam hlídá brána.
+
+Čip dole u pole na psaní má dvě skupiny. **Na tomhle počítači** chat počítá počítač, buď
+sám, nebo s poznámkami a napojením z vybraného prostoru. **Na serveru** běží i s vypnutým
+počítačem: okno se otevře rovnou ve vybraném prostoru a vezme s sebou rozepsaný text. Zpátky
+vede *Počítač* v tomtéž čipu. Příště se appka otevře tam, kde skončila.
 
 Jak to drží pohromadě:
 
-- **Heslo se neukládá.** V `hub-config.json` je jen token zařízení (`gw_token`).
+- **Heslo appka nevidí**, píše se jen v prohlížeči. V `hub-config.json` je jen token zařízení (`gw_token`).
 - **Tři pokusy, pak hodina pauza.** Po třech špatných pokusech (heslo i kód
   z aplikace dohromady) se přihlášení k účtu z téhle adresy na hodinu
   zablokuje; hláška předem řekne, kolik pokusů zbývá. Kolega ze stejné sítě se
@@ -586,9 +606,10 @@ počítači nemá, přihlásí se v tabu Claude Code v prostoru sám.
   `CLAUDE_CODE_OAUTH_TOKEN`. V prostoru hub předvyplní, že je Claude Code
   nastavený, jinak by se i s tokenem ptal na motiv a přihlášení.
 - **Předplatné má přednost** před klíčem API: kdo si ho připojil, jede na něm.
-- **Jedno předplatné = jeden člověk.** Sdílet ho mezi víc lidí je proti
-  podmínkám Anthropicu; brána ho proto váže na účet, který ho připojil. Firma
-  s Claude Team dá každému jeho místo.
+- **Předplatné serveru:** administrátoři můžou v ⚙ → Členové přidat předplatné
+  pro celý server. Každý si pak v ⚙ → Účet vybere v jednom seznamu *Předplatné
+  serveru* (limity společné), nebo některé svoje osobní. Podrobně
+  `gateway/README.md`.
 
 #### Víc předplatných a rychlé přepnutí
 
@@ -678,7 +699,7 @@ pokračovat; doma na počítači zase dokončíš, co jsi začal na telefonu.
   rovnou do domova (`~/.claude/projects/<domov>/`) a `cwd` přepíše na složku
   serveru — prostor se kvůli tomu nebudí. Kde který chat běží, drží brána mimo
   domovy (`zrcadla/<id>.json`). Poprvé se kopírují chaty z posledních tří dnů.
-- **Vypnout** jde v appce na počítači: ⚙ → Účet → *Chaty na serveru*.
+- **Vypnout** jde v appce na počítači: ⚙ → Data a synchronizace → *Chaty na serveru*.
 
 #### Napojení ze serveru i na počítači
 
@@ -855,8 +876,10 @@ samo se nic nerozjede. Hranice jdou změnit.
 
 ### Nastavení
 
-Stránky jsou podle toho, co člověk hledá: *Účet, Vzhled, Chat, Odpovědi a paměť, Hlas, Oznámení*, pak
-*AI modely, Napojení a pluginy*, *Počítač, Data a synchronizace, O Aladinovi* a na serveru *Firma a server*.
+Dvě skupiny: **Server** a **Počítač** (`kde` v `settings.js`, stejně ve Statistikách). V appce v počítači jsou
+u serveru *Účet* a *Data a synchronizace*, zbytek platí pro počítač: *Vzhled, Chat, Odpovědi a paměť, Hlas, Oznámení,
+AI modely, Napojení a pluginy, Tento počítač, O Aladinovi*. V prostoru platí pro server všechno kromě stránky
+*Tvůj počítač*, která je v nabídce jen, když nějaký připojený je. Nad nadpisem stránky stojí, čeho se týká.
 Každá volba je na jednom místě. **Hledat v nastavení** najde i jednotlivou volbu a skočí přímo na ni. Oranžová
 tečka u stránky znamená, že na ní něco čeká. Staré názvy stránek v odkazech fungují dál (`STARE` v `settings.js`).
 
@@ -865,6 +888,12 @@ tečka u stránky znamená, že na ní něco čeká. Staré názvy stránek v od
 Dole je pole na zprávu: píše se rovnou z klávesnice, mikrofon diktuje a vedle něj jde Aladinovi zavolat. Diktovat
 jde i do otevřeného lístečku. Dvojklik do prázdna založí text, psaní nad vybraným tvarem píše do něj. Zkratky
 nástrojů jsou **Alt + písmeno**. Bez nové kresby se pošle jen text; odpovědi jsou vpravo v **Rozhovoru**.
+
+**Obrázky** se vkládají Ctrl+V, přetažením nebo tlačítkem; Aladin je tam dává z disku sám. **Šipky** se chytnou
+tvaru a drží se ho. **Kopie** jsou Ctrl+C / Ctrl+V a Ctrl+D, **šablony** jsou schéma, myšlenková mapa a náčrt
+obrazovky. **Víc prvků** vybereš tažením rámu, Shift+klikem nebo Ctrl+A; šipku přepojíš tažením za konec.
+Přepínač nahoře založí **samostatnou tabuli**, která nepatří chatu, a po přihlášení k serveru ji jde **nasdílet**
+lidem z týmu (brána, `gateway/tabule_sdilene.py`): kreslí všichni naráz, změny se slučují po prvcích.
 
 ### Sdílení chatu
 
@@ -1065,7 +1094,7 @@ Aladin proto umí Gemini dvakrát:
 | `mcp__gemini__obrazek` | fotorealistický obrázek podle popisu (a předloh — logo, produkt), uloží PNG/JPG do projektu |
 | `mcp__gemini__prepis` | nahrávka nebo hlasová zpráva (mp3, m4a, ogg/opus, wav…) → text, volitelně s časy |
 | `mcp__gemini__video` | popis videa: co je vidět, texty na obrazovce a přepis řeči s časy |
-| `mcp__gemini__zeptat` | obecné zadání s přílohami (PDF, fotky, tabulky), model `flash`/`argon`, web ano/ne |
+| `mcp__gemini__zeptat` | obecné zadání s přílohami (PDF, fotky, tabulky), model `flash`/`carbon`, web ano/ne |
 
 V pokynech serveru má Claude napsané, kdy Gemini použít: obrázky, zvuk, video
 a hromadná rutina (hlavně když je jeho týdenní limit vysoko) ano; překlady,
@@ -1079,7 +1108,7 @@ odkaz do `~/.local/bin` (Linux a macOS):
 ```bash
 gemini-pomoc "Přepiš tuhle hlasovku" zprava.ogg
 gemini-pomoc --ukol obrazek "Bílé tričko s logem na ramínku, studiové světlo" logo.png
-gemini-pomoc --argon "Vypiš z faktury položky a ceny jako tabulku" faktura.pdf
+gemini-pomoc --carbon "Vypiš z faktury položky a ceny jako tabulku" faktura.pdf
 gemini-pomoc --web "Jaké formáty plakátů nabízí konkurence?"
 gemini-pomoc --stav          # je nainstalovaný a přihlášený?
 ```
@@ -1118,11 +1147,11 @@ jedno volání (pevný odkaz, jinak kopie), takže Gemini nevidí nic jiného z 
 a po volání se smažou. Vytvořené obrázky se seberou z té podsložky
 i z `~/.gemini/antigravity-cli/brain/<konverzace>/` a zkopírují do projektu.
 
-- **Modely:** `flash` je výchozí (rychlý, velký limit), `argon` silnější — na
+- **Modely:** `flash` je výchozí (rychlý, velký limit), `carbon` silnější — na
   faktury, inventury a rozměry (Flash jednou spletl velikosti). Id se berou
   z `agy models` a drží den v `~/.claude/hub-gemini.json`.
 - **Limity Google AI Pro (týdně):** Flash ~5 000 krátkých dotazů, ~2 000 s PDF
-  nebo fotkou; Argon ~300. Kolik zbývá, ukáže `/usage` v tabu s Gemini; karta
+  nebo fotkou; Carbon má limit menší. Kolik zbývá, ukáže `/usage` v tabu s Gemini; karta
   v Nastavení ukazuje, kolikrát šlo volání přes Aladina tento týden.
 - **Strop na vstup:** 20 souborů, 300 MB na soubor, 600 MB dohromady. Čas:
   5 min dotaz, 10 min obrázek a přepis, 15 min video.
@@ -1322,7 +1351,7 @@ curl -fsSL https://raw.githubusercontent.com/IT-Brno/aladin/main/get.sh | bash
 | `remote_port` | port, na kterém poslouchá listener pro telefon | `8760` |
 | `remote_token` | dlouhodobý token spárovaného telefonu (vyrobí se sám) | `""` |
 | `remote_keep_running` | nechat hub běžet i po zavření okna, ať je telefon dostupný pořád | `false` |
-| `server_mode` | otevírat appku rovnou v prostoru na serveru (zapne se po přihlášení) | `false` |
+| `server_mode` | otevírat appku rovnou v prostoru na serveru (zapne se, když okno na server přejde) | `false` |
 | `gw_server` | adresa serveru s bránou | `""` |
 | `gw_token` | token zařízení z přihlášení na server — heslo se neukládá | `""` |
 | `gw_user` | kdo je na serveru přihlášený (jméno, e-mail; předvyplní přihlášení) | `null` |

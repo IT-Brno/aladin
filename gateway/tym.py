@@ -1,10 +1,17 @@
 """
-Správa týmu z hubu (Nastavení → Tým) — jen pro adminy.
+Správa týmu z hubu (Nastavení → Tým) — jen pro administrátory.
+
+Role: hlavní administrátor (`owner`, právě jeden) — jako jediný dává a bere roli
+administrátora, nastavuje odchozí poštu, připojuje účty na svoje předplatné
+a jeho účet nemění nikdo jiný. Administrátor (`role = admin`) — členové
+a předplatná všech. Správce (`role = user` + `stats`) — jen vidí statistiky
+všech. Člen — interní, nebo externí (`verejny`: oddělený od týmu).
 
 Totéž, co umí `claude-hub-admin` na serveru, jen naklikáním: pozvat člověka,
 nové heslo, role, zablokování, reset ověření z telefonu, správci poznámek,
 odemknutí zablokovaného přihlášení a web (FTP), kam Claude v prostoru
-zveřejňuje — heslo FTP se stránce nikdy nevrací, jen „nastaveno“. Mazání účtu zůstává jen na serveru —
+zveřejňuje — heslo FTP se stránce nikdy nevrací, jen „nastaveno“. Taky předplatná
+serveru a přepínání účtů mezi nimi a vlastním. Mazání účtu zůstává jen na serveru —
 je nevratné a odkládá celý domov.
 
 Hesla vymýšlí brána (čitelná slova + čísla), ukážou se adminovi jednou a on
@@ -17,7 +24,9 @@ import os
 import secrets
 import time
 
-from . import archiv, config, firmy, posta, poznamky, pristup, workspace
+from . import archiv, brzda, config, firmy, posta, poznamky, pristup, workspace
+
+ROLES = ("user", "spravce", "admin")
 
 LOG = os.path.join(config.GATEWAY_DIR, "tym.jsonl")
 
@@ -53,7 +62,7 @@ def _obnova_texty(odkaz, kdo, server, email):
             f"na serveru {server}.\n\nOtevři odkaz a nastav si nové heslo:\n{odkaz}\n\n"
             "Pak se přihlásíš jako vždycky, kódem z aplikace v mobilu.\n\n"
             f"Přihlašuješ se e-mailem {email}. Odkaz platí 7 dní a jde použít jednou. "
-            "Když jsi o nové heslo nežádal(a), dej vědět správci — staré heslo platí, "
+            "Když jsi o nové heslo nežádal(a), dej vědět administrátorovi — staré heslo platí, "
             "dokud odkaz nepoužiješ.\n\nAladin")
     e = _h.escape
     html_text = f"""<!doctype html><html lang=cs><body style="margin:0;background:#f4f5f7;padding:24px;
@@ -65,7 +74,7 @@ font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;color:#1f2328">
 text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px">Nastavit nové heslo</a></p>
 <p style="margin:0 0 10px;color:#57606a;font-size:14px">Pak se přihlásíš jako vždycky, kódem z aplikace v mobilu.</p>
 <p style="margin:0;color:#57606a;font-size:14px">Účet <b>{e(email)}</b>. Odkaz platí 7 dní a jde použít jednou.
-Když jsi o nové heslo nežádal(a), dej vědět správci — staré heslo platí, dokud odkaz nepoužiješ.</p>
+Když jsi o nové heslo nežádal(a), dej vědět administrátorovi — staré heslo platí, dokud odkaz nepoužiješ.</p>
 <p style="margin:18px 0 0;color:#8b949e;font-size:12px;overflow-wrap:anywhere">Tlačítko nefunguje? Zkopíruj
 do prohlížeče: {e(odkaz)}</p>
 </div></body></html>"""
@@ -73,27 +82,27 @@ do prohlížeče: {e(odkaz)}</p>
 
 
 def _pozvanka_texty(odkaz, kdo, server, email):
-    """(předmět, text, html) pozvánky. `kdo` = jméno správce, který zve."""
+    """(předmět, text, html) pozvánky. `kdo` = jméno toho, kdo zve."""
     import html as _h
     predmet = f"Pozvánka do Aladina ({server})"
-    text = (f"Ahoj,\n\n{kdo} tě zve do Aladina na serveru {server}.\n\n"
+    text = (f"Ahoj,\n\n{kdo} tě zve do Aladina (server {server}).\n\n"
             f"1. Otevři odkaz a nastav si heslo:\n{odkaz}\n\n"
             "2. Pak si v mobilu zapneš ověření kódem (Google Authenticator, Microsoft "
             "Authenticator nebo na iPhonu aplikace Hesla) a jsi uvnitř.\n\n"
             f"Přihlašuješ se e-mailem {email}. Odkaz platí 7 dní; kdyby vypršel, "
-            f"ozvi se správci ({kdo}), pošle ti nový.\n\nAladin")
+            f"ozvi se administrátorovi ({kdo}), pošle ti nový.\n\nAladin")
     e = _h.escape
     html_text = f"""<!doctype html><html lang=cs><body style="margin:0;background:#f4f5f7;padding:24px;
 font:15px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;color:#1f2328">
 <div style="max-width:30rem;margin:0 auto;background:#fff;border-radius:12px;padding:28px;border:1px solid #e1e4e8">
 <h1 style="font-size:20px;margin:0 0 12px">Pozvánka do Aladina</h1>
-<p style="margin:0 0 16px"><b>{e(kdo)}</b> tě zve do Aladina na serveru <b>{e(server)}</b>.</p>
+<p style="margin:0 0 16px"><b>{e(kdo)}</b> tě zve do Aladina (server <b>{e(server)}</b>).</p>
 <p style="margin:0 0 20px"><a href="{e(odkaz)}" style="display:inline-block;background:#4c97f0;color:#fff;
 text-decoration:none;font-weight:600;padding:11px 20px;border-radius:8px">Nastavit heslo a vstoupit</a></p>
 <p style="margin:0 0 10px;color:#57606a;font-size:14px">Pak si v mobilu zapneš ověření kódem
 (Google Authenticator, Microsoft Authenticator nebo na iPhonu aplikace Hesla).</p>
 <p style="margin:0;color:#57606a;font-size:14px">Přihlašuješ se e-mailem <b>{e(email)}</b>.
-Odkaz platí 7 dní — kdyby vypršel, ozvi se správci ({e(kdo)}), pošle ti nový.</p>
+Odkaz platí 7 dní — kdyby vypršel, ozvi se administrátorovi ({e(kdo)}), pošle ti nový.</p>
 <p style="margin:18px 0 0;color:#8b949e;font-size:12px;overflow-wrap:anywhere">Tlačítko nefunguje? Zkopíruj
 do prohlížeče: {e(odkaz)}</p>
 </div></body></html>"""
@@ -101,7 +110,7 @@ do prohlížeče: {e(odkaz)}</p>
 
 
 def pozvat_clena(accounts, admin, form, base):
-    """Správce přidá člena: založí účet (role user, heslo nikdo nezná) a pošle
+    """Administrátor přidá člena: založí účet (heslo nikdo nezná) a pošle
     mu e-mailem odkaz na nastavení hesla. Když e-mail odejít nemůže, vrátí
     odkaz, ať ho správce pošle sám. `base` = https://adresa-serveru."""
     email = str(form.get("email") or "").strip().lower()
@@ -110,16 +119,17 @@ def pozvat_clena(accounts, admin, form, base):
     if accounts.get(email):
         raise ValueError(f"{email} už tu účet má.")
     form = dict(form, email=email)
-    email, _heslo = _novy_ucet(accounts, form, "user")
+    role, externi = _role_a_typ(form)
+    email, _heslo = _novy_ucet(accounts, form, role, externi=externi)
     user = accounts.get(email)
-    _log(admin, email, "pozvat-clena")
+    _log(admin, email, "pozvat-clena", role=role, externi=externi)
     return _poslat_pozvanku(accounts, admin, user, base)
 
 
 def _poslat_pozvanku(accounts, admin, user, base, obnova=False):
     token = accounts.invite_new(user["id"], admin.get("email", ""))
     odkaz = base.rstrip("/") + "/pozvanka?t=" + token
-    kdo = admin.get("name") or admin.get("email") or "Správce"
+    kdo = admin.get("name") or admin.get("email") or "Administrátor"
     server = base.split("://", 1)[-1].strip("/")
     predmet, text, html_text = (_obnova_texty if obnova else _pozvanka_texty)(odkaz, kdo, server, user["email"])
     out = {"ok": True, "email": user["email"], "poslano": False}
@@ -129,7 +139,7 @@ def _poslat_pozvanku(accounts, admin, user, base, obnova=False):
         _log(admin, user["email"], "pozvanka-odeslana")
     except RuntimeError as exc:
         out["chyba"] = str(exc)
-        out["odkaz"] = odkaz          # pošle ho správce sám
+        out["odkaz"] = odkaz          # pošle ho administrátor sám
         out["text"] = text
         _log(admin, user["email"], "pozvanka-neodesla", chyba=str(exc))
     return out
@@ -163,8 +173,10 @@ def _prihlasil_se(accounts, row):
     return bool(row.get("twofa")) or bool(accounts.devices(row["email"]))
 
 
-def people(accounts, hubs=None):
-    """Tým pro stránku: kdo je kdo a v jakém stavu."""
+def people(accounts, hubs=None, viewer=None):
+    """Tým pro stránku: kdo je kdo a v jakém stavu. Co se týká předplatných,
+    dostane jen administrátor (`viewer` None = správa ze serveru)."""
+    subs = viewer is None or accounts.manages_subscriptions(viewer)
     managers = set(poznamky.managers())
     pending = accounts.invites_pending()
     locked = {part[len("email:"):] for r in accounts.fail_list() if r["locked"]
@@ -179,8 +191,13 @@ def people(accounts, hubs=None):
         out.append({
             "id": r["id"], "email": r["email"], "name": r["name"] or "",
             "role": r["role"], "blokovany": bool(r["disabled"]),
+            "majitel": bool(r["owner"]),
+            "spravuje_predplatne": bool(r["owner"] or r["role"] == "admin"),
+            # Správce: člen, který vidí statistiky všech. (`spravce` níž jsou poznámky.)
+            "statistiky": bool(r["stats"] and r["role"] != "admin"),
             "archivovany": archiv.je(r["email"]),
-            "verejny": bool(r.get("verejny")),
+            "verejny": bool(r.get("verejny")),       # externí
+            "z_registrace": bool(r.get("z_registrace")),
             "overeni": bool(r["twofa"]),
             # Povinné 2FA (gateway/dvafa.py): do kdy ho smí mít vypnuté, 0 = bez odkladu.
             "overeni_do": (int(pravidlo.odklad_do(dict(r))) if pravidlo and not r["twofa"]
@@ -197,6 +214,11 @@ def people(accounts, hubs=None):
             "prihlasen": _prihlasil_se(accounts, r),
             # Web (FTP) od správce — bez hesla, jen že je nastavené.
             "web": workspace.web_public(dict(r)),
+            # Na čem jede Claude (server / vlastni), smí-li na předplatné serveru
+            # a jestli má připojené vlastní — jen pro administrátory.
+            "zdroj": workspace.zdroj_predplatneho(r) if subs else "",
+            "server_povolen": bool(subs and workspace.server_povolen(r)),
+            "ma_predplatne": bool(subs and workspace.predplatna(r)[0]),
         })
     return out
 
@@ -220,7 +242,40 @@ def dvafa_pravidlo(accounts, admin, form):
     return {"ok": True, "dvafa": pravidlo.verejne()}
 
 
-def _novy_ucet(accounts, form, role="user", company=None):
+def _role_a_typ(form):
+    """(role, externí) nového účtu z formuláře."""
+    role = str(form.get("role") or "user")
+    if role not in ROLES:
+        role = "user"
+    externi = str(form.get("typ") or "") == "externi"
+    if externi and role != "user":
+        raise ValueError("Externí může být jen člen.")
+    return role, externi
+
+
+def zmen_typ(accounts, email, externi):
+    """Interní ↔ externí, stejně ze stránky i z `claude-hub-admin typ`."""
+    from . import registrace, spotreba
+    user = accounts.get(email)
+    if not user:
+        raise ValueError(f"{email} tu žádný účet nemá.")
+    registrovany = accounts.from_registration(user)
+    accounts.set_external(user["email"], externi)
+    if externi:
+        workspace.nastav_volbu(user, povoleno=False)     # povolení dává administrátor znovu
+        spravci = set(poznamky.managers())
+        if user["id"] in spravci:
+            spravci.discard(user["id"])
+            poznamky.set_managers([r["email"] for r in accounts.list() if r["id"] in spravci])
+    elif registrovany:
+        # Zkušební strop z registrace by interního člena zastavil. Ručně
+        # nastavený limit (jiný než zkušební) zůstane.
+        nast, lim = registrace.nastaveni(), spotreba.limity().get(user["email"].lower())
+        if lim and lim["stopka"] and (lim["usd"], lim["tokeny"]) == (nast["usd"], nast["tokeny"]):
+            spotreba.set_limity(user["email"], usd=0, tokeny=0, pct=0, stopka=False)
+
+
+def _novy_ucet(accounts, form, role="user", company=None, externi=False):
     """Založí účet s heslem, které vymyslí brána. Vrací (e-mail, heslo).
     `company` = úroveň v dnešní firmě (none/read/write), když nemá platit
     výchozí — člověk pozvaný do jiné firmy do dnešní automaticky nepatří."""
@@ -230,7 +285,12 @@ def _novy_ucet(accounts, form, role="user", company=None):
     # Jak se v prostoru přihlašuje Claude: stejně jako většina týmu.
     auths = [r.get("claude_auth") or "central" for r in accounts.list()]
     auth = max(set(auths), key=auths.count) if auths else "central"
-    accounts.add(email, password, name=name, role=role, claude_auth=auth)
+    accounts.add(email, password, name=name, role="admin" if role == "admin" else "user",
+                 claude_auth=auth)
+    if externi:
+        accounts.set_external(email, True)
+    if role == "spravce":
+        accounts.set_stats(email, True)
     user = accounts.get(email)
     if company:
         accounts.set_company_level({"role": "admin", "email": "brána"}, user["id"], company)
@@ -313,9 +373,164 @@ def _zrusit(accounts, email):
     return out.getvalue().strip()
 
 
+ADMINS_ONLY = "Tohle smí jen administrátor."
+OWNER_ONLY = "Tohle smí jen hlavní administrátor."
+OWNER_ACCOUNT = "Účet hlavního administrátora mění jen on sám."
+# Akce, po kterých by se šlo dostat do cizího účtu.
+CREDENTIALS = ("heslo", "overeni", "heslo-odkaz", "clen-znovu")
+SUBS_ACTIONS = ("predplatne-stav", "predplatne-pridat", "predplatne-aktivovat",
+                "predplatne-odebrat", "predplatne-odpojit", "apiklic-odebrat",
+                "predplatne-zdroj", "predplatne-povolit")
+SERVER_ACTIONS = ("server-stav", "server-pridat", "server-aktivovat", "server-prejmenovat",
+                  "server-odebrat", "vsichni-na-server")
+
+
+def _guard(accounts, admin, action, form):
+    """Kdo smí co. Vrací, jestli se z odpovědi musí vyškrtnout odkaz na heslo."""
+    if accounts.is_owner(admin):
+        return False
+    if not accounts.manages_subscriptions(admin):       # administrátor, ne správce ani člen
+        raise PermissionError(ADMINS_ONLY)
+    # Whoever controls outgoing mail reads password links.
+    if action in ("posta-ulozit", "posta-smazat"):
+        raise PermissionError(OWNER_ONLY)
+    if action in ("pozvat", "clen-pozvat"):
+        if form.get("role") == "admin":
+            raise PermissionError(OWNER_ONLY)
+        return False
+    try:
+        row = _target(accounts, form)
+    except ValueError:
+        return False                   # akce bez cíle (pošta, 2FA)
+    if action == "role" and (form.get("role") == "admin" or row["role"] == "admin"):
+        raise PermissionError("Roli administrátora dává a bere jen hlavní administrátor.")
+    if row["owner"] and row["id"] != admin["id"] and action != "predplatne-stav":
+        raise PermissionError(OWNER_ACCOUNT)
+    if row["id"] == admin["id"]:
+        return False
+    if row["role"] == "admin" and action in CREDENTIALS + ("blokovat", "archivovat", "zrusit"):
+        raise PermissionError("Účty ostatních administrátorů mění jen hlavní administrátor.")
+    # Kdo se přihlásí do účtu s vlastním předplatným, má v prostoru i jeho token.
+    if action in CREDENTIALS and workspace.predplatna(row)[0]:
+        if action == "overeni":
+            raise PermissionError("Účet má připojené předplatné — ověření mu mění jen "
+                                  "hlavní administrátor.")
+        if action == "heslo":
+            raise PermissionError("Účet má připojené předplatné — nové heslo mu pošli "
+                                  "odkazem na e-mail.")
+        return True
+    return False
+
+
+def _subscriptions(accounts, admin, action, form, hubs=None):
+    """Předplatné cizího účtu: přehled, připojit, přepnout, odebrat. Token se
+    jen zapisuje, ven nejde nikdy."""
+    row = _target(accounts, form)
+    user = dict(row)
+    changed = False
+    sid = str(form.get("id_predplatneho") or "")[:16]
+    if action == "predplatne-pridat":
+        workspace.save_predplatne(user, form.get("token"), "administrátor",
+                                  label=str(form.get("nazev") or "")[:80])
+        changed = True
+    elif action == "predplatne-aktivovat":
+        changed = workspace.set_active_predplatne(user, sid)
+    elif action in ("predplatne-odebrat", "predplatne-odpojit"):
+        if not sid:
+            raise ValueError("Vyber předplatné.")
+        changed = workspace.odeber_predplatne(user, sid, form.get("dalsi"))
+    elif action == "apiklic-odebrat":
+        changed = workspace.remove_own_api_key(user)
+    elif action == "predplatne-zdroj":
+        if form.get("zdroj") == "server" and not workspace.server_povolen(user):
+            raise ValueError("Nejdřív účtu předplatné serveru povol.")
+        changed = workspace.prepni_zdroj(user, form.get("zdroj"))
+    elif action == "predplatne-povolit":
+        on = bool(form.get("zapnout"))
+        # Povolení rovnou přepne na server; bez něj účet jede na svém.
+        changed = workspace.nastav_volbu(user, povoleno=on, zdroj="server" if on else "")
+    if action != "predplatne-stav":
+        _log(admin, row["email"], action)
+    if changed and hubs:
+        hubs.preved_prihlaseni(accounts.by_id(row["id"]) or user)
+    items, _active = workspace.predplatna_verejne(user)
+    return {"ok": True, "predplatna": items, "vlastni_klic": workspace.has_own_api_key(user),
+            "chyba": workspace.chyba_udaju(user),
+            "zdroj": workspace.zdroj_predplatneho(user),
+            "server_povolen": workspace.server_povolen(user),
+            "server_dostupny": workspace.server_dostupny(),
+            "vlastni_jine": "" if items else workspace.vlastni_jine(user)}
+
+
+def na_server(accounts, admin):
+    """Účty, které by „Přepnout všechny na předplatné serveru“ přepnulo. Účet
+    hlavního administrátora za něj nikdo jiný nepřepíná."""
+    return [r for r in accounts.list()
+            if not r["disabled"] and workspace.server_povolen(r)
+            and workspace.zdroj_predplatneho(r) != "server" and workspace.server_pro(r)
+            and (not r["owner"] or r["id"] == admin["id"])]
+
+
+def _server(accounts, admin, action, form, hubs=None):
+    """Předplatná serveru (spravuje každý administrátor) a hromadné přepnutí.
+    Token se jen zapisuje, ven nejde nikdy."""
+    from . import predplatna
+    if action not in SERVER_ACTIONS:
+        raise ValueError("Neznámá akce.")
+    sid = str(form.get("id_predplatneho") or "")[:16]
+    count = None
+    if action == "server-pridat":
+        workspace.save_predplatne(workspace.SERVER, form.get("token"), "administrátor",
+                                  label=str(form.get("nazev") or "")[:80])
+    elif action == "server-aktivovat":
+        workspace.set_active_predplatne(workspace.SERVER, sid)
+    elif action == "server-prejmenovat":
+        workspace.rename_predplatne(workspace.SERVER, sid, form.get("nazev"))
+    elif action == "server-odebrat":
+        if not sid or not workspace.remove_predplatne(workspace.SERVER, sid):
+            raise ValueError("Takové předplatné server nemá — obnov stránku.")
+    elif action == "vsichni-na-server":
+        if predplatna.serverovy_stav(cekat=2.5)["stav"] not in ("ok", "api"):
+            raise ValueError("Server teď nemá fungující předplatné ani klíč API — nejdřív ho nastav.")
+        workspace.zkontroluj("volby")
+        rows = na_server(accounts, admin)
+        if not rows:
+            raise ValueError("Není koho přepnout.")
+        for r in rows:
+            workspace.nastav_volbu(r, zdroj="server")
+        count = len(rows)
+    if action != "server-stav":
+        _log(admin, "", action, **({"pocet": count} if count is not None else {}))
+        if hubs:
+            hubs.preved_zmenene()
+    out = {"ok": True, **predplatna.serverove(cekat=2.0), "zmeni": len(na_server(accounts, admin))}
+    if count is not None:
+        out["prepnuto"] = count
+    return out
+
+
+def stav_brzdy(accounts):
+    """Pro koho brzda platí a čísla vybraných účtů — do Nastavení → Členové."""
+    return {"brzda_pro": brzda.pro_koho(),
+            "brzda_ucty": [r["id"] for r in accounts.list() if brzda.vybrany(r)]}
+
+
 def act(accounts, admin, form, hubs=None, base=""):
     """Provede jednu akci z Nastavení → Tým. Vrací odpověď pro stránku."""
     action = str(form.get("akce") or "")
+    hide_link = _guard(accounts, admin, action, form)
+    out = _act(accounts, admin, action, form, hubs, base)
+    if hide_link:
+        out.pop("odkaz", None)
+        out.pop("text", None)
+    return out
+
+
+def _act(accounts, admin, action, form, hubs, base):
+    if action.startswith("predplatne-") or action == "apiklic-odebrat":
+        if action not in SUBS_ACTIONS:
+            raise ValueError("Neznámá akce.")
+        return _subscriptions(accounts, admin, action, form, hubs)
     if action == "clen-pozvat":
         return pozvat_clena(accounts, admin, form, base)
     if action == "clen-znovu":
@@ -326,10 +541,25 @@ def act(accounts, admin, form, hubs=None, base=""):
         return posta_akce(admin, action, form)
     if action == "dvafa-pravidlo":
         return dvafa_pravidlo(accounts, admin, form)
+    if action == "brzda":
+        ucty = None
+        if form.get("ucty") is not None:
+            ids = form.get("ucty") if isinstance(form.get("ucty"), list) else []
+            ucty = [r for r in accounts.list() if r["id"] in ids]
+            if len(ucty) != len(set(map(str, ids))):
+                raise ValueError("Některý z vybraných účtů už neexistuje — obnov stránku.")
+        zapnout = bool(form.get("zapnout")) if "zapnout" in form else None
+        brzda.nastav(zapnout, admin.get("email", ""), form.get("pro"), ucty)
+        _log(admin, "", "brzda", zapnuto=brzda.zapnuta(), pro=brzda.pro_koho())
+        if hubs:
+            hubs.obnov_stopku()
+        return {"ok": True, "brzda": brzda.zapnuta(), **stav_brzdy(accounts)}
+    if action.startswith("server-") or action == "vsichni-na-server":
+        return _server(accounts, admin, action, form, hubs)
     if action == "pozvat":
-        role = "admin" if form.get("role") == "admin" else "user"
-        email, password = _novy_ucet(accounts, form, role)
-        _log(admin, email, "pozvat", role=role)
+        role, externi = _role_a_typ(form)
+        email, password = _novy_ucet(accounts, form, role, externi=externi)
+        _log(admin, email, "pozvat", role=role, externi=externi)
         return {"ok": True, "email": email, "heslo": password}
 
     row = _target(accounts, form)
@@ -340,11 +570,29 @@ def act(accounts, admin, form, hubs=None, base=""):
         _log(admin, email, "nove-heslo")
         return {"ok": True, "email": email, "heslo": password}
     if action == "role":
-        role = "admin" if form.get("role") == "admin" else "user"
-        if row["id"] == admin["id"] and role != "admin":
-            raise ValueError("Sám sobě admina nevezmeš — požádej jiného admina.")
-        accounts.set_role(email, role)
+        role = str(form.get("role") or "user")
+        if role not in ROLES:
+            raise ValueError("Neznámá role.")
+        if row["id"] == admin["id"] and role != row["role"]:
+            raise ValueError("Sám sobě roli nezměníš.")
+        if role == "spravce" and row["verejny"]:
+            raise ValueError("Externí účet správcem být nemůže — nejdřív ho přepni na interního.")
+        accounts.set_role(email, "admin" if role == "admin" else "user")
+        if role != "admin":
+            accounts.set_stats(email, role == "spravce")
         _log(admin, email, "role", na=role)
+        return {"ok": True}
+    if action == "typ":
+        if form.get("typ") not in ("interni", "externi"):
+            raise ValueError("Neznámý typ účtu.")
+        externi = form["typ"] == "externi"
+        if externi != bool(row["verejny"]):
+            zmen_typ(accounts, email, externi)
+            if externi:
+                pristup.LIVE.kick(guest_id=row["id"])   # „všichni na serveru“ mu přestává platit
+            if hubs:
+                hubs.restart({"id": row["id"]})     # prostor naběhne s novými právy
+            _log(admin, email, "typ", na=form["typ"])
         return {"ok": True}
     if action == "jmeno":
         accounts.set_name(email, form.get("jmeno"))
@@ -383,7 +631,7 @@ def act(accounts, admin, form, hubs=None, base=""):
         if row["role"] == "admin" and sum(1 for r in accounts.list()
                                           if r["role"] == "admin" and not r["disabled"]
                                           and r["id"] != row["id"]) < 1:
-            raise ValueError("Tohle je poslední správce, ten zrušit nejde.")
+            raise ValueError("Tohle je poslední administrátor, ten zrušit nejde.")
         if hubs:
             try:
                 hubs.restart({"id": row["id"]})
@@ -397,7 +645,7 @@ def act(accounts, admin, form, hubs=None, base=""):
         if row["id"] == admin["id"]:
             # Vlastní reset by správce odhlásil uprostřed práce; ztracený
             # telefon řeší jiný správce, nebo `claude-hub-admin 2fa reset` na serveru.
-            raise ValueError("Svoje ověření si nevynuluješ — požádej jiného správce.")
+            raise ValueError("Svoje ověření si nevynuluješ — požádej jiného administrátora.")
         accounts.reset_totp(email)
         _log(admin, email, "reset-overeni")
         return {"ok": True}

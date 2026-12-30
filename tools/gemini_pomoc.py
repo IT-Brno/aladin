@@ -4,7 +4,7 @@ gemini-pomoc — jedno zadání pro Gemini (Google AI Pro) přes Antigravity CLI
 
     gemini-pomoc "Přepiš tuhle hlasovku" zprava.ogg
     gemini-pomoc --ukol obrazek "Bílé tričko s logem na ramínku, studiové světlo" logo.png
-    gemini-pomoc --argon "Vypiš z faktury položky a ceny jako tabulku" faktura.pdf
+    gemini-pomoc --carbon "Vypiš z faktury položky a ceny jako tabulku" faktura.pdf
     gemini-pomoc --web "Jaké formáty plakátů nabízí konkurence?"
     gemini-pomoc --stav
 
@@ -55,8 +55,8 @@ INSTALL = ('powershell -NoProfile -ExecutionPolicy Bypass -Command '
     else "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 
 # Kdyby `agy models` nic neřekl. Flash je výchozí model agy, takže u něj se
-# radši nepošle nic než staré jméno; Argon se bez jména vybrat nedá.
-ZALOZNI_ARGON = "gemini-4-argon-medium"
+# radši nepošle nic než staré jméno; Carbon se bez jména vybrat nedá.
+ZALOZNI_CARBON = "gemini-4-carbon-medium"
 
 # Strop na vstupy: Gemini dostává kopii, ať se disk nezaplní a volání nevisí
 # na nahrávání gigabajtů. Video do 300 MB je zhruba hodina v rozumné kvalitě.
@@ -241,15 +241,16 @@ def _verze(model_id):
 
 
 def vyber_model(volba, agy=""):
-    """(id pro --model nebo '', krátké jméno pro výpis). flash | argon | id."""
+    """(id pro --model nebo '', krátké jméno pro výpis). flash | carbon | id."""
     volba = str(volba or "flash").strip().lower()
     if volba in ("", "flash", "rychly", "rychlý"):
         return _nejlepsi(modely(agy), "flash"), "flash"
-    if volba in ("argon", "silny", "silný", "pro"):
-        return _nejlepsi(modely(agy, cerstve=True), "argon") or ZALOZNI_ARGON, "argon"
+    # "argon" is the old name of the strong model, still accepted
+    if volba in ("carbon", "argon", "silny", "silný", "pro"):
+        return _nejlepsi(modely(agy, cerstve=True), "carbon") or ZALOZNI_CARBON, "carbon"
     if re.fullmatch(r"[a-z0-9][\w.\-]{2,80}", volba):
         return volba, volba
-    raise Chyba(f"Neznámý model „{volba}“ — použij flash, argon nebo id z `agy models`.")
+    raise Chyba(f"Neznámý model „{volba}“ — použij flash, carbon nebo id z `agy models`.")
 
 
 def popis_modelu(model_id):
@@ -396,7 +397,7 @@ def _preloz_chybu(text, model_kratky):
         return Chyba(NEPRIHLASENY, "auth")
     if _LIMIT_RE.search(text):
         rada = (" Zkus to s Flashem (model flash), ten má limit mnohem větší."
-                if model_kratky == "argon" else " Udělej to sám, nebo to zkus za pár dní.")
+                if model_kratky == "carbon" else " Udělej to sám, nebo to zkus za pár dní.")
         return Chyba("Týdenní limit Gemini (Google AI Pro) je vyčerpaný." + rada + f" ({text[:200]})", "limit")
     if _MODEL_CHYBA_RE.search(text):
         return Chyba(f"Model {model_kratky} tu agy nezná — seznam ukáže `agy models`. ({text[:200]})")
@@ -653,8 +654,9 @@ def main(argv=None):
     ap.add_argument("--ukol", choices=("zeptat", "obrazek", "prepis", "video"), default="zeptat",
                     help="obrazek = vygenerovat obrázek, prepis = přepsat nahrávku, video = popsat video")
     ap.add_argument("-m", "--model", default="flash",
-                    help="flash (výchozí, rychlý, velký limit) | argon (silnější, ~300/týden) | id")
-    ap.add_argument("--argon", action="store_true", help="zkratka pro --model argon")
+                    help="flash (výchozí, rychlý, velký limit) | carbon (silnější, menší limit) | id")
+    ap.add_argument("--carbon", "--argon", dest="carbon", action="store_true",
+                    help="zkratka pro --model carbon")
     ap.add_argument("--web", action="store_true", help="Gemini smí hledat na webu")
     ap.add_argument("--casy", action="store_true", help="u přepisu časové značky [mm:ss]")
     ap.add_argument("-o", "--do", dest="slozka", default=None,
@@ -669,7 +671,7 @@ def main(argv=None):
     if not a.zadani:
         ap.print_usage(sys.stderr)
         return 2
-    model = "argon" if a.argon else a.model
+    model = "carbon" if a.carbon else a.model
     try:
         if a.ukol == "obrazek":
             v = obrazek(a.zadani, a.soubory, slozka=a.slozka, model=model)

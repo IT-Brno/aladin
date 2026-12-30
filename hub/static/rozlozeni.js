@@ -21,10 +21,10 @@
   const UZKE = window.matchMedia('(max-width: 820px)');
   const LS = 'hub-rozlozeni';
   const PRUBEH = {ukol: 'Úkol', postup: 'Postup', agenti: 'Agenti', pozadi: 'Na pozadí', soubory: 'Soubory',
-                  poznamky: 'Poznámky', sdileni: 'Sdílení', prenos: 'Přenos', ostatni: 'Další'};
+                  poznamky: 'Poznámky', sdileni: 'Sdílení', ostatni: 'Další'};
   const SEKCE = {akce: 'Rychlé akce', stopky: 'Stopky'};
   const PODLE_NAZVU = {'Úkol': 'ukol', 'Postup': 'postup', 'Kroky': 'postup', 'Agenti': 'agenti', 'Claudíci': 'agenti',
-                       'Na pozadí': 'pozadi', 'Soubory': 'soubory', 'Poznámky': 'poznamky', 'Sdílení': 'sdileni', 'Přenos': 'prenos'};
+                       'Na pozadí': 'pozadi', 'Soubory': 'soubory', 'Poznámky': 'poznamky', 'Sdílení': 'sdileni'};
   // Tlačítka lišty a nabídky: id prvku, název, kam patří. Pořadí tady = výchozí pořadí.
   const TLAC = {
     zvonek: ['btn-zvonek', 'Oznámení', 'lista'], obnovit: ['btn-refresh', 'Obnovit', 'lista'],

@@ -40,7 +40,7 @@
   function steps() {
     if (chosen.prostor) {
       const u = (state.config && state.config.gateway_user) || {};
-      return u.verejny ? STEPS_VEREJNY : STEPS_PROSTOR;
+      return u.z_registrace ? STEPS_VEREJNY : STEPS_PROSTOR;
     }
     if (chosen.place === 'server') return STEPS_SERVER;
     const s = ['vitej', 'uzivatel', 'pocitac', 'vzhled'];
@@ -178,6 +178,11 @@
     if (chosen.prostor) {
       const jmeno = String((state.config.gateway_user || {}).name || '').split(' ')[0];
       box.appendChild(el('p', 'onb-lead', (jmeno ? `Vítej, ${jmeno}! ` : 'Vítej! ') + 'Jsem Aladin, tvůj pomocník.'));
+      // Na předplatném serveru: ať nikdo nehledá, co připojit.
+      if (global.HubPredplatne && global.HubPredplatne.pruvodceText) {
+        global.HubPredplatne.pruvodceText()
+          .then((t) => { if (t && box.isConnected) box.appendChild(el('p', 'onb-note', t)); }, () => {});
+      }
       return;
     }
 
@@ -252,7 +257,7 @@
         ' na ' + (status.host || HubServer.hostOf(status.server))));
       box.appendChild(el('p', 'onb-lead',
         'Aplikace si to pamatuje: příště se otevře rovnou ve tvém prostoru. ' +
-        'Zpátky na počítač se přepneš v Nastavení → Účet.'));
+        'Zpátky na počítač se přepneš dole u pole na psaní.'));
       const other = el('button', 'btn ghost', 'Přihlásit se jiným účtem');
       other.onclick = () => { chosen.connected = false; render(); };
       box.appendChild(other);
@@ -292,7 +297,6 @@
     }
     box.appendChild(HubServer.panel(io, {
       server: cfg.gw_server,
-      email: cfg.gw_email,
       onReady: ready,
     }));
   }

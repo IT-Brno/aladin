@@ -406,6 +406,39 @@ def obnov_path():
     core.GIT = core.find_git()
 
 
+def zapis_do_path(slozka):
+    """Windows: složku natrvalo do PATH člověka, ať program najde i PowerShell.
+
+    Instalátor Claude Code uloží claude.exe do ~/.local/bin a PATH jen doporučí
+    upravit ručně — příkaz `claude` pak v žádném terminálu nejde, i když Aladin
+    hlásí, že je nainstalovaný. Typ hodnoty (%PROMĚNNÉ%) zůstává, nic se nemaže."""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    cil = os.path.normcase(os.path.normpath(slozka))
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                            winreg.KEY_READ | winreg.KEY_WRITE) as k:
+            try:
+                value, typ = winreg.QueryValueEx(k, "Path")
+            except FileNotFoundError:
+                value, typ = "", winreg.REG_EXPAND_SZ
+            casti = [p for p in str(value).split(";") if p.strip()]
+            if any(os.path.normcase(os.path.normpath(os.path.expandvars(p))) == cil for p in casti):
+                return False
+            winreg.SetValueEx(k, "Path", 0, typ, ";".join(casti + [slozka]))
+    except OSError as exc:
+        core.log_error("PATH se nepodařilo doplnit", exc)
+        return False
+    try:                                  # nové terminály ať změnu vidí hned, ne až po odhlášení
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 2000, None)
+    except (AttributeError, OSError):
+        pass
+    return True
+
+
 def _prohlizec(deadline):
     """Playwright MCP přes most — totéž, co dřív dělala instalačka (sekce 8/11)."""
     claude = claude_path()
@@ -441,6 +474,8 @@ def _job(pid, command):
         obnov_path()
         hotovo = next((p for p in seznam() if p["id"] == pid), None)
         ok = code == 0 and bool(hotovo and hotovo["ok"])
+        if ok and pid == "claude" and core.IS_WINDOWS:
+            zapis_do_path(os.path.dirname(claude_path()))
         if not ok:
             error = ("Instalace doběhla, ale program zatím nevidím." if code == 0
                      else f"Instalace skončila chybou (kód {code}).")

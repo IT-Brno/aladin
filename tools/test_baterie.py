@@ -132,7 +132,8 @@ class Zastaveni(unittest.TestCase):
 
     def test_pokracuj(self):
         B._stav["chaty"] = [{"chat": "a" * 8, "nazev": "x", "cesta": "/tmp"}]
-        with mock.patch.object(fronta, "_session", lambda c: object()):
+        with mock.patch.object(fronta, "_session", lambda c: object()), \
+                mock.patch("hub.account.zamceno", return_value=False):       # přihlášený k serveru
             self.assertEqual(B.pokracuj(Hub()), 1)
             self.assertEqual(B.pokracuj(Hub()), 0)
         self.assertEqual(len(self.poslano), 1)

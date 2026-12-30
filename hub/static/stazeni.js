@@ -13,7 +13,8 @@
 
   const POCITAC = [
     {id: 'windows', nazev: 'Windows 10 a 11', soubor: 'Aladin-windows-x64.exe', typ: '.exe',
-     pozn: 'Modré okno „Systém Windows ochránil váš počítač“ → Další informace → Přesto spustit.'},
+     pozn: 'Prohlížeč soubor zablokoval? V přehledu stažených klikni na šipku vedle něj → Stáhnout i přesto (Zachovat). ' +
+           'Modré okno „Systém Windows ochránil váš počítač“ → Další informace → Přesto spustit.'},
     {id: 'macArm', nazev: 'Mac s čipem M1–M4', soubor: 'Aladin-mac-arm64.dmg', typ: '.dmg',
      pozn: 'Přetáhni do Aplikací. Napoprvé: Nastavení systému → Soukromí a zabezpečení → Přesto otevřít.'},
     {id: 'macIntel', nazev: 'Mac s procesorem Intel', soubor: 'Aladin-mac-x64.dmg', typ: '.dmg',

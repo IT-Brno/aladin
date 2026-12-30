@@ -9,9 +9,8 @@ Veřejná registrace: kdokoli si na /registrace založí účet sám.
   (shared.people, Nastavení → Přístup); přístup „všichni na serveru“ na něj
   neplatí (accounts.access_detail),
 * Claude jede na zkoušku na klíči API brány (`central`) — **ne** na
-  předplatném týmu: předplatné Claude patří jednomu člověku a dělit ho
-  s cizími lidmi podmínky Anthropicu nedovolují. Klíč API se platí po
-  tokenech, proto má každý účet zkušební týdenní limit se stopkou
+  předplatném serveru (to jim může povolit jen administrátor, účet po účtu).
+  Klíč API se platí po tokenech, proto má každý účet zkušební týdenní limit se stopkou
   (gateway/spotreba.py). Kdo chce víc, připojí si vlastní předplatné
   (průvodce, Nastavení → Účet → Claude) — pak jede na něm a stopka pro něj
   neplatí (`stopka`),
@@ -112,7 +111,9 @@ def _smi(ip, now=None):
 
 
 def verejni(accounts):
-    return [r for r in accounts.list() if r.get("verejny")]
+    """Externí účty, o které se stará registrace. Ty, které přidal nebo přepnul
+    administrátor, se neuklízí a nepočítají do stropu."""
+    return [r for r in accounts.list() if r.get("verejny") and r.get("z_registrace")]
 
 
 def uklid(accounts, now=None):
@@ -140,9 +141,11 @@ def stopka(out, user):
     from . import shared, workspace
     if not isinstance(out, dict):
         return out
-    if not shared.verejny(user):
+    if not (shared.ACCOUNTS and shared.ACCOUNTS.from_registration(user)):
         return _s_technikem(out)
-    if workspace.claude_state(user)["mode"] == "predplatne":
+    st = workspace.claude_state(user)
+    # Na předplatném serveru limit platí dál — to není jeho vlastní.
+    if st["mode"] == "predplatne" and st.get("zdroj") != "server":
         return {**out, "stopka": None, "vlastni_predplatne": True}
     st = out.get("stopka")
     if isinstance(st, dict) and st.get("text"):
@@ -235,7 +238,8 @@ def registrovat(accounts, form, base, ip):
     stary = accounts.get(email)
     if stary:
         cekaji = accounts.invites_pending()
-        if stary.get("verejny") and stary["id"] in cekaji:
+        nas = any(r["id"] == stary["id"] for r in verejni(accounts))
+        if nas and stary["id"] in cekaji:
             # Registroval se už dřív, ale odkaz nepoužil — nový odkaz.
             token = accounts.invite_new(stary["id"], "registrace")
             predmet, text, html_text = _texty(base.rstrip("/") + "/pozvanka?t=" + token, server,

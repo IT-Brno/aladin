@@ -23,9 +23,10 @@ def main():
     url = os.environ.get("HUB_POCITAC_URL", "").rstrip("/")
     token = os.environ.get("HUB_POCITAC_TOKEN", "")
     try:
-        sys.stdin.read()             # událost od Claude Code; obsah zprávy nás nezajímá
-    except (OSError, ValueError):
-        pass
+        udalost = json.loads(sys.stdin.read() or "{}")     # obsah zprávy nás nezajímá
+        cwd = str(udalost.get("cwd") or "")
+    except (OSError, ValueError, AttributeError):
+        cwd = ""
     if not url or not token:
         return 0
     req = urllib.request.Request(url + "/gw/spotreba/stopka",
@@ -37,6 +38,12 @@ def main():
     except Exception:
         return 0
     st = data.get("stopka") if isinstance(data, dict) else None
+    if isinstance(st, dict) and (st.get("brzda") or st.get("predplatne")):
+        # Brzda i chybějící předplatné serveru se netýkají tabu na vlastním klíči.
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from hub.vlastni_klic import vlastni_klic
+        if vlastni_klic(cwd):
+            return 0
     if isinstance(st, dict) and st.get("text"):
         print(json.dumps({"decision": "block", "reason": str(st["text"])}, ensure_ascii=False))
     return 0

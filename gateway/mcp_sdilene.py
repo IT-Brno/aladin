@@ -155,6 +155,9 @@ def _public(slug, entry, uid):
 
 def _is_member(entry, user, data=None):
     """Smí `user` napojení používat — jmenovitě, nebo přes podkategorii firmy?"""
+    if shared.verejny(user) and not (entry.get("members") == [int(user["id"])]
+                                     and not entry.get("skupiny")):
+        return False                    # external: nothing shared with the team
     if int(user["id"]) in entry.get("members", []):
         return True
     return any(firmy.ve_skupine(user, g, data) for g in entry.get("skupiny") or [])

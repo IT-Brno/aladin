@@ -9,7 +9,8 @@ přes `--password` (hodí se do skriptu, ale zůstane v historii shellu).
     python3 -m gateway.admin add jmeno@firma.cz --name "Jméno" --role admin
     python3 -m gateway.admin list
     python3 -m gateway.admin passwd jmeno@firma.cz
-    python3 -m gateway.admin role jmeno@firma.cz user
+    python3 -m gateway.admin role jmeno@firma.cz spravce|admin|clen
+    python3 -m gateway.admin typ jmeno@firma.cz interni|externi
     python3 -m gateway.admin jmeno jmeno@firma.cz "Jméno Příjmení"
     python3 -m gateway.admin vault jmeno@firma.cz "Jméno Brain"
     python3 -m gateway.admin disable jmeno@firma.cz
@@ -32,7 +33,16 @@ přes `--password` (hodí se do skriptu, ale zůstane v historii shellu).
     python3 -m gateway.admin google set          # klient OAuth pro Google (jednou)
     python3 -m gateway.admin predplatne status   # kdo jede na vlastním předplatném Claude
     python3 -m gateway.admin predplatne set jmeno@firma.cz    # token z `claude setup-token`
-    python3 -m gateway.admin predplatne remove jmeno@firma.cz
+    python3 -m gateway.admin predplatne list jmeno@firma.cz   # čísla předplatných účtu
+    python3 -m gateway.admin predplatne use jmeno@firma.cz --id <číslo>
+    python3 -m gateway.admin predplatne remove jmeno@firma.cz --id <číslo>
+    python3 -m gateway.admin predplatne set --server          # předplatné serveru pro všechny
+    python3 -m gateway.admin predplatne list --server
+    python3 -m gateway.admin predplatne use --server --id <číslo | api>
+    python3 -m gateway.admin predplatne remove --server --id <číslo>
+    python3 -m gateway.admin predplatne zdroj jmeno@firma.cz --na server|vlastni
+    python3 -m gateway.admin majitel [jmeno@firma.cz]        # hlavní administrátor
+    python3 -m gateway.admin prava [jmeno@firma.cz ano|ne]   # kdo smí spravovat předplatná
     python3 -m gateway.admin google status | remove
     python3 -m gateway.admin web                  # kdo má přidělený web (FTP)
     python3 -m gateway.admin web jmeno@firma.cz --host ftp.firma.cz --user ftp_jmeno \
@@ -88,16 +98,34 @@ def _ask_password(given):
 
 
 def cmd_add(a, args):
+    externi = bool(getattr(args, "externi", False))
+    if externi and args.role != "user":
+        raise ValueError("Externí může být jen člen.")
     pw = _ask_password(args.password)
-    uid = a.add(args.email, pw, name=args.name or "", role=args.role,
+    uid = a.add(args.email, pw, name=args.name or "", role="admin" if args.role == "admin" else "user",
                 vault=args.vault or "")
+    if externi:
+        a.set_external(args.email, True)
+    if args.role == "spravce":
+        a.set_stats(args.email, True)
     # Domov a vault připravíme rovnou, ať první přihlášení nic nezdržuje —
     # rovnou pod jménem podle e-mailu (prostor ještě nikdy neběžel), jinak by
     # ensure založil starý u<id> a přejmenovával se až při přihlášení.
     user = a.get(args.email)
     workspace.migrate_home(user)
     workspace.ensure(user)
-    print(f"Založen účet #{uid}: {args.email} ({args.role})")
+    print(f"Založen účet #{uid}: {args.email} ({_slovy(next(r for r in a.list() if r['id'] == uid))})")
+
+
+def _slovy(r):
+    """Role účtu slovy."""
+    if r.get("owner"):
+        return "hlavní administrátor"
+    if r["role"] == "admin":
+        return "administrátor"
+    if r.get("stats"):
+        return "správce"
+    return "externí člen" if r.get("verejny") else "člen"
 
 
 def cmd_list(a, args):
@@ -106,13 +134,13 @@ def cmd_list(a, args):
         print("Zatím žádné účty.")
         return
     w = max(len(r["email"]) for r in rows)
-    print(f'{"e-mail":<{w}}  role   claude    2fa  vault              stav     web')
+    print(f'{"e-mail":<{w}}  {"role":<20}  claude    2fa  vault              stav     web')
     for r in rows:
         stav = "vypnutý" if r["disabled"] else "aktivní"
         auth = r.get("claude_auth") or "central"
         twofa = "ano" if r.get("twofa") else "ne"
         web = workspace.web_public(r)
-        print(f'{r["email"]:<{w}}  {r["role"]:<5}  {auth:<8}  {twofa:<3}  '
+        print(f'{r["email"]:<{w}}  {_slovy(r):<20}  {auth:<8}  {twofa:<3}  '
               f'{(r["vault"] or "-"):<18} {stav:<8} {web["url"] if web else "-"}')
 
 
@@ -293,8 +321,63 @@ def cmd_jmeno(a, args):
 
 
 def cmd_role(a, args):
-    a.set_role(args.email, args.role)
-    print(f"{args.email} má teď roli {args.role}.")
+    role = "user" if args.role == "clen" else args.role
+    user = _user_or_die(a, args.email)
+    if role == "spravce" and user["verejny"]:
+        raise ValueError("Externí účet správcem být nemůže — nejdřív ho přepni (typ … interni).")
+    a.set_role(args.email, "admin" if role == "admin" else "user")
+    if role != "admin":
+        a.set_stats(args.email, role == "spravce")
+    row = next(r for r in a.list() if r["id"] == user["id"])
+    print(f"{args.email} je teď {_slovy(row)}.")
+
+
+def cmd_typ(a, args):
+    from . import isolation, tym
+    user = _user_or_die(a, args.email)
+    tym.zmen_typ(a, args.email, args.typ == "externi")
+    # Běžící prostor má stará práva — zastavit, brána ho spustí znovu.
+    isolation.stop_scope(workspace.unit_name(user))
+    print(f"{args.email} je teď {'externí' if args.typ == 'externi' else 'interní'} účet.")
+
+
+def cmd_majitel(a, args):
+    """Hlavní administrátor: kdo to je, nebo předání jinému účtu."""
+    if args.email:
+        a.set_owner(args.email)
+    owner = next((u for u in a.list() if u["owner"]), None)
+    print(f"Hlavní administrátor: {owner['email']}" if owner else "Server zatím hlavního administrátora nemá.")
+
+
+def cmd_prava(a, args):
+    """Kdo má jakou roli nad rámec člena."""
+    for u in a.list():
+        if u["owner"] or u["role"] == "admin" or u["stats"]:
+            kind = _slovy(u)
+            co = "jen statistiky" if kind == "správce" else "členové, předplatná, statistiky"
+            print(f"  {u['email']:<32} {kind:<22} {co}")
+
+
+def cmd_brzda(a, args):
+    """Brzda sdíleného předplatného (gateway/brzda.py)."""
+    from . import brzda
+    if args.action in ("zapnout", "vypnout"):
+        brzda.nastav(args.action == "zapnout", "claude-hub-admin")
+    elif args.action == "pro":
+        if not args.komu:
+            raise ValueError("Napiš pro koho: brzda pro vsichni, nebo brzda pro jmeno@firma.cz …")
+        if args.komu == ["vsichni"]:
+            brzda.nastav(kdo="claude-hub-admin", pro="vsichni")
+        else:
+            ucty = [_user_or_die(a, e) for e in args.komu if e != "vybrane"]
+            brzda.nastav(kdo="claude-hub-admin", pro="vybrane", ucty=ucty)
+    print("Brzda sdíleného předplatného: " + ("zapnutá" if brzda.zapnuta() else "vypnutá"))
+    if brzda.pro_koho() == "vsichni":
+        print("Pro koho: všechny na předplatném serveru")
+        return
+    print("Pro koho: jen vybrané účty")
+    for u in a.list():
+        print(f"  [{'x' if brzda.vybrany(u) else ' '}] {u.get('name') or '':<24} {u['email']}")
 
 
 def cmd_vault(a, args):
@@ -575,12 +658,13 @@ def cmd_google(a, args):
 
 
 def cmd_predplatne(a, args):
-    """Vlastní předplatné Claude v prostorech. Běžně ho připojí appka na počítači
-    sama (`claude setup-token` u člověka); tohle je pro přehled a pro případ,
-    kdy appku nemá — token si vyrobí kdekoli a správce ho vloží."""
+    """Předplatná Claude: vlastní předplatné účtu a předplatná serveru
+    (--server). Vlastní běžně připojí appka na počítači sama (`claude
+    setup-token` u člověka); tohle je pro přehled a pro případ, kdy appku nemá —
+    token si vyrobí kdekoli a administrátor ho vloží."""
     if args.action == "status":
         rows = [_user_or_die(a, args.email)] if args.email else a.list()
-        names = {"predplatne": "vlastní předplatné", "api": "klíč API",
+        names = {"predplatne": "předplatné", "api": "klíč API",
                  "ucet": "přihlášený v prostoru", "zadne": "nepřihlášený"}
         for u in rows:
             st = workspace.claude_state(u)
@@ -588,25 +672,57 @@ def cmd_predplatne(a, args):
             if st["mode"] == "predplatne" and st.get("expires"):
                 extra = " (platí do " + time.strftime("%d. %m. %Y", time.localtime(st["expires"])) + \
                     (", brzy vyprší — připojit znovu" if st.get("expiring") else "") + ")"
-            if len(st.get("predplatna") or []) > 1:
-                extra += f" — {len(st['predplatna'])} předplatná, jede na „{st['label']}“"
-            print(f"  {u['email']:<32} {names[st['mode']]}{extra}")
+            jede = names[st["mode"]]
+            if st["zdroj"] == "server":
+                jede = "server: " + ("aktivní předplatné chybí" if st["server_chybi"] else jede)
+            elif st["mode"] == "predplatne":
+                jede = "vlastní předplatné"
+                if len(st["predplatna"]) > 1:
+                    extra += f" — {len(st['predplatna'])} předplatná, jede na „{st['label']}“"
+            print(f"  {u['email']:<32} {jede}{extra}")
         return
-    if not args.email:
-        raise ValueError("Zadej e-mail účtu.")
-    user = _user_or_die(a, args.email)
+    if args.server:
+        if args.action == "zdroj":
+            raise ValueError("zdroj se nastavuje účtu: predplatne zdroj <e-mail> --na server|vlastni")
+        if args.action == "remove" and not args.id:
+            raise ValueError("Napiš které: predplatne remove --server --id <číslo> (viz list).")
+        user, komu = workspace.SERVER, "server"
+    else:
+        if not args.email:
+            raise ValueError("Zadej e-mail účtu (nebo --server).")
+        user, komu = _user_or_die(a, args.email), args.email
+    if args.action == "zdroj":
+        if args.na == "server" and not workspace.server_povolen(user):
+            raise ValueError("Externí účet musí mít předplatné serveru nejdřív povolené (Nastavení → Členové).")
+        if not args.na:
+            raise ValueError("Napiš kam: --na server | vlastni")
+        workspace.prepni_zdroj(user, args.na)
+        print(f"{komu}: " + ("předplatné serveru." if args.na == "server" else "moje osobní.")
+              + " Běžící prostor to převezme do minuty.")
+        return
+    if args.action == "list":
+        for it in workspace.predplatna_verejne(user)[0]:
+            print(f"  {it['id']:<12} {it['label']}" + ("  (používá se)" if it["active"] else ""))
+        return
+    if args.action == "use":
+        workspace.set_active_predplatne(user, args.id)
+        print(f"{komu}: přepnuto. Běžící prostory to převezmou do minuty.")
+        return
+    if args.action == "remove" and args.id:
+        gone = (workspace.remove_predplatne(user, args.id) if args.server
+                else workspace.odeber_predplatne(user, args.id, args.dalsi))
+        if not gone:
+            raise ValueError("Takové předplatné účet nemá (viz predplatne list <e-mail>).")
+        print(f"{komu}: předplatné odebráno. Běžící prostory to převezmou do minuty.")
+        return
     if args.action == "remove":
-        gone = workspace.remove_predplatne(user)
-        print(f"{args.email}: " + ("předplatná odpojena (všechna)." if gone else "předplatné připojené neměl.")
-              + " Běžící prostor je má do dalšího startu (stop <e-mail>).")
-        return
+        raise ValueError("Napiš které: predplatne remove <e-mail> --id <číslo> (viz list).")
     token = (getpass.getpass("Token z `claude setup-token` (sk-ant-oat01-…): ")
              if sys.stdin.isatty() else sys.stdin.readline()).strip()
-    # Přidá se k ostatním (víc předplatných jednoho člověka) a rovnou se zapne.
+    # Přidá se k ostatním; vlastní se rovnou zapne, serverové jen když žádné
+    # aktivní není.
     workspace.save_predplatne(user, token, "claude-hub-admin")
-    print(f"{args.email}: Claude v prostoru pojede na tomhle předplatném od dalšího startu"
-          " prostoru (stop <e-mail> ho uspíší). Token platí rok. Jedno předplatné"
-          " patří jednomu člověku — nesdílej ho mezi účty.")
+    print(f"{komu}: předplatné uložené. Běžící prostory to převezmou do minuty.")
 
 
 def cmd_web(a, args):
@@ -711,11 +827,12 @@ def cmd_prehled(a, args):
         return _t.strftime("%d.%m. %H:%M", _t.localtime(ts)) if ts else "nikdy"
     lide = a.prehled()
     nove = [u for u in lide if u["created"] >= _t.time() - args.dny * 86400]
-    print(f"Účtů celkem {len(lide)}  ·  z registrace {sum(1 for u in lide if u['verejny'])}"
+    print(f"Účtů celkem {len(lide)}  ·  externích {sum(1 for u in lide if u['verejny'])}"
           f"  ·  nových za {args.dny} dní: {len(nove)}")
     print(f"{'e-mail':36} {'zaregistrován':14} {'naposledy':14} zařízení  druh")
     for u in lide[:args.pocet]:
-        druh = ("zablokovaný " if u["disabled"] else "") + ("registrace" if u["verejny"] else u["role"])
+        druh = ("zablokovaný " if u["disabled"] else "") + ("externí" if u["verejny"] else
+               {"admin": "administrátor", "user": "člen"}.get(u["role"], u["role"]))
         print(f"{u['email'][:36]:36} {d(u['created']):14} {d(u['naposledy']):14} {u['zarizeni']:<8} {druh}")
 
 
@@ -768,6 +885,7 @@ def cmd_remove(a, args):
     poznamky.forget_user(user["id"])
     firmy.forget_user(user["id"])
     whatsapp.forget_user(user["id"])
+    workspace.zapomen_predplatna(user)
     mcp_sdilene.forget_user(user["id"])
     try:
         from . import komunita           # co používal a sdílel kolegům
@@ -1128,7 +1246,8 @@ def build_parser():
     a = sub.add_parser("add", help="založit účet")
     a.add_argument("email")
     a.add_argument("--name", default="")
-    a.add_argument("--role", choices=("user", "admin"), default="user")
+    a.add_argument("--role", choices=("user", "spravce", "admin"), default="user")
+    a.add_argument("--externi", action="store_true", help="externí člen (oddělený od týmu)")
     a.add_argument("--vault", default="", help="jméno Obsidian paměti")
     a.add_argument("--password", default="", help="jinak se zeptá skrytě")
     a.set_defaults(func=cmd_add)
@@ -1156,8 +1275,13 @@ def build_parser():
 
     ro = sub.add_parser("role", help="změnit roli")
     ro.add_argument("email")
-    ro.add_argument("role", choices=("user", "admin"))
+    ro.add_argument("role", choices=("clen", "user", "spravce", "admin"))
     ro.set_defaults(func=cmd_role)
+
+    ty = sub.add_parser("typ", help="interní / externí člen")
+    ty.add_argument("email")
+    ty.add_argument("typ", choices=("interni", "externi"))
+    ty.set_defaults(func=cmd_typ)
 
     jm = sub.add_parser("jmeno", help="změnit jméno uživatele")
     jm.add_argument("email")
@@ -1194,10 +1318,27 @@ def build_parser():
     go.add_argument("action", choices=("set", "status", "remove"))
     go.set_defaults(func=cmd_google)
 
-    pp = sub.add_parser("predplatne", help="Claude na vlastním předplatném (token setup-token)")
-    pp.add_argument("action", choices=("status", "set", "remove"))
+    pp = sub.add_parser("predplatne", help="předplatná Claude: serveru a vlastní (token setup-token)")
+    pp.add_argument("action", choices=("status", "list", "set", "use", "remove", "zdroj"))
     pp.add_argument("email", nargs="?", default="", help="e-mail účtu")
+    pp.add_argument("--id", default="", help="jedno předplatné (viz list)")
+    pp.add_argument("--server", action="store_true", help="předplatná serveru místo účtu")
+    pp.add_argument("--na", choices=workspace.ZDROJE, help="u `zdroj`: na čem účet pojede")
+    pp.add_argument("--dalsi", default="", metavar="server|ČÍSLO",
+                    help="u `remove` právě používaného: na čem má účet jet dál")
     pp.set_defaults(func=cmd_predplatne)
+
+    mj = sub.add_parser("majitel", help="hlavní správce serveru (vypsat / předat)")
+    mj.add_argument("email", nargs="?", default="")
+    mj.set_defaults(func=cmd_majitel)
+
+    br = sub.add_parser("brzda", help="brzda pro účty na předplatném serveru")
+    br.add_argument("action", nargs="?", default="stav", choices=("stav", "zapnout", "vypnout", "pro"))
+    br.add_argument("komu", nargs="*", help="u `pro`: vsichni, nebo e-maily vybraných účtů")
+    br.set_defaults(func=cmd_brzda)
+
+    pr = sub.add_parser("prava", help="kdo je administrátor a správce")
+    pr.set_defaults(func=cmd_prava)
 
     wb = sub.add_parser("web", help="web (FTP) účtu, kam Claude v prostoru zveřejňuje")
     wb.add_argument("email", nargs="?", default="", help="e-mail účtu (bez něj výpis)")

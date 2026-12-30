@@ -407,7 +407,7 @@ def poslat(args):
                 + "\n".join(f"- {n}: {c}" for n, c in prilohy))[:fronta.MAX_ZPRAVA]
     from . import stopka
     st = stopka.zablokovano()
-    if st:
+    if st and not st.get("brzda"):          # při brzdě zpráva počká ve frontě
         raise ChybaRozsireni(st.get("text") or "Správce teď práci zastavil.")
     session = _tab(chat) if chat else None
     if session is None:

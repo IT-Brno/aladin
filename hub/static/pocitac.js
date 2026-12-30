@@ -118,7 +118,7 @@
   }
 
   const TRUST_NOTE =
-    'Platí jen pro tvůj prostor a jen dokud je tady aplikace otevřená. Každý přístup se ' +
+    'Platí jen pro tvůj prostor a jen dokud na tomhle počítači Aladin běží, i na pozadí po zavření okna. Každý přístup se ' +
     'zapíše do přehledu a posledních pár uvidíš v Nastavení → Počítač. Na počítač tak ' +
     'dosáhne i ten, kdo spravuje server — zapínej jen u serveru, kterému věříš.';
 
@@ -687,8 +687,15 @@
       console.warn('pocitac.js: /gw/pocitac HTTP ' + r.status);
       throw new Error('Server teď neodpovídá, zkus to za chvíli.');
     }
-    return r.json();
+    const d = await r.json();
+    if (Array.isArray(d.computers)) znamePocitace = d.computers.length;
+    return d;
   }
+
+  /* Má prostor na serveru vůbec nějaký počítač? (Nastavení a Statistiky bez něj
+     skupinu Počítač neukazují.) Appka, ze které okno přišlo, se počítá taky. */
+  let znamePocitace = 0;
+  const jePocitac = () => znamePocitace > 0 || !!(global.HubServer && global.HubServer.localBack());
 
   async function gwPost(path, payload) {
     const r = await fetch(path, {
@@ -772,7 +779,7 @@
     const hs = global.HubServer;
     if (hs && hs.localBack() && hs.appAtLeast('2.15.0')) {
       const go = el('button', 'btn primary', started ? 'Přejít na počítač' : 'Potvrdit na počítači');
-      go.title = 'Okno přejde do aplikace na počítači. Do prostoru se vrátíš v Nastavení → Účet.';
+      go.title = 'Okno přejde do aplikace na počítači. Na server se vrátíš dole u pole na psaní.';
       go.onclick = () => hs.backTo('ukoly');
       foot.appendChild(go);
     }
@@ -829,7 +836,7 @@
       } else {
         body.appendChild(el('div', 'set-note',
           'Claude v prostoru teď na žádný tvůj počítač nedosáhne. Zapíná se v aplikaci ' +
-          'Aladin na počítači (Nastavení → Počítač → Claude ze serveru na tomhle ' +
+          'Aladin (Nastavení → Počítač → Claude ze serveru na tomhle ' +
           'počítači) a funguje, dokud je aplikace otevřená. Co má počkat, než se počítač ' +
           'připojí, řekni Claudovi — nechá mu úkol a Claude na počítači ho pak dodělá.'));
       }
@@ -954,7 +961,7 @@
     tick();
   }
 
-  global.HubPocitac = {LEVELS, panel, ask, serverBlock, chip, levelLabel, ukol, pending,
+  global.HubPocitac = {jePocitac, LEVELS, panel, ask, serverBlock, chip, levelLabel, ukol, pending,
                        approvalFromHub, simpleNotice, watchPending};
 
 })(window);

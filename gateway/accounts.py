@@ -63,7 +63,11 @@ CREATE TABLE IF NOT EXISTS users (
     hash     BLOB NOT NULL,
     created  REAL NOT NULL,
     disabled INTEGER NOT NULL DEFAULT 0,
-    verejny  INTEGER NOT NULL DEFAULT 0     -- z veřejné registrace (gateway/registrace.py)
+    verejny  INTEGER NOT NULL DEFAULT 0,    -- z veřejné registrace (gateway/registrace.py)
+    owner    INTEGER NOT NULL DEFAULT 0,    -- hlavní správce serveru, právě jeden
+    subs_admin INTEGER NOT NULL DEFAULT 0,  -- už se nepoužívá (starší databáze ho mají)
+    stats    INTEGER NOT NULL DEFAULT 0,    -- „správce“: člen, který vidí statistiky všech
+    z_registrace INTEGER NOT NULL DEFAULT 0 -- externí, o kterého se stará registrace (úklid, strop)
 );
 -- Passkey (WebAuthn) jako druhý krok přihlášení (gateway/webauthn.py).
 CREATE TABLE IF NOT EXISTS passkeys (
@@ -250,6 +254,7 @@ class Accounts:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.executescript(SCHEMA)
         self._migrate()
+        self._ensure_owner()
         # Otisky hesel a tajemství pro dvoufázové ověření — číst je nemá kdo
         # jiný než brána. sqlite zakládá soubor s 644 a WAL i SHM dědí totéž,
         # takže se to musí srovnat ručně, po journal_mode=WAL (dřív ty soubory
@@ -263,6 +268,9 @@ class Accounts:
     def _migrate(self):
         """Doplní sloupce, které starší databáze ještě nemá."""
         have = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
+        for column in ("owner", "subs_admin", "stats"):
+            if column not in have:
+                self.db.execute(f"ALTER TABLE users ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
         if "role" not in have:
             self.db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL"
                             " DEFAULT 'user'")
@@ -287,6 +295,11 @@ class Accounts:
         if "verejny" not in have:
             self.db.execute("ALTER TABLE users ADD COLUMN verejny INTEGER NOT"
                             " NULL DEFAULT 0")
+        if "z_registrace" not in have:
+            # Dosud byl každý externí účet z registrace.
+            self.db.execute("ALTER TABLE users ADD COLUMN z_registrace INTEGER NOT"
+                            " NULL DEFAULT 0")
+            self.db.execute("UPDATE users SET z_registrace = 1 WHERE verejny = 1")
         tokens = {r["name"] for r in self.db.execute("PRAGMA table_info(tokens)")}
         if "mfa" not in tokens:
             # Tokeny z doby před 2FA mají 0 — s povinným ověřením neplatí.
@@ -302,6 +315,87 @@ class Accounts:
                                     " NULL DEFAULT ''")
 
     # ── uživatelé ────────────────────────────────────────────────────────────
+    # ---- hlavní administrátor a role ----
+    def _ensure_owner(self):
+        """Server má právě jednoho hlavního administrátora (`owner`). Když žádný
+        není (starší databáze, nová instalace), stane se jím nejstarší aktivní admin."""
+        with self._lock:
+            if self.db.execute("SELECT 1 FROM users WHERE owner = 1").fetchone():
+                return
+            self.db.execute(
+                "UPDATE users SET owner = 1 WHERE id = (SELECT id FROM users WHERE"
+                " role = 'admin' ORDER BY disabled, created, id LIMIT 1)")
+
+    def _rights(self, user_id):
+        with self._lock:
+            return self.db.execute(
+                "SELECT role, owner, stats, verejny, z_registrace FROM users"
+                " WHERE id = ? AND disabled = 0", (user_id,)).fetchone()
+
+    def is_owner(self, user):
+        row = self._rights((user or {}).get("id"))
+        return bool(row and row["owner"])
+
+    def manages_subscriptions(self, user):
+        """Předplatná spravují administrátoři. Ptá se databáze, ne relace —
+        odebraná role platí hned."""
+        row = self._rights((user or {}).get("id"))
+        return bool(row and (row["owner"] or row["role"] == "admin"))
+
+    def sees_statistics(self, user):
+        """Statistiky všech: administrátor a správce."""
+        row = self._rights((user or {}).get("id"))
+        return bool(row and (row["role"] == "admin" or (row["stats"] and not row["verejny"])))
+
+    def from_registration(self, user):
+        row = self._rights((user or {}).get("id"))
+        return bool(row and row["verejny"] and row["z_registrace"])
+
+    def set_stats(self, email, on):
+        """Správce: člen, který navíc vidí statistiky všech. Žádná jiná práva."""
+        row = self.get(email)
+        if not row:
+            raise ValueError(f"{email} tu žádný účet nemá.")
+        if on and row["role"] == "admin":
+            raise ValueError("Administrátor statistiky vidí tak jako tak.")
+        if on and row["verejny"]:
+            raise ValueError("Externí účet správcem být nemůže — nejdřív ho přepni na interního.")
+        with self._lock:
+            self.db.execute("UPDATE users SET stats = ? WHERE id = ?", (1 if on else 0, row["id"]))
+
+    def set_external(self, email, on):
+        """Interní / externí. Po přepnutí správcem už účet nepatří registraci:
+        nesmaže ho úklid a nepočítá se do jejího stropu."""
+        row = self.get(email)
+        if not row:
+            raise ValueError(f"{email} tu žádný účet nemá.")
+        if on and (row["role"] == "admin" or self._is_owner_email(email)):
+            raise ValueError("Administrátor externí být nemůže — nejdřív mu roli odeber.")
+        with self._lock:
+            self.db.execute("UPDATE users SET verejny = ?, z_registrace = 0,"
+                            " stats = CASE WHEN ? THEN 0 ELSE stats END WHERE id = ?",
+                            (1 if on else 0, 1 if on else 0, row["id"]))
+            if on:
+                # External = no team access: personal grants into other spaces go
+                # (blocks stay). Switching back does not bring them back.
+                from .pristup import BLOCK
+                self.db.execute("DELETE FROM space_access WHERE guest_id = ? AND role != ?",
+                                (row["id"], BLOCK))
+
+    def set_owner(self, email):
+        """Předá hlavního administrátora (jen z `claude-hub-admin`)."""
+        row = self.get(email)
+        if not row or row["disabled"] or row.get("verejny"):
+            raise ValueError("Hlavním administrátorem může být jen aktivní interní účet.")
+        with self._lock:
+            self.db.execute("UPDATE users SET owner = (id = ?)", (row["id"],))
+            self.db.execute("UPDATE users SET role = 'admin', stats = 0 WHERE id = ?", (row["id"],))
+
+    def _is_owner_email(self, email):
+        row = self.get(email)
+        return bool(row) and self.db.execute(
+            "SELECT owner FROM users WHERE id = ?", (row["id"],)).fetchone()[0] == 1
+
     def add(self, email, password, name="", role="user", vault="",
             claude_auth="central", verejny=False):
         """Založí účet. Vrací id, nebo vyhodí ValueError."""
@@ -317,12 +411,14 @@ class Accounts:
             try:
                 cur = self.db.execute(
                     "INSERT INTO users (email, name, role, vault, claude_auth,"
-                    " salt, hash, created, verejny) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " salt, hash, created, verejny, z_registrace)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (email, name or "", _clean_role(role), (vault or "").strip(),
                      _clean_auth(claude_auth), salt, _hash(password, salt),
-                     time.time(), 1 if verejny else 0))
+                     time.time(), 1 if verejny else 0, 1 if verejny else 0))
             except sqlite3.IntegrityError:
                 raise ValueError(f"{email} už účet má.") from None
+            self._ensure_owner()
             return cur.lastrowid
 
     def set_auth(self, email, claude_auth):
@@ -361,7 +457,7 @@ class Accounts:
         role = _clean_role(role)
         email = (email or "").strip().lower()
         with self._lock:
-            row = self.db.execute("SELECT id, role FROM users WHERE email = ?",
+            row = self.db.execute("SELECT id, role, verejny FROM users WHERE email = ?",
                                   (email,)).fetchone()
             if not row:
                 raise ValueError(f"{email} tu žádný účet nemá.")
@@ -369,8 +465,16 @@ class Accounts:
                     and self._admin_count() <= 1):
                 raise ValueError("Tohle je poslední admin — nejdřív udělej"
                                  " adminem někoho jiného.")
-            self.db.execute("UPDATE users SET role = ? WHERE email = ?",
-                            (role, email))
+            if role != "admin" and self._is_owner_email(email):
+                raise ValueError("Hlavnímu administrátorovi roli vzít nejde — nejdřív ji"
+                                 " předej (claude-hub-admin majitel).")
+            if role == "admin" and row["verejny"]:
+                raise ValueError("Externí účet administrátorem být nemůže — nejdřív ho"
+                                 " přepni na interního.")
+            # Po odebrání role je z něj obyčejný člen, ne správce.
+            self.db.execute("UPDATE users SET role = ?, stats = CASE WHEN ? = 'admin'"
+                            " THEN 0 ELSE stats END WHERE email = ?", (role, role, email))
+            self._ensure_owner()
 
     def set_name(self, email, name):
         """Jméno, jak ho hub ukazuje (pozdrav, členové, přístupy)."""
@@ -393,6 +497,8 @@ class Accounts:
 
     def set_disabled(self, email, disabled=True):
         email = (email or "").strip().lower()
+        if disabled and self._is_owner_email(email):
+            raise ValueError("Hlavního administrátora zablokovat nejde.")
         with self._lock:
             cur = self.db.execute(
                 "UPDATE users SET disabled = ? WHERE email = ?",
@@ -416,6 +522,9 @@ class Accounts:
     def remove(self, email):
         email = (email or "").strip().lower()
         with self._lock:
+            if self._is_owner_email(email) and self.count() > 1:
+                raise ValueError("Hlavního administrátora smazat nejde — nejdřív tu roli"
+                                 " předej (claude-hub-admin majitel).")
             # FK s ON DELETE CASCADE to udělá taky — tohle platí i pro starou
             # databázi, kde se foreign_keys nezapnuly.
             self.db.execute(
@@ -461,13 +570,13 @@ class Accounts:
         with self._lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT id, email, name, role, vault, claude_auth, created,"
-                " disabled, verejny, totp_secret != '' AS twofa FROM users ORDER BY email")]
+                " disabled, verejny, owner, stats, z_registrace, totp_secret != '' AS twofa FROM users ORDER BY email")]
 
     def prehled(self):
         """Účty s datem založení a posledním přihlášením (nejnovější tokeny zařízení)."""
         with self._lock:
             return [dict(r) for r in self.db.execute(
-                "SELECT u.id, u.email, u.name, u.role, u.created, u.disabled, u.verejny,"
+                "SELECT u.id, u.email, u.name, u.role, u.created, u.disabled, u.verejny, u.stats,"
                 " (SELECT MAX(seen) FROM tokens t WHERE t.user_id = u.id) AS naposledy,"
                 " (SELECT COUNT(*) FROM tokens t WHERE t.user_id = u.id) AS zarizeni"
                 " FROM users u ORDER BY u.created DESC")]
@@ -658,6 +767,11 @@ class Accounts:
             return [dict(r) for r in self.db.execute(
                 "SELECT id, email, name, role, created FROM users"
                 " WHERE disabled = 0 AND totp_secret = '' ORDER BY email")]
+
+    def ma_2fa(self, user_id):
+        with self._lock:
+            row = self.db.execute("SELECT totp_secret FROM users WHERE id = ?", (user_id,)).fetchone()
+        return bool(row and row["totp_secret"])
 
     def dvafa_stav(self, user_id):
         """Co pro účet platí podle pravidla (dvafa.Pravidlo.stav): povinné,

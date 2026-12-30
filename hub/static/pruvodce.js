@@ -26,7 +26,7 @@
     'to-04': {video: true, alt: 'Chat pracuje i po zavření okna a dá se najít hledáním.'},
     'to-05': {video: true, alt: 'Cesta z ozubeného kolečka do Napojení a k prohlídce.'},
     'to-06': {alt: 'Přehled práce s Claudem a zbývající týdenní limit.'},
-    'to-07': {alt: 'Aladin v počítači, v prohlížeči a v telefonu.'},
+    'to-07': {alt: 'Aladin otevřený na monitoru, v prohlížeči a v telefonu.'},
     'to-08': {alt: 'Tři rady: piš konkrétně, Claude se ptá předem, chybu mu napiš.'},
   };
 

@@ -106,6 +106,10 @@ def _public(slug, entry, uid, admin=False):
 
 def vaults_for(user):
     """Sdílené Obsidiany, jejichž je uživatel členem (jen ty se mu svážou)."""
+    # An external account keeps its membership on record, but it opens nothing
+    # until the account is internal again.
+    if verejny(user):
+        return []
     uid = int(user["id"])
     admin = user.get("role") == "admin"
     return [_public(slug, entry, uid, admin) for slug, entry in sorted(_load().items())
@@ -181,10 +185,14 @@ def _entry(vaults, slug):
 
 
 def _can_manage(user, entry):
+    if verejny(user):
+        return False
     return entry.get("owner") == int(user["id"]) or user.get("role") == "admin"
 
 
 def create(user, name, emails):
+    if verejny(user):
+        raise ValueError("Sdílet můžou jen lidé z týmu.")
     uid = int(user["id"])
     name = " ".join(str(name or "").split())[:60]
     if not name:
@@ -219,7 +227,7 @@ def write_note(user, slug, rel, text, overwrite=False):
     if not isinstance(text, str):
         raise ValueError("Návrh je poškozený.")
     slug, entry = _entry(_load(), slug)
-    if int(user["id"]) not in entry.get("members", []):
+    if verejny(user) or int(user["id"]) not in entry.get("members", []):
         raise ValueError("Do tohohle sdíleného Obsidianu zapisují jen jeho členové.")
     rel = company_rel(rel)
     vault = os.path.realpath(vault_dir(slug))
@@ -243,7 +251,7 @@ def upload(user, slug, rel, raw, overwrite=False):
     """Soubor (jakýkoli) do sdíleného Obsidianu — jen člen, nahrává člověk v hubu."""
     from . import soubory
     slug, entry = _entry(_load(), slug)
-    if int(user["id"]) not in entry.get("members", []):
+    if verejny(user) or int(user["id"]) not in entry.get("members", []):
         raise ValueError("Do tohohle sdíleného Obsidianu nahrávají jen jeho členové.")
     result = soubory.write(vault_dir(slug), rel, raw, overwrite, quota=soubory.SHARED_QUOTA)
     if result.get("ok"):

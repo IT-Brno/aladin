@@ -15,6 +15,7 @@ zápis do firemního a sdílených trezorů dělá brána sama, sem se nedostane
 import os
 import re
 import subprocess
+import threading
 
 from . import chats, core, cteni
 
@@ -290,35 +291,17 @@ def _relace_prepis(cid):
 
 
 def _pracuje(path):
-    """Claude v téhle konverzaci právě pracuje? Podle konce přepisu: poslední
-    zpráva je od člověka nebo výsledek nástroje, nebo odpověď bez konce tahu."""
-    import json
+    """Claude v téhle konverzaci právě pracuje? Čerstvě měněný přepis ano, jinak
+    rozhodne konec přepisu stejně jako u fronty zpráv (přerušení, slash příkazy
+    a souhrn po zhuštění práce nejsou)."""
     import time
+    from . import fronta
     try:
-        age = time.time() - os.path.getmtime(path)
-        if age < _PRACUJE_MTIME_S:
+        if time.time() - os.path.getmtime(path) < _PRACUJE_MTIME_S:
             return True
-        if age > _PRACUJE_STARE_S:
-            return False
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - 65536))
-            tail = fh.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return False
-    for line in reversed(tail):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        t = e.get("type")
-        if t not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
-            continue
-        if t == "user":
-            return True
-        return (e.get("message") or {}).get("stop_reason") in (None, "tool_use")
-    return False
+    return fronta._pracuje(path)
 
 
 def session_seznam(_args):
@@ -362,6 +345,9 @@ def sdilet_cteni(args):
     return data
 
 
+_otevirani = threading.Lock()
+
+
 def sdilet_otevrit(args):
     """Chat, který majitel zavřel (nebo mu prostor spal), se znovu otevře v jeho
     hubu — tak jako by ho otevřel ze seznamu konverzací. Claude naváže, kde
@@ -369,6 +355,13 @@ def sdilet_otevrit(args):
     cid = str(args.get("chat") or "")
     if not cteni.je_id(cid):
         raise ToolError("Chybí číslo chatu.")
+    # Dvě zprávy naráz do zavřeného chatu nesmí otevřít dva taby.
+    with _otevirani:
+        return _otevri(cid, args)
+
+
+def _otevri(cid, args):
+    from . import cteni
     if _relace_session(cid):
         return {"bezi": True, "otevreno": False}
     path = cteni.path_for(cid)
@@ -415,6 +408,13 @@ def sdilet_poslat(args, omezeni=None):
             text = sdileni.text_od_ciziho(text)
         sdileni.zapis(getattr(s, "chat_id", "") or cid, core.tab_tag(s.id), omezeni, kdo, s.path, text)
     body = (f"[{kdo}] " if kdo else "") + text
+    from . import stopka
+    if _jeste_nabiha(s, cid) or stopka.plati_pro(stopka.zablokovano(cerstve=True), s.agent, s.path):
+        # Právě otevřený chat: co by se teď napsalo do terminálu, spolkne start
+        # Claude Code. Fronta zpráv počká, až bude připravený, a doručení ověří.
+        from . import fronta
+        fronta.pridej(cid, body, "")
+        return {"odeslano": True, "ve_fronte": True}
     data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
     # Přes write(): uspaný tab (hub/uspavani.py) se probudí a zprávu dostane.
     s.write(data.encode("utf-8"))
@@ -422,6 +422,15 @@ def sdilet_poslat(args, omezeni=None):
     # jako součást vloženého textu (stejně to dělá bublina v composer.js).
     threading.Timer(0.25, lambda: None if s.exited else s.write(b"\r")).start()
     return {"odeslano": True}
+
+
+def _jeste_nabiha(s, cid):
+    """Claude v tabu po startu ještě nebere vstup, nebo už na něj čeká zpráva ve
+    frontě (přímý zápis by ji předběhl). Uspaný tab si vstup podrží sám."""
+    from . import fronta
+    if getattr(s, "uspany", None) is not False:
+        return False
+    return not fronta._rozjeto(s) or any(p["stav"] != "nedoslo" for p in fronta.seznam(cid))
 
 
 def sdilet_priloha(args):

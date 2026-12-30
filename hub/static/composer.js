@@ -782,16 +782,16 @@
           <!-- Nástroje jedou v jedné řadě a na úzké obrazovce se posouvají
                prstem. Odeslat a Esc zůstávají mimo posuv, pořád na očích. -->
           <div class="composer-tools">
-          <!-- Kde chat běží a čí prostor (PC / server, osobní / firma) —
-               přepínač, který dřív byl nahoře vedle loga (hub.js, HubMisto). -->
+          <!-- Kde chat běží (počítač, server, osobní, firma) — jediný přepínač
+               místa v celé appce (hub.js, mistoMenu). -->
+          <button class="composer-chip composer-misto" data-act="misto" hidden></button>
           <button class="composer-chip" data-act="agent"
                   title="Čím tenhle tab jede. Přepnout se dá jen novým tabem — agent běží jako vlastní program.">
             <span class="composer-dot"></span><span class="val"></span> ▾</button>
-          <!-- Možnosti: kde chat běží, model a effort, režim, kontext, historie,
-               příkazy — všechno v jedné nabídce (na počítači i na telefonu).
+          <!-- Možnosti: model a effort, režim, kontext, historie, příkazy — všechno v jedné nabídce (na počítači i na telefonu).
                Model se drží ve .val jen pro nabídku, v poli ho nevidět. -->
           <button class="composer-chip composer-moznosti" data-act="model"
-                  title="Možnosti: kde chat běží, model a effort, režim…">${icon('i-gear')}<span class="lbl">Možnosti</span><span class="val" hidden></span> ▾</button>
+                  title="Možnosti: model a effort, režim…">${icon('i-gear')}<span class="lbl">Možnosti</span><span class="val" hidden></span> ▾</button>
           <button class="composer-chip" data-act="slash">/ příkazy</button>
           <button class="composer-chip" data-act="history"
                   title="Dřívější zadání. Co je napsané v poli, tím se seznam rovnou filtruje.">${icon('i-refresh')} Historie</button>
@@ -805,10 +805,8 @@
           <button class="composer-send" title="Odeslat (Enter)">${icon('i-up')}</button>
         </div>
       </div>
-      <!-- Pod polem (jen počítač): kde chat běží a jak je plný kontext.
-           Na telefonu je obojí pod „+“. -->
+      <!-- Jak je plný kontext: zdroj dat pro Možnosti. -->
       <div class="composer-under">
-        <button class="composer-chip composer-misto" data-act="misto" hidden></button>
         <button class="composer-chip composer-ctx" data-act="ctx" hidden></button>
       </div>
       <input type="file" multiple hidden>`;
@@ -1450,8 +1448,12 @@
       /* Stopka od správce (týdenní limit, hub/stopka.py): zpráva Claudovi
          neodejde a zůstane v poli. Příkazy (/…, !…) a odpovědi na otázku
          Clauda jdou dál — rozdělaná práce má doběhnout. */
-      const stop = io.stopka && io.stopka();
-      if (stop && !codePrompt && !tab.ceka && !askingNow && !/^\s*[\/!]/.test(body) && !dialogDole()) {
+      let stop = io.stopka && io.stopka();
+      // Brzda i chybějící předplatné serveru se týkají jen Claude Code.
+      if (stop && (stop.brzda || stop.predplatne) && tab.agent && tab.agent !== 'claude') stop = null;
+      // Brzda sdíleného předplatného: zpráva smí na server, tam počká ve frontě.
+      const doFronty = !!(stop && stop.brzda && io.naServer && tab.id && tab.cteni);
+      if (stop && !doFronty && !codePrompt && !tab.ceka && !askingNow && !/^\s*[\/!]/.test(body) && !dialogDole()) {
         if (io.notice) io.notice(stop.text);
         // Zkušební limit z registrace: rovnou nabídnout vlastní předplatné.
         if (stop.pripojit) document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne'));
@@ -1625,7 +1627,7 @@
       modelChip.textContent = AG.models.length
         ? (auto ? 'Auto · ' : '') + shownModel() + (effort ? ' · ' + (EFFORT_JMENO[effort] || effort) : '')
         : (AG.modelCmd || '').replace('{model}', '').trim();
-      modelBtn.title = 'Možnosti: kde chat běží, model a effort, režim…' +
+      modelBtn.title = 'Možnosti: model a effort, režim…' +
         (modelChip.textContent ? '\nTeď: ' + modelChip.textContent : '');
     }
 
@@ -3162,15 +3164,6 @@
       readMode();
       const ev = {currentTarget: kotva};
       const items = [];
-      // Kde chat běží (Počítač / server, osobní / firma / cizí prostor) — nahoře.
-      const misto = root.querySelector('[data-act=misto]');
-      if (misto && !misto.hidden && misto.onclick) {
-        // Výběr místa je nabídka hubu (hub.js); showMenu ji dá do panelu.
-        items.push({icon: 'i-globe', label: 'Kde chat běží',
-                    value: (misto.querySelector('.val') || misto).textContent.trim(), more: true,
-                    run: () => misto.onclick({currentTarget: kotva,
-                      preventDefault() {}, stopPropagation() {}})});
-      }
       if (AG.models.length || AG.modelCmd) {
         items.push({icon: 'i-star', label: 'Model a effort', value: modelChip.textContent, more: true,
                     run: () => modelMenu(ev)});

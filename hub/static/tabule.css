@@ -313,3 +313,19 @@ body.ma-tabuli .toast { z-index: 390; }
   .tb-dole { bottom: max(10px, env(safe-area-inset-bottom)); }
   .topbar-tabule { display: none; }
 }
+
+/* přepínač tabulí a šablony */
+.tb-prepinac { margin-right: auto; margin-left: 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
+@media (max-width: 600px) { .tb-hlava .tb-nazev { display: none; } .tb-prepinac { margin-left: 0; } }
+.tb-menu { position: absolute; z-index: 30; display: flex; flex-direction: column; gap: 2px; width: 232px; max-height: 60%; overflow: auto;
+  padding: 6px; border-radius: 14px; background: var(--bg-card, var(--bg-elev)); border: 1px solid var(--border); }
+.tb-menu button { flex: none; text-align: left; padding: 8px 10px; border: 0; border-radius: 9px; background: none; color: var(--fg); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-menu button:hover, .tb-menu button.on { background: var(--card-hover); }
+.tb-menu input { flex: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg); color: var(--fg); font: inherit; }
+.tb-velikost { cursor: nwse-resize; }
+.tb-menu-p { padding: 6px 10px; font-size: 13px; color: var(--dim); }
+.tb-menu-volba { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; }
+.tb-menu button.tb-menu-ok { background: var(--card-hover); text-align: center; }
+.tb-menu button.tb-menu-pryc { color: var(--red, #f85149); }
+.tb-konec { cursor: grab; }

@@ -26,7 +26,7 @@ import re
 import threading
 import time
 
-from . import baterie, citace
+from . import account, baterie, citace
 from . import core, cteni
 
 SOUBOR = os.path.join(core.CLAUDE_DIR, "hub-fronta.json")
@@ -85,7 +85,10 @@ def _uloz():
 
 # ── API pro okna ─────────────────────────────────────────────────────────────
 def _verejne(p):
-    return {"id": p["id"], "text": p["text"], "ts": p["ts"], "stav": p["stav"]}
+    out = {"id": p["id"], "text": p["text"], "ts": p["ts"], "stav": p["stav"]}
+    if p.get("brzda"):
+        out["brzda"] = p["brzda"]      # held by the brake until this time
+    return out
 
 
 def seznam(chat):
@@ -124,6 +127,23 @@ def pridej(chat, text, id_, baterie=False):
         _uloz()
     _probud.set()
     return _verejne(p)
+
+
+def podrz(chat, text):
+    """Pro cesty, které píšou do tabu přímo: když teď platí stopka nebo brzda
+    (hub/stopka.py), zpráva počká ve frontě. True = vzala si ji fronta."""
+    from . import stopka
+    st = stopka.zablokovano(cerstve=True)
+    s = _session(chat) if st and chat else None
+    if not chat or not st or (s and not _drzi(st, s)):
+        return False
+    pridej(chat, text, "")
+    return True
+
+
+def probud():
+    """Změnilo se, co smí odejít — projít frontu hned."""
+    _probud.set()
 
 
 def znovu(chat, id_):
@@ -352,6 +372,47 @@ def _session(chat):
     return None
 
 
+def _drzi(st, s):
+    from . import stopka
+    return stopka.plati_pro(st, getattr(s, "agent", ""), getattr(s, "path", ""))
+
+
+def cekajici_chaty():
+    """Conversations with a message that still has to reach Claude."""
+    _nacti()
+    with _lock:
+        return {p["chat"] for p in _polozky if p["stav"] != "nedoslo" and p["chat"] not in _pauza}
+
+
+def ceka_na_doruceni():
+    """How many messages an open tab is about to receive: the space must not be
+    put to sleep over them. Those held by a stop or the brake do not count, the
+    gateway wakes the space once they may go (gateway/budik.py)."""
+    from . import stopka
+    st = stopka.zablokovano()
+    n = 0
+    for chat in cekajici_chaty():
+        s = _session(chat)
+        if s and not (st and _drzi(st, s)):
+            n += 1
+    return n
+
+
+def prestehuj(stary, novy):
+    """A brand-new chat started again gets a new id: its messages move with it."""
+    if not stary or not novy or stary == novy:
+        return
+    _nacti()
+    with _lock:
+        for p in _polozky:
+            if p["chat"] == stary:
+                p["chat"] = novy
+        if stary in _pauza:
+            _pauza.discard(stary)
+            _pauza.add(novy)
+        _uloz()
+
+
 def chat_tabu(session):
     return (getattr(session, "chat_id", "") or getattr(session, "resume", "") or "") if session else ""
 
@@ -388,6 +449,13 @@ def _pracuje(cesta):
         typ = e.get("type")
         if typ not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta"):
             continue
+        if e.get("isCompactSummary"):
+            # Souhrn po zhuštění (i „Compacted while idle“) zapisuje Claude Code
+            # jako zprávu od člověka, ale nikdo na ni neodpovídá. Bez tohohle
+            # vypadal nečinný chat čtvrt hodiny zaneprázdněný a zpráva čekala.
+            # Kdyby se zhušťovalo uprostřed práce, točí se spinner, takže výstup
+            # neztichne a do terminálu se stejně nepíše naslepo.
+            return False
         zprava = e.get("message") or {}
         if typ == "user":
             text = _text_z_obsahu(zprava.get("content"))
@@ -425,6 +493,8 @@ def _rozjeto(s):
 
 
 def _pripraven(s, cesta):
+    if s.uspany and account.zamceno():
+        return False                    # bez přihlášení se nebudí, zpráva počká ve frontě
     if s.uspany:
         threading.Thread(target=s.probud, daemon=True).start()
         return False
@@ -505,6 +575,8 @@ def _oznam(s, p, stav, text=None):
                   "id": p["id"], "stav": stav}
         if text is not None:
             zprava["text"] = text
+        if stav == "brzda":
+            zprava["do"] = p.get("brzda")
         server.HUB.broadcast(zprava)
     except Exception as exc:                        # oznámení nesmí shodit úpravu ani doručení
         core.log(f"fronta zpráv: oznámení selhalo ({exc})", "warn")
@@ -518,11 +590,22 @@ def _krok():
         pauzy = set(_pauza)
     zmena = False
     cekaji_ted = {}
+    from . import stopka
+    stoji = stopka.zablokovano()                    # nový tah teď nezačne, zpráva počká
     for p in polozky:
-        if p["chat"] in pauzy or not baterie.smi_dorucit(p):
-            continue
         s = _session(p["chat"])
         if not s:
+            continue
+        drzi = bool(stoji) and _drzi(stoji, s)
+        # The window shows "waits for the brake until ..." under such a message.
+        do = int(stoji.get("do") or 0) if drzi and stoji.get("brzda") and p["stav"] == "ceka" \
+            and not p["typed"] else 0
+        if bool(do) != bool(p.get("brzda")) or abs(do - (p.get("brzda") or 0)) > 60:
+            p["brzda"] = do
+            p.pop("ihned", None)
+            _oznam(s, p, "brzda" if do else "ceka" if p["stav"] == "ceka" else p["stav"])
+            zmena = True
+        if p["chat"] in pauzy or not baterie.smi_dorucit(p):
             continue
         cesta = _core.transcript_for(s)
         if _v_prepisu(cesta, p):
@@ -551,6 +634,8 @@ def _krok():
                 zmena = True
             cekaji_ted[p["chat"]] = True
             continue
+        if drzi:
+            continue
         pripraven = _pripraven(s, cesta)
         if not pripraven and not s.uspany and _rozjeto(s) \
                 and getattr(s, "_fronta", None) is None and not p.get("ihned") \
@@ -558,6 +643,8 @@ def _krok():
             pripraven = True                        # za běhu do fronty Claude Code
         if not pripraven and not s.uspany and _rozjeto(s) \
                 and getattr(s, "_fronta", None) is None:
+            if p.get("ihned") and _drzi(stopka.zablokovano(cerstve=True), s):
+                continue                            # nepřerušovat, když by zpráva neodešla
             if p.get("ihned"):
                 # Člověk chce zprávu hned: práce se přeruší (jediné Esc — dvojité
                 # by otevřelo „vrátit zprávu“) a text se napíše.
@@ -572,6 +659,8 @@ def _krok():
                 p["zaseklo"] = True
                 _oznam(s, p, "zaseklo")
                 zmena = True
+        if pripraven and _drzi(stopka.zablokovano(cerstve=True), s):
+            continue
         if pripraven:
             # Zpráva se „zabere“ pod zámkem: od té chvíle ji nejde upravit ani
             # smazat a text se bere až teď (ne z kopie před úpravou). Smazaná

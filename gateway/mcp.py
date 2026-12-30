@@ -720,7 +720,7 @@ def run_tool(h, user, name, args):
                 rel = workspace.propose_company(user, args.get("cesta"), text,
                                                 firma=which[6:] or firmy.LEGACY)
                 return {"ok": True, "cesta": rel, "ceka_na_potvrzeni": True,
-                        "zprava": "Zatím nezapsáno: v Aladinu na serveru čeká karta s náhledem, "
+                        "zprava": "Zatím nezapsáno: v Aladinovi čeká karta s náhledem, "
                                   "poznámka se uloží, až ji tam člověk potvrdí."}
             elif which.startswith("sdilene:"):
                 result = shared.write_note(user, which[8:], args.get("cesta"), text,

@@ -246,7 +246,7 @@
     const hlava = el('div', 'tip-sekce-hlava');
     if (opts.nadpis !== false) hlava.appendChild(el('div', 'set-title', 'Tipy pro tebe'));
     hlava.appendChild(el('div', 'set-note', 'Aladin se dívá, jak ho používáš, a navrhuje, co by ti ušetřilo práci. ' +
-      'Počítá se to jen tady v počítači z historie chatů.'));
+      'Počítá se to jen tady z historie chatů.'));
     box.append(hlava, seznam, rozborBox);
 
     zaznam.kresli = () => {
@@ -340,7 +340,7 @@
   document.addEventListener('click', (ev) => {
     const t = ev.target && ev.target.closest ? ev.target : null;
     if (!t) return;
-    if (t.closest('.composer-mic, #welcome-prompt-mic')) hlas('mic');
+    if (t.closest('.composer-mic:not(.nezapnuty), #welcome-prompt-mic:not(.nezapnuty)')) hlas('mic');
     else if (t.closest('#nav-hledat')) hlas('hledani');
   }, true);
 

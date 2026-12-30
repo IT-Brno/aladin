@@ -186,7 +186,8 @@ def _claude():
 def _prihlaseni(user):
     """(proměnné s přihlášením, domov) pro `claude -p`, nebo None (bez Clauda).
 
-    Klíč API brány, jinak předplatné toho člověka — obojí s prázdným domovem
+    Klíč API brány, jinak předplatné, na kterém ten člověk jede
+    (workspace.predplatne) — obojí s prázdným domovem
     brány. Jako poslední vlastní přihlášení účtu, pod kterým brána běží (kdo
     se na serveru jako `hub` přihlásil `claude`), s jeho domovem."""
     prazdny = os.path.join(uloziste.DIR, "claude-domov")

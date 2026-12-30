@@ -174,6 +174,15 @@ class Chyba(ValueError):
     pass
 
 
+class Pockat(Chyba):
+    """Stopka nebo brzda (hub/stopka.py): úloha teď nezačne a zkusí se později.
+    `brzda` = čeká se na uvolnění, úloha se mezitím nezahodí."""
+
+    def __init__(self, text, brzda=False):
+        super().__init__(text)
+        self.brzda = brzda
+
+
 def uloz(data):
     """Nová úloha (bez `id`) nebo úprava existující. Vrací uloženou úlohu."""
     if not isinstance(data, dict):
@@ -337,6 +346,13 @@ def spust(uid, hub=None, rucne=True):
             _uloz(ulohy)
             core.log(f"naplánovaná úloha „{u.get('nazev')}“ poslána počítači {u['pocitac']}")
             return {"ok": True, "pocitac": u["pocitac"]}
+        from . import account, stopka
+        if account.zamceno():
+            # Termín se neztratí: úloha se pustí, jakmile se člověk přihlásí.
+            raise Pockat(str(account.NutnePrihlaseni()), True)
+        st = stopka.zablokovano()
+        if stopka.plati_pro(st, "claude", u.get("slozka") or ""):
+            raise Pockat(st["text"], bool(st.get("brzda") or st.get("predplatne")))
         a_slozka, a_model, a_navic, a_rezim, a_effort = "", "", [], "", ""
         if u.get("postava"):
             from . import postavy
@@ -360,10 +376,17 @@ def spust(uid, hub=None, rucne=True):
         if effort in EFFORTY and effort:
             navic.append("--effort=" + effort)
         zadani = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
+        if u.get("postava"):
+            from . import vlakno
+            if vlakno.enabled():
+                vlakno.write_md(u["postava"])     # so the run knows what was said before
         session = hub.open("project", slozka, titulek, 120, 32, agent="claude",
                            model=u.get("model") or a_model, prompt=zadani, navic=navic or None,
                            postava=u.get("postava") or "")
         session.vlastni_nazev = True          # název úlohy, ne vymyšlený z obsahu
+        chat = getattr(session, "chat_id", "")
+        if chat:          # the thread shows these as background runs
+            u["chaty"] = ((u.get("chaty") or []) + [chat])[-30:]
         hub.broadcast({"t": "tab-opened", **session.info()})
         u["posledni"] = int(time.time())
         u["posledni_tab"] = session.id
@@ -386,7 +409,8 @@ def _splatne(ted):
         termin = dalsi_beh(u.get("kdy"), datetime.datetime.fromtimestamp(od))
         if not termin or termin > ted:
             continue
-        if (ted - termin).total_seconds() > DOHNAT_S:
+        # A term the brake is holding stays due however long it takes.
+        if (ted - termin).total_seconds() > DOHNAT_S and u.get("ceka") != int(termin.timestamp()):
             # Appka byla dlouho zavřená: tenhle termín propadl, čeká se na další.
             with _LOCK:
                 vse = _nacti()
@@ -401,6 +425,21 @@ def _splatne(ted):
     return out
 
 
+def _oznac_cekani(uid):
+    """Remember on disk which term the brake holds: it survives the space
+    sleeping, and the gateway wakes the space for it (gateway/budik.py)."""
+    with _LOCK:
+        vse = _nacti()
+        for x in vse:
+            od = max(int(x.get("posledni") or 0), int(x.get("od") or x.get("vytvoreno") or 0))
+            if x["id"] != uid or not od:
+                continue
+            termin = dalsi_beh(x.get("kdy"), datetime.datetime.fromtimestamp(od))
+            if termin and x.get("ceka") != int(termin.timestamp()):
+                x["ceka"] = int(termin.timestamp())
+                _uloz(vse)
+
+
 def hlidej(hub):
     """Vlákno hubu: jednou za KAZDYCH_S spustí, na co došlo."""
     time.sleep(20)                 # ať start hubu doběhne (obnova tabů)
@@ -411,6 +450,10 @@ def hlidej(hub):
             for uid in [] if baterie.stoji() else _splatne(datetime.datetime.now()):
                 try:
                     spust(uid, hub, rucne=False)
+                except Pockat as exc:
+                    if exc.brzda:
+                        _oznac_cekani(uid)
+                    continue              # termín zůstává splatný, pustí se po uvolnění
                 except Chyba as exc:
                     core.log(f"naplánovaná úloha {uid}: {exc}", "warn")
                     with _LOCK:      # odložit do dalšího termínu, ať to nezkouší každých 30 s

@@ -17,8 +17,9 @@ u něj na počítači.
   v `~/.claude.json`, že je Claude Code nastavený a klíč API schválený — jinak
   by se i s tokenem v prostředí ptal na motiv a způsob přihlášení.
 
-Jedno předplatné patří jednomu člověku. Brána ho proto váže na účet, který ho
-připojil, a nikomu jinému ho nedá.
+Vedle vlastních předplatných má server svoje (přidávají je administrátoři);
+účet si v Nastavení → Účet vybere „Předplatné serveru“, nebo „Moje osobní“.
+Token pro server vzniká tady stejně, brána si ho z prostoru vyzvedne.
 
 **Víc předplatných jednoho člověka** (Max v práci, Pro doma) jde: když
 jednomu dojde týdenní limit, přepne se na druhé a po obnovení zpátky.
@@ -94,7 +95,10 @@ def should_offer(timeout=6):
     přihlášení), na počítači je Claude Code a člověk to jednou neodmítl."""
     if core.CONFIG.get("predplatne_skip") or not claude_bin() or core.on_gateway():
         return False
-    return server_state(timeout).get("mode") == "zadne"
+    st = server_state(timeout)
+    # Když chybí předplatné serveru, je to na administrátorovi — vlastní se
+    # samo nenabízí.
+    return st.get("mode") == "zadne" and not st.get("server_chybi")
 
 
 def skip(value=True):
@@ -121,6 +125,8 @@ def start(cil="server", replace="", prenacti=None):
         if STATE["state"] in ("starting", "waiting", "saving"):
             return dict(STATE)
         run_id = secrets.token_hex(4)
+        _RUN.pop("token", None)
+        _RUN.pop("host_run", None)
         _RUN.update(id=run_id, cil=cil, replace=str(replace or "")[:16], prenacti=prenacti)
         STATE.update(state="starting", url="", error="", restarted=False, since=time.time(),
                      cil=cil, id="")
@@ -254,6 +260,8 @@ def send_code(code):
 
 def cancel():
     _RUN["id"] = ""
+    _RUN.pop("token", None)
+    _RUN.pop("host_run", None)
     pty = _RUN["pty"]
     if pty:
         try:
@@ -265,8 +273,13 @@ def cancel():
 
 
 def disconnect():
+    """„Odpojit“ v appce: odebere to osobní předplatné, na kterém se jede."""
     gw = core.CONFIG.get("gw_token") or ""
-    data, err, _kind = account._call("/gw/claude", token=gw, timeout=20, payload={"remove": True})
+    data, err, _kind = account._call("/gw/claude", token=gw, timeout=20)
+    if data is None:
+        return {"error": err}
+    data, err, _kind = account._call("/gw/claude", token=gw, timeout=20,
+                                     payload={"remove": True, "id": data.get("aktivni") or ""})
     return data if data is not None else {"error": err}
 
 
@@ -460,8 +473,10 @@ def akce(action, payload, query, prenacti=None):
             return _server_post({"activate": sid})
         if action == "server-prejmenovat":
             return _server_post({"rename": sid, "label": str(payload.get("label") or "")})
+        if action == "server-zdroj":
+            return _server_post({"zdroj": str(payload.get("zdroj") or "")})
         if action == "server-odebrat":
-            return _server_post({"remove": True, "id": sid})
+            return _server_post({"remove": True, "id": sid, "dalsi": str(payload.get("dalsi") or "")})
         if action == "lokal-aktivni":
             if lokal_aktivni(sid):
                 core.log("předplatné: nové taby na počítači jedou na "
@@ -525,11 +540,14 @@ def host_action(action, payload, broadcast=None, prenacti=None):
     """Volá jen brána. Host vidí jen stav, odkaz a výsledek — token ani výstup
     terminálu ven nejdou (kromě `vyzvednout`, to bere brána pro sebe)."""
     if action == "stav":
-        return {**_public(), "account": core.claude_account()}
+        return {**_public(), "run": _RUN.get("host_run", ""), "account": core.claude_account()}
     if action == "start":
         if not claude_bin():
             return {"state": "error", "url": "", "error": "V prostoru není Claude Code."}
+        pred = _RUN["id"]
         start()
+        if _RUN["id"] != pred:           # číslo běhu brány: token se vydá jen s ním
+            _RUN["host_run"] = str(payload.get("run") or "")[:32]
         time.sleep(1.5)                  # ať se stihne objevit odkaz
         return _public()
     if action == "kod":
@@ -542,9 +560,14 @@ def host_action(action, payload, broadcast=None, prenacti=None):
         token = _RUN.pop("token", "")
         if token:
             _set(state="done", url="")
-        return {"token": token}
+        return {"token": token, "run": _RUN.get("host_run", "")}
     if action == "prihlaseni":
         return _prihlaseni(payload.get("env"), prenacti)
+    if action == "stopka":                # změnila se brzda: neplatí, co si hub pamatuje
+        from . import fronta, stopka
+        stopka.zapomen()
+        fronta.probud()
+        return {"ok": True}
     if action == "oznam":
         if broadcast:
             broadcast({"t": "host-oznameni", "text": str(payload.get("text") or "")[:300]})

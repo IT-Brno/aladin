@@ -88,7 +88,7 @@
 
 /* Účet */
 .set-modal .ns-karta > .acc-profile, .set-modal .ns-karta > .pf-nastaveni { margin: 0; border: 0; border-radius: 0; background: none; padding: 14px 16px; }
-.set-modal .ns-karta > .acc-profile { border-bottom: 1px solid var(--border); }
+.set-modal .ns-karta > .acc-profile:not(:last-child) { border-bottom: 1px solid var(--border); }
 .set-modal .acc-profile .acc-avatar { width: 52px; height: 52px; }
 .set-modal .ns-karta > .pf-nastaveni { border-bottom: 1px solid var(--border); }
 .set-modal .ns-karta > .pf-nastaveni:last-child { border-bottom: 0; }
@@ -115,6 +115,11 @@
 /* ── menu vlevo ───────────────────────────────────────────────────────────── */
 .set-modal .set-nav { width: 236px; }
 .set-modal .ns-seznam { display: flex; flex-direction: column; gap: 2px; }
+/* Dvě hlavní skupiny: Server a Počítač (stejně ve Statistikách, .st-misto). */
+.set-modal .ns-misto { display: flex; align-items: center; gap: 8px; margin: 14px 10px 4px; font-size: 13px; font-weight: 700; color: var(--fg-bright); }
+.set-modal .ns-misto:first-child { margin-top: 2px; }
+.set-modal .ns-misto .ico, .ns-kde .ico { width: 15px; height: 15px; }
+.ns-kde { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12.5px; font-weight: 600; color: var(--dim); }
 .set-modal .ns-seznam .set-group { margin: 16px 0 4px; padding: 0 10px; }
 .set-modal .set-tab { position: relative; }
 .set-modal .set-tab.ns-varuje::after {

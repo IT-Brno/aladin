@@ -29,7 +29,7 @@ def _pust():
     """Otevře okno widgetu. Vrací '' nebo důvod, proč to nejde."""
     from . import appka
     if not _url["url"]:
-        return "Widget jde zapnout jen v Aladinovi na počítači."
+        return "Widget je na ploše počítače, zapíná se v aplikaci Aladin."
     if not appka.spustitelny():
         return "Widget potřebuje samostatnou appku Aladin. Na tomhle počítači zatím není."
     if _verze(appka.verze()) < APPKA_OD:

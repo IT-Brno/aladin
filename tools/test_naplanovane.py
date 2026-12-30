@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from hub import core, naplanovane as N  # noqa: E402
@@ -81,6 +82,9 @@ class FalesnyHub:
 
 class Ulohy(unittest.TestCase):
     def setUp(self):
+        prihlasen = mock.patch("hub.account.zamceno", return_value=False)      # přihlášený k serveru
+        prihlasen.start()
+        self.addCleanup(prihlasen.stop)
         self.dir = tempfile.mkdtemp()
         self._claude = core.CLAUDE_DIR
         core.CLAUDE_DIR = self.dir

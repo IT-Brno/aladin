@@ -43,7 +43,7 @@ MAX_TEXT = 80 * 1024
 INSTRUCTIONS = """\
 Nástroje mcp__gemini__* volají Gemini od Googlu (Antigravity CLI) na předplatném
 Google AI Pro uživatele. Gemini má **vlastní týdenní limit**, nezávislý na tvém
-(Flash ~5 000 krátkých dotazů nebo ~2 000 s PDF či fotkou týdně, Argon ~300).
+(Flash ~5 000 krátkých dotazů nebo ~2 000 s PDF či fotkou týdně, Carbon má limit menší).
 
 Pošli práci Gemini, když jde o:
 - **obrázek** — fotorealistický vizuál, mockup (tričko, hrnek, plakát na zdi),
@@ -57,18 +57,18 @@ Pošli práci Gemini, když jde o:
 Nech si: překlady a texty, kde záleží na jazyku (jsi lepší), krátké rychlé
 odpovědi (jsi rychlejší: ~10 s proti 16–24 s) a rozhodování za uživatele.
 
-- Model `flash` je výchozí (rychlý, velký limit). `argon` je silnější — na
+- Model `flash` je výchozí (rychlý, velký limit). `carbon` je silnější — na
   faktury, inventury, rozměry a čísla z dokumentů (Flash jednou spletl
-  rozměry), ale limit má jen ~300 týdně.
+  rozměry), ale limit má menší.
 - Na web Gemini sáhne jen s `web: true`.
 - Soubory se mu posílají kopií; pošli jen to, co úkol potřebuje. Výsledek
   si zkontroluj (u obrázku ho otevři přes Read), než ho předáš dál.
 - Když nástroj hlásí, že Gemini není přihlášený nebo nainstalovaný, řekni to
   uživateli i s cestou v Nastavení a pokračuj bez Gemini."""
 
-_MODEL = {"type": "string", "enum": ["flash", "argon"],
-          "description": "flash = rychlý, velký limit (výchozí); argon = silnější na čísla "
-                         "a dokumenty, limit ~300 týdně."}
+_MODEL = {"type": "string", "enum": ["flash", "carbon"],
+          "description": "flash = rychlý, velký limit (výchozí); carbon = silnější na čísla "
+                         "a dokumenty, menší limit."}
 
 TOOLS = [
     {"name": "obrazek",

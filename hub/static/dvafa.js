@@ -27,6 +27,8 @@
 .dvafa-box { width: min(460px, 100%); }
 .dvafa-qr { background: #fff; border-radius: 10px; padding: 10px; display: flex; justify-content: center; margin: 10px 0; }
 .dvafa-qr svg { width: 200px; height: 200px; display: block; }
+.dvafa-odkaz { display: block; text-align: center; text-decoration: none; margin: 10px 0; }
+.dvafa-kop { padding: 3px 10px; font-size: 12px; }
 .dvafa-klic { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--fg-bright, #e6edf3);
   overflow-wrap: anywhere; user-select: all; }
 .dvafa-kod { width: 100%; margin-top: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border, #30363d);
@@ -117,12 +119,22 @@
     const telo = el('div', 'hd-text');
     telo.appendChild(el('p', null, '1. Do mobilu si nainstaluj aplikaci na ověřovací kódy — třeba Google Authenticator ' +
       'nebo Microsoft Authenticator (na iPhonu stačí Hesla → Kódy).'));
-    telo.appendChild(el('p', null, '2. V aplikaci přidej účet a naskenuj QR kód:'));
+    // Na telefonu není čím QR z vlastního displeje naskenovat: účet přidá odkaz otpauth://.
+    const telefon = matchMedia('(pointer: coarse)').matches;
+    telo.appendChild(el('p', null, telefon ? '2. Přidej v ní účet:' : '2. V aplikaci přidej účet a naskenuj QR kód:'));
     const qr = el('div', 'dvafa-qr');
     qr.innerHTML = d.qr;                                  // SVG od brány (hub/qr.py), bez textu od uživatele
-    telo.appendChild(qr);
-    const klic = el('p', null, 'Nejde skenovat? Zadej ručně klíč ');
-    klic.appendChild(el('span', 'dvafa-klic', d.klic));
+    if (telefon) {
+      const odkaz = el('a', 'btn primary dvafa-odkaz', 'Přidat do ověřovací aplikace');
+      odkaz.href = d.uri;
+      telo.appendChild(odkaz);
+    } else telo.appendChild(qr);
+    const klic = el('p', null, telefon ? 'Neotevřelo se nic? Zadej ručně klíč ' : 'Nejde skenovat? Zadej ručně klíč ');
+    const kopKlic = el('button', 'btn ghost dvafa-kop', 'Zkopírovat klíč');
+    kopKlic.type = 'button';
+    kopKlic.onclick = () => navigator.clipboard.writeText(d.secret)
+      .then(() => { kopKlic.textContent = 'Zkopírováno'; }, () => { kopKlic.textContent = 'Kopírování nejde, opiš ho'; });
+    klic.append(el('span', 'dvafa-klic', d.klic), ' ', kopKlic);
     telo.appendChild(klic);
     telo.appendChild(el('p', null, '3. Opiš šesticiferný kód, který aplikace ukáže:'));
     box.appendChild(telo);

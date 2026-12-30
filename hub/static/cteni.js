@@ -246,6 +246,8 @@
       if (notice) notice((info && info.error) || 'Soubor teď nejde stáhnout.');
       return;
     }
+    // iPhone z plochy: stažení by otevřelo systémový náhled bez cesty zpátky.
+    if (global.HubNahledSouboru && global.HubNahledSouboru.stahni(st.url(cesta), jmenoSouboru(cesta), notice)) return;
     const a = document.createElement('a');
     a.href = st.url(cesta);
     a.download = jmenoSouboru(cesta);
@@ -270,14 +272,21 @@
     b.type = 'button';
     b.title = 'Stáhnout ' + cesta;
     b.onclick = (ev) => { ev.stopPropagation(); stahni(cesta, st, notice); };
-    if (!st.otevri) return b;
+    // PDF jde přečíst rovnou v okně, i na telefonu (nahled-souboru.js).
+    const N = global.HubNahledSouboru;
+    const pdf = !st.otevri && N && N.umi(cesta);
+    if (!st.otevri && !pdf) return b;
     // Na počítači: soubor tu leží, takže vedle stažení i „Otevřít".
     const obal = el('span', 'cteni-soubor-akce');
     const o = el('button', 'cteni-stahnout cteni-otevrit' + (cls ? ' ' + cls : ''),
       cls === 'hlavni' ? 'Otevřít' : '↗ Otevřít');
     o.type = 'button';
-    o.title = 'Otevřít ' + cesta + ' v aplikaci na tomhle počítači';
-    o.onclick = (ev) => { ev.stopPropagation(); st.otevri(cesta); };
+    o.title = pdf ? 'Otevřít ' + cesta + ' tady v okně' : 'Otevřít ' + cesta + ' v aplikaci na tomhle počítači';
+    o.onclick = (ev) => {
+      ev.stopPropagation();
+      if (pdf) N.otevri(st.url(cesta), jmenoSouboru(cesta), {stahni: () => stahni(cesta, st, notice)});
+      else st.otevri(cesta);
+    };
     obal.append(o, b);
     return obal;
   }
@@ -1111,6 +1120,7 @@
                                   serverSeznam = null, serverUprav = null, serverSmaz = null,
                                   odpovedet = null, rozvetvit = null, odchozi = null, zahod = null, naZivo = null, reakce = null} = {}) {
     const st = stahovani || vychoziStahovani();
+    let posledniOdp = null;
     /* Odkaz v Markdownu je <a> bez href (vault.js) — sám nikam nevede,
        otevřít ho musí hub. V okně appky by holý odkaz stejně nic neudělal. */
     mount.addEventListener('click', (ev) => {
@@ -2066,6 +2076,14 @@
       // Bublina zprávu drží, dokud se spojení nevrátí — pak odejde sama.
       spojeni: 'Čeká na spojení se serverem — odejde sama',
     };
+    // Zprávu na serveru drží brzda sdíleného předplatného (hub/fronta.py, `brzda` = do kdy).
+    const drziBrzda = (m) => !!(m.server && m.brzda && ['server', 'fronta', 'odesila', 'zaseklo'].includes(m.stav));
+    function doKdy(ts) {
+      const d = new Date(ts * 1000);
+      const cas = d.toLocaleTimeString('cs-CZ', {hour: '2-digit', minute: '2-digit'});
+      return d.toDateString() === new Date().toDateString() ? cas
+        : d.toLocaleDateString('cs-CZ', {weekday: 'short', day: 'numeric', month: 'numeric'}) + ' ' + cas;
+    }
     const stitek = (stav) => STITEK[stav];
     // Jak dlouho štítek u slash příkazu zůstane, než zmizí sám.
     const PRIKAZ_MS = 8000;
@@ -2092,8 +2110,8 @@
       if (jeTerminal(m) && (stav === 'odesila' || stav === 'nedoslo' || stav === 'fronta')) stav = 'terminal';
       m.stav = stav;
       m.row.className = 'cteni-me cteni-ceka mistni ' + stav;
-      m.row.querySelector('.cteni-stitek').textContent = stav === 'terminal' && pr.pracuje
-        ? 'Příkaz se spustí, až Claude dokončí práci' : stitek(stav);
+      m.row.querySelector('.cteni-stitek').textContent = drziBrzda(m) ? 'Čeká na brzdu sdíleného předplatného'
+        : stav === 'terminal' && pr.pracuje ? 'Příkaz se spustí, až Claude dokončí práci' : stitek(stav);
       clearTimeout(m.timer);
       if (stav === 'terminal') {
         // Zastavený příkaz Claude Code do přepisu nezapíše. Když se dvakrát za sebou
@@ -2169,8 +2187,10 @@
       }
       const stop = !!(pozastaveno && pozastaveno());
       // „Poslat znovu“ dává smysl jen u zprávy, která nedošla; „poslat hned“ jen když ji drží server.
-      box._znovu.hidden = ceka;
-      box._ihned.hidden = !(m.server && m.fid && serverIhned);
+      // Brzdu neobejde ani jedno.
+      const brzda = drziBrzda(m);
+      box._znovu.hidden = ceka || brzda;
+      box._ihned.hidden = brzda || !(m.server && m.fid && serverIhned);
       const proc = ceka ? (pr.pracuje ? 'Claude pracuje, zpráva čeká ve frontě a odejde, jakmile bude připravený.'
                                       : 'Zpráva se odesílá Claudovi.')
         : m.stav === 'zaseklo'
@@ -2180,7 +2200,10 @@
         : (jeOnline && !jeOnline()) ? 'Spojení se serverem spadlo.'
         : pr.pracuje ? 'Claude pracuje, zpráva čeká ve frontě u něj.'
         : 'Claude teď zprávy nebere — nejspíš se po restartu ještě rozjíždí.';
-      box.querySelector('.cteni-pomoc-text').textContent = proc +
+      box.querySelector('.cteni-pomoc-text').textContent = brzda
+        ? 'Zpráva je uložená a odejde sama přibližně v ' + doKdy(m.brzda) + ', až to brzda dovolí.' +
+          (stop ? ' Odesílání je pozastavené.' : '')
+        : proc +
         (stop ? ' Odesílání je pozastavené.'
           : ceka ? ''
           : m.server ? (m.stav === 'nedoslo' ? ' Klikni na Poslat znovu.' : '')
@@ -2188,11 +2211,15 @@
       box.querySelector('.cteni-pomoc-stop').textContent = stop ? 'Povolit odesílání' : 'Pozastavit odesílání';
     }
     /* Stav zprávy z fronty na serveru (WebSocket `fronta`). */
+    const brzdy = new Map();          // id zprávy → do kdy; hláška může předběhnout bublinu
     function odServeru(msg) {
+      if (msg.stav === 'brzda') brzdy.set(msg.id, msg.do);
+      else if (msg.stav !== 'upraveno' && msg.stav !== 'zaseklo') brzdy.delete(msg.id);
       const m = mistni.find((x) => x.fid && x.fid === msg.id);
       if (!m) return;
       if (msg.stav === 'upraveno') { zmenText(m, msg.text, !m.zamek); return; }   // zamek = vlastní uložení právě běží
       if (msg.stav === 'smazano') { potvrdMistni(m); return; }
+      m.brzda = brzdy.get(m.fid) || 0;
       if (m.edit && msg.stav !== 'zaseklo') {          // zpráva mezitím odešla — úprava už nejde
         zavriEditor(m);
         hlaska('Zpráva mezitím odešla Claudovi — upravit ji už nejde.');
@@ -2208,6 +2235,7 @@
         if (mistni.some((x) => x.fid === z.id)) continue;
         odeslano({text: z.text, fid: z.id}, 'server');
         const m = mistni[mistni.length - 1];
+        if (z.brzda) { brzdy.set(z.id, z.brzda); m.brzda = z.brzda; nastavMistni(m, 'server'); }
         if (z.stav === 'nedoslo') nastavMistni(m, 'nedoslo');
         else if (z.stav === 'odeslano') nastavMistni(m, 'predano');
       }
@@ -2433,7 +2461,7 @@
       // má — jen se jí změní stav, ať se neukáže dvakrát.
       const byla = z.fid && mistni.find((x) => x.fid === z.fid);
       if (byla) {
-        if (stav === 'server') byla.server = true;
+        if (stav === 'server') { byla.server = true; byla.brzda = brzdy.get(byla.fid) || 0; }
         nastavMistni(byla, stav === 'server' ? 'server' : 'odesila');
         return;
       }
@@ -2443,7 +2471,8 @@
       }
       const m = {norm: norm(z.text), text: String(z.text || '').trim(), row: bublina(z, '', ' '),
                  citace: z.citace || null, plny: (z.citace && z.plny) || '',
-                 fid: z.fid || '', server: stav === 'server', obrazky: (z.images || []).slice()};
+                 fid: z.fid || '', server: stav === 'server', obrazky: (z.images || []).slice(),
+                 brzda: (z.fid && brzdy.get(z.fid)) || 0};
       mistni.push(m);
       fronta.appendChild(m.row);
       nastavMistni(m, stav === 'start' ? 'start' : stav === 'server' ? 'server' : 'odesila');
@@ -3056,6 +3085,8 @@
           }
           if (kdy) ak.appendChild(kdy);
           box.appendChild(ak);
+          if (posledniOdp) posledniOdp.classList.remove('posledni');
+          (posledniOdp = box).classList.add('posledni');     // akce u ní jsou vidět pořád (hub.css)
         } else if (kdy) box.appendChild(kdy);
         if (reakce) reakce.pripoj(box, b);
         // Nová odpověď v tabu, na který se člověk dívá, se se zapnutým předčítáním čte sama.
@@ -3979,15 +4010,10 @@
       box.addEventListener('click', (ev) => { if (ev.target === box) zavrit(); });
     }
 
-    let offline = false;
+    let offline = false, spi = false;
     function psaniPole() {
       q('.cteni-write').hidden = !psat;
-      pole.disabled = offline;
-      q('.cteni-send').disabled = offline;
-      q('.cteni-attach').disabled = offline;
-      pole.placeholder = offline
-        ? `Psát půjde, až ${share.majitel} zapne prostor`
-        : psat ? 'Napiš do chatu…' : '';
+      pole.placeholder = psat ? 'Napiš do chatu…' : '';
     }
     psaniPole();
     /* Přílohy a hlas: soubor se přes bránu uloží do prostoru majitele (tam ho
@@ -4016,7 +4042,7 @@
       }
     }
     async function pridejSoubory(files) {
-      if (!psat || offline) return;
+      if (!psat) return;
       for (const file of files) {
         if (file.size > 25 * 1024 * 1024) { io.notice(`„${file.name}“ je větší než 25 MB.`); continue; }
         const a = {name: file.name || 'obrazek.png', path: ''};
@@ -4051,8 +4077,9 @@
     if (global.HubHlas) global.HubHlas.mic(q('.cteni-mic'), pole, {notice: io.notice});
     const citace = global.HubCitace ? global.HubCitace.pruh(q('.cteni-write')) : null;   // odpověď na zprávu
 
+    let posilam = false;      // odeslání může napřed zapínat prostor majitele — trvá to
     async function odeslat() {
-      if (!psat) return;
+      if (!psat || posilam) return;
       if (prilohy.some((a) => !a.path)) return io.notice('Počkej, příloha se ještě nahrává.');
       const puvodni = pole.value.trim();
       const cesty = prilohy.map((a) => a.path);
@@ -4070,6 +4097,9 @@
       prilohy.length = 0;
       kresliPrilohy();
       const vrat = () => { pole.value = puvodni; prilohy.push(...zaloha); kresliPrilohy(); if (cit) citace.nastav(cit); };
+      posilam = true;
+      q('.cteni-send').disabled = true;
+      if (spi) nastavStav('Zapínám chat a posílám…', 'pracuje');
       try {
         const r = await io.gw('/poslat', {id: share.id, text});
         if (r && r.offline) {
@@ -4077,10 +4107,14 @@
           io.notice(r.zprava || 'Majitel má prostor vypnutý — zpráva by nikam nedošla.');
           return;
         }
+        spi = false;
         nastavStav('Zpráva odeslána', 'ceka');
       } catch (err) {
         vrat();
         io.notice(err.message);
+      } finally {
+        posilam = false;
+        q('.cteni-send').disabled = false;
       }
       tik(true);
     }
@@ -4183,7 +4217,8 @@
       pravo.textContent = psat ? 'smíš psát' : 'jen čtení';
       pravo.className = 'relace-pravo' + (psat ? ' pise' : '');
       prihomni(r.diva, r.pisou);
-      const zapnout = !!io.zapnout && (res.bezi === false || offline);
+      // Tlačítko jen tomu, kdo jen čte — kdo smí psát, zapne chat rovnou zprávou.
+      const zapnout = !!io.zapnout && !psat && (res.bezi === false || offline);
       tlZapnout.hidden = !zapnout;
       if (zapnout && !tlZapnout.disabled) {
         tlZapnout.textContent = offline ? 'Zapnout prostor' : 'Zapnout chat';
@@ -4248,7 +4283,13 @@
             if (uDna) scroll.scrollTop = scroll.scrollHeight;
           } else prazdnych++;
           proud.stav(res.pracuje ? {on: true, sloveso: '', sekund: null, tokeny: ''} : null);
-          if (res.relace && res.relace.majitel_offline) nastavStav('Prostor je vypnutý — čteš uložený chat', 'vypnuto');
+          const vypnuto = !!(res.relace && res.relace.majitel_offline);
+          const smim = !!(res.relace && res.relace.psat);
+          spi = vypnuto || res.bezi === false;
+          if (posilam) { /* „Zapínám chat a posílám…“ zůstane, dokud odeslání neskončí */ }
+          // Kdo smí psát, nemusí nic zapínat: chat se otevře sám s první zprávou.
+          else if (spi && smim) nastavStav('Chat spí — s tvou zprávou se sám zapne', 'zavreno');
+          else if (vypnuto) nastavStav('Prostor je vypnutý — čteš uložený chat', 'vypnuto');
           else if (res.pracuje) nastavStav('Claude pracuje…', 'pracuje');
           else if (res.bezi === false) nastavStav('Chat je zavřený — nikdo v něm teď nepracuje', 'zavreno');
           else nastavStav('Čeká na zprávu', 'ceka');

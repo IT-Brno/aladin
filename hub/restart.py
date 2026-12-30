@@ -39,6 +39,7 @@ REASONS = ("restart", "zavreni", "uspani")
 # Uložené taby z minula, které si stránka ještě nevzala (take) — průběžné
 # ukládání je do té doby nesmí přepsat prázdným stavem čerstvého startu.
 _TAKEN = not os.path.exists(STATE_PATH)
+_ZAMCENY_START = False
 
 
 def _resume_for(hub, session):
@@ -298,6 +299,9 @@ def snapshot(hub, reason="restart", quiet=False):
             "agent": agent,
             "model": session.model or "",
             "resume": resume,
+            # A new chat has no conversation to resume; waiting messages are
+            # filed under this id (hub/fronta.py).
+            "chat": "" if resume else getattr(session, "chat_id", "") or "",
             # Co Claude nechal běžet na pozadí — restart to zastaví, po
             # obnovení mu to hub připomene, ať to pustí znovu a pokračuje.
             "prompt": prompt,
@@ -333,6 +337,25 @@ def keep_saving(hub, reason, every=60):
             pass
 
 
+def ulozeno(chaty):
+    """Is one of these conversations among the tabs still waiting to be restored?"""
+    if _TAKEN:
+        return False
+    try:
+        with open(STATE_PATH, encoding="utf-8") as fh:
+            tabs = json.load(fh).get("tabs") or []
+        return any(t.get("resume") in chaty or t.get("chat") in chaty for t in tabs)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+
+
+def pocka_na_prihlaseni():
+    """Appka naběhla bez přihlášení: taby z minula počkají déle než hodinu po
+    aktualizaci — obnoví se, až se člověk přihlásí."""
+    global _ZAMCENY_START
+    _ZAMCENY_START = True
+
+
 def take():
     """Přečte uložené taby a soubor smaže — obnovuje se jednou, ne pokaždé.
     Vrací (taby, důvod)."""
@@ -355,7 +378,7 @@ def take():
     if not isinstance(data, dict):
         return [], ""
     reason = data.get("duvod") if data.get("duvod") in REASONS else "restart"
-    limit = MAX_AGE if reason == "restart" else MAX_AGE_CLOSED
+    limit = MAX_AGE if reason == "restart" and not _ZAMCENY_START else MAX_AGE_CLOSED
     if time.time() - int(data.get("at") or 0) > limit:
         core.log("restart: uložené taby jsou staré, neobnovuju")
         return [], ""

@@ -7,16 +7,17 @@ na serveru běží pořád a je dostupný odkudkoli. Tenhle modul drží to tře
 
 Tok, kterým appka projde, když si člověk vybere server:
 
-1. `probe()` — ověří adresu dřív, než se napíše heslo. Nestačí, že „něco
-   odpovídá": na překlepnuté adrese by se heslo psalo do cizího webu.
-2. `login()` — heslo se pošle jednou a zpátky přijde token zařízení.
+1. `browser_start()` — ověří adresu (`probe`: nestačí, že „něco odpovídá",
+   na překlepnuté adrese by se heslo psalo do cizího webu) a vrátí odkaz na
+   přihlášení v prohlížeči.
+2. `browser_poll()` — až se tam člověk přihlásí a potvrdí, vyzvedne token zařízení.
 3. `handoff()` — token se vymění za jednorázový kód do adresy okna, a okno je
    pak přihlášené i bez hesla. Totéž se děje při každém dalším spuštění.
 
 Dvě věci, které stojí za vysvětlení:
 
-* **Heslo se nikam neukládá.** V konfiguraci leží jen token zařízení; heslo
-  hub nezná ani vteřinu po přihlášení.
+* **Heslo hub nikdy nevidí.** Píše se jen na stránku serveru v prohlížeči;
+  v konfiguraci leží jen token zařízení.
 
 * **Přepnutí na server nejde přes token v adrese.** Prohlížeč potřebuje cookie
   na doméně brány, ale token v odkazu by skončil v historii. Brána proto token
@@ -76,6 +77,27 @@ def _base():
 
 def _host(base):
     return urllib.parse.urlsplit(base).netloc or base
+
+
+# ── appka bez přihlášení nejede ─────────────────────────────────────────────
+class NutnePrihlaseni(RuntimeError):
+    """Nový chat bez přihlášení k serveru (server.Hub.open)."""
+
+    def __init__(self):
+        super().__init__("Nejdřív se přihlas k serveru Aladina. Tvoje chaty a nastavení tu zůstávají.")
+
+
+def zamceno():
+    """Aladin na počítači bez přihlášení jen ukazuje přihlášení a nové chaty nepustí.
+
+    Rozhoduje jen uložené přihlášení (kterýkoli server), ne síť: výpadek serveru ani
+    internetu nikoho nezamkne. Token se zahodí, až ho brána výslovně odmítne
+    (`status`), nebo když se člověk odhlásí. Prostor na serveru přihlášení hlídá
+    brána, tam se nezamyká nikdy."""
+    if core.on_gateway():
+        return False
+    return not (core.CONFIG.get("gw_server") and core.CONFIG.get("gw_token")) \
+        and not any(e["token"] for e in _saved())
 
 
 # Ověření certifikátu: nejdřív úložištěm systému, pak teprve po svém.
@@ -434,7 +456,11 @@ def _call(path, token="", payload=None, method=None, base=None, timeout=TIMEOUT,
             if novy:
                 return _call(path, token, payload, method, novy, timeout, _znovu=False)
         if exc.code == 401:
-            return None, note or "Přihlášení vypršelo.", AUTH
+            if not note:
+                # Odmítnutí brány má vždycky JSON s `error`. Holé 401 poslal někdo před
+                # ní (proxy, hotelová wifi) a kvůli tomu se přihlášení nesmí zahodit.
+                return None, f"Server {_host(base)} teď neodpovídá (401).", OFFLINE
+            return None, note, AUTH
         if exc.code in (502, 503, 504):
             # nginx běží, brána za ním ne — pro člověka je to totéž co výpadek.
             return None, f"Server {_host(base)} teď neodpovídá ({exc.code}).", OFFLINE
@@ -602,6 +628,17 @@ def forget(server):
     return {"servers": servers()}
 
 
+def _over_ulozene(timeout=5):
+    """Aktivní server je bez přihlášení: platí ještě některé uložené? Odmítnuté tokeny
+    se zahodí, ať appku nedrží otevřenou přihlášení, které už nikde neplatí."""
+    neplati = {(e["server"], e["token"]) for e in _saved() if e["token"]
+               and _call("/gw/me", token=e["token"], base=e["server"], timeout=timeout)[2] == AUTH}
+    if neplati:
+        # Seznam se čte znovu: během dotazů se mohl člověk přihlásit.
+        core.save_config({"gw_servers": [{**e, "token": ""} if (e["server"], e["token"]) in neplati else e
+                                         for e in _saved()]})
+
+
 def status(timeout=TIMEOUT):
     """Stav přihlášení. Nikdy nevyhodí výjimku — kreslí se z toho nastavení."""
     server = _base()
@@ -611,7 +648,8 @@ def status(timeout=TIMEOUT):
             "server_mode": bool(core.CONFIG.get("server_mode")),
             "servers": servers()}
     if not server or not token:
-        out = {**base, "logged_in": False, "user": cached if server else None}
+        _over_ulozene()
+        out = {**base, "servers": servers(), "logged_in": False, "user": cached if server else None}
         if server and base["server_mode"]:
             # Token zahodil už launcher, když ho brána odmítla — appka se ale
             # pořád chce otevírat na serveru, tak ať je vidět proč se ptá.
@@ -631,52 +669,23 @@ def status(timeout=TIMEOUT):
         # Token brána nezná (odhlášení z jiného zařízení, změna hesla) —
         # držet ho dál by jen mátlo. Uživatele si necháme: předvyplní e-mail.
         core.save_config({"gw_token": ""})
-        return {**base, "logged_in": False, "user": cached, "expired": True,
+        _over_ulozene()
+        return {**base, "servers": servers(), "logged_in": False, "user": cached, "expired": True,
                 "note": "Přihlášení na serveru skončilo, přihlas se znovu."}
 
-    return {**base, "logged_in": bool(cached), "user": cached,
-            "offline": True, "note": err}
-
-
-def login(server, email, password):
-    base = normalize(server)
-    if not base:
-        return {"error": "Zadej adresu serveru."}
-    data, err, kind = _call("/login", base=base,
-                            payload={"email": (email or "").strip(),
-                                     "password": password or ""})
-    if data and data.get("need") in ("totp", "setup") and data.get("ticket"):
-        # Heslo sedí, brána chce ještě kód z aplikace (nebo ho teprve nastavit).
-        # Nic se neukládá, dokud neprojde i druhý krok (second_factor).
-        out = {"need": data["need"], "ticket": str(data["ticket"]), "server": base}
-        if data["need"] == "setup":
-            from . import qr
-            secret = str(data.get("secret") or "")
-            link = str(data.get("uri") or "")
-            if not secret or not link.startswith("otpauth://totp/"):
-                return {"error": "Server poslal neplatné nastavení ověřování."}
-            # QR se kreslí tady z odkazu, ne jako hotové SVG ze serveru — do
-            # stránky se tak nedostane nic, co by server mohl podstrčit.
-            out.update(secret=secret, qr=qr.svg(link, quiet=2, scale=5),
-                       secret_grouped=" ".join(secret[i:i + 4]
-                                               for i in range(0, len(secret), 4)))
-        return out
-    if not data or not data.get("token"):
-        return {"error": err or "Přihlášení se nepovedlo."}
-    # Adresa se ukládá až po úspěchu: nepovedený pokus nesmí přepsat server,
-    # na kterém je člověk přihlášený.
-    _activate(base, data["token"], data.get("user"))
-    return status()
+    # Uložené přihlášení platí, dokud ho brána neodmítne — i bez známého jména.
+    return {**base, "logged_in": True, "user": cached, "offline": True, "note": err}
 
 
 def browser_start(server):
-    """Přihlášení v prohlížeči (passkey, heslo + kód): appka založí na bráně
-    nonce a vrátí adresu, kterou má člověk otevřít. Token si pak vyzvedne
+    """Přihlášení v prohlížeči (heslo, Google, passkey, kód i založení účtu): appka
+    ověří adresu, založí na bráně nonce a vrátí adresu, kterou má člověk otevřít. Token si pak vyzvedne
     `browser_poll` — prohlížeč ho nikdy nevidí."""
     import socket
-    base = normalize(server)
-    if not base:
-        return {"error": "Zadej adresu serveru."}
+    brana = probe(server)
+    if not brana.get("ok"):
+        return brana
+    base = brana["server"]
     data, err, _kind = _call("/gw/zarizeni", base=base, payload={"label": socket.gethostname()})
     if not data or not data.get("n"):
         return {"error": err or "Server přihlášení v prohlížeči neumí — aktualizuj ho."}
@@ -691,28 +700,11 @@ def browser_poll(server, nonce):
     if kind == HTTP and err:
         return {"error": err}
     if not data:
-        return {"error": err or "Server neodpovídá."}
+        return {"stav": "ceka"}          # výpadek spojení čekání neukončí
     if data.get("stav") == "hotovo" and data.get("token"):
         _activate(base, data["token"], data.get("user"))
         return {"stav": "hotovo", **status()}
     return {"stav": "ceka"}
-
-
-def second_factor(server, ticket, code):
-    """Druhý krok přihlášení: kód z aplikace (nebo záložní), při prvním
-    přihlášení zároveň zapnutí ověřování. Po úspěchu uloží token jako login()."""
-    base = normalize(server)
-    if not base or not ticket:
-        return {"error": "Přihlášení vypršelo — zadej znovu heslo."}
-    data, err, _kind = _call("/login/2fa", base=base,
-                             payload={"ticket": str(ticket), "code": str(code or "")})
-    if not data or not data.get("token"):
-        return {"error": err or "Ověření se nepovedlo."}
-    _activate(base, data["token"], data.get("user"))
-    out = status()
-    if isinstance(data.get("recovery"), list):
-        out["recovery"] = [str(c) for c in data["recovery"]][:20]
-    return out
 
 
 def logout():
@@ -780,6 +772,18 @@ def sdilene_vse(max_age=45):
     out = {"chaty": chaty, "chyby": chyby}
     _SDILENE.update(at=time.time(), data=out)
     return out
+
+
+def tabule_brana(dotaz, telo=None):
+    """Sdílené tabule v appce na počítači: přes přihlášení k aktivnímu serveru (/gw/pc/tabule)."""
+    act = _active_entry()
+    if not (act and act.get("token")):
+        return {"error": "Sdílet tabuli jde po přihlášení k serveru (Nastavení → Účet)."}
+    dotaz = str(dotaz or "")
+    if dotaz and not dotaz.startswith("?"):
+        return {"error": "Neplatný dotaz."}
+    data, err, _kind = _call("/gw/pc/tabule" + dotaz, token=act["token"], base=act["server"], payload=telo, timeout=45)
+    return {"error": err} if err else data
 
 
 def nahravka(cesta):

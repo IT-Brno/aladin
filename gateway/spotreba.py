@@ -513,7 +513,8 @@ def sledovani(get_users, kazdych=300):
 
 
 # ── využití předplatného (hub/usage.py) po lidech ───────────────────────────
-# Brána drží token každého, kdo připojil vlastní předplatné (workspace.predplatne);
+# Brána drží token každého, kdo připojil vlastní předplatné (workspace.predplatne;
+# na předplatném serveru jich jede víc na jednom tokenu — zeptá se jednou);
 # kdo se přihlásil přímo v prostoru, má přihlášení v domově. Pro admina z toho
 # jde ukázat, kdo je jak blízko skutečnému limitu, a z toho počítat limit
 # v procentech; ostatním jen jejich vlastní. Odpovědi se drží 5 minut a berou
@@ -563,6 +564,7 @@ def _plan_obnov(users):
     nějaké má. Neúspěch nesmaže poslední dobrou odpověď, dokud se týdenní
     limit neobnoví — do té doby procenta jen rostou, takže je to dolní mez."""
     from hub import usage
+    odpovedi = {}               # token → odpověď: na předplatném serveru jich jede víc
     for u in users:
         mode = _rezim(u)
         if mode == "predplatne":
@@ -577,7 +579,9 @@ def _plan_obnov(users):
         if not token:
             r = {"ok": False, "druh": "bez-prihlaseni", "chyba": "Přihlášení v prostoru teď nejde přečíst."}
         else:
-            r = usage.fetch(token)
+            if token not in odpovedi:
+                odpovedi[token] = usage.fetch(token)
+            r = dict(odpovedi[token])
         r["cas"] = int(time.time())
         r["rezim"] = mode
         if not r.get("ok") and stare and stare.get("ok") and _resets_ts((stare.get("week") or {})
@@ -588,6 +592,16 @@ def _plan_obnov(users):
             _plan["cas"][u["id"]] = time.time()
             if token:
                 _plan["klic"][u["id"]] = uuid or "tok:" + hashlib.sha256(token.encode()).hexdigest()[:16]
+    _zneplatni()
+
+
+def zapomen_plan(ids):
+    """Účty teď jedou na jiném předplatném: známá procenta patřila tomu
+    předchozímu."""
+    with _lock:
+        for uid in ids:
+            for co in ("lide", "klic", "cas"):
+                _plan[co].pop(uid, None)
     _zneplatni()
 
 
@@ -698,10 +712,10 @@ def _duvody(r, lim):
 
 def stopka_text(r, lim, do, now=None):
     kdy = kdy_text(do, now)
-    return ("Správce ti nastavil týdenní limit na Clauda a ten je vyčerpaný ("
+    return ("Administrátor ti nastavil týdenní limit na Clauda a ten je vyčerpaný ("
             + ", ".join(_duvody(r, lim)) + "). Nové zprávy Claudovi teď neodejdou"
-            + (f" — uvolní se {kdy}, dřív jen když správce limit zvedne nebo povolí výjimku."
-               if kdy else ", dokud správce limit nezvedne nebo nepovolí výjimku, nebo dokud spotřeba"
+            + (f" — uvolní se {kdy}, dřív jen když administrátor limit zvedne nebo povolí výjimku."
+               if kdy else ", dokud administrátor limit nezvedne nebo nepovolí výjimku, nebo dokud spotřeba"
                            " v týdnu neklesne.")
             + " Rozdělaná práce doběhne.")
 
@@ -779,6 +793,8 @@ def _radky(users, now=None):
                         "jinde_tyden": round(jinde[0], 2), "jinde_tokenu": jinde[1],
                         "zarizeni": sorted(zarizeni, key=lambda z: -z["cas"])},
             "rezim": rezim,
+            # "server" = jede na předplatném serveru, "vlastni" = na svém.
+            "zdroj": workspace.zdroj_predplatneho(u),
             "preslo": int((kolikrat.get(email) or {}).get("pocet") or 0),
             "preslo_kdy": (kolikrat.get(email) or {}).get("naposledy") or "",
             "zablokovany": bool(u.get("disabled")),
@@ -896,9 +912,9 @@ def _vyhodnot(r, lim, vyj, zaznam, spocitano, now):
         if zaznam.get("stopka") and float(zaznam.get("stopka_do") or 0) > now:
             do = int(zaznam["stopka_do"])
             r["stopka"] = {"do": do, "kdy": kdy_text(do, now),
-                           "text": "Správce ti nastavil týdenní limit na Clauda a ten je vyčerpaný. "
+                           "text": "Administrátor ti nastavil týdenní limit na Clauda a ten je vyčerpaný. "
                                    f"Nové zprávy Claudovi teď neodejdou — uvolní se {kdy_text(do, now)}, "
-                                   "dřív jen když správce limit zvedne nebo povolí výjimku."}
+                                   "dřív jen když administrátor limit zvedne nebo povolí výjimku."}
         return
     if not r["nad"]:
         return
@@ -940,6 +956,17 @@ def prehled(users, only=None, wait=0.0):
         radky = [r for r in radky if r["email"].lower() == only.lower()]
     return {"lide": radky, "soucet": round(soucet, 2),
             "pocita": bool(bezi and not cas), "stari": int(time.time() - cas) if cas else None}
+
+
+def jen_statistiky(r):
+    """Řádek cizího člověka pro správce: spotřeba a aktivita. Bez předplatného,
+    jeho limitu, limitů od administrátora, názvů chatů a projektů a jmen počítačů."""
+    keys = ("id", "email", "name", "externi", "tyden", "tokenu", "dnes", "tokenu_dnes", "dny",
+            "server", "rezim", "zablokovany", "podil")
+    out = {k: r.get(k) for k in keys}
+    out["pocitac"] = {**(r.get("pocitac") or {}), "zarizeni": []}
+    out["aktivita"] = {**(r.get("aktivita") or {}), "temata": [], "projekty": []}
+    return out
 
 
 def _pro_cloveka(r):

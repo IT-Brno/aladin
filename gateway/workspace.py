@@ -15,9 +15,8 @@ Každý účet dostane vlastní domovskou složku pojmenovanou podle e-mailu
   na rok, viz predplatne) a prostor ho dostane jako `CLAUDE_CODE_OAUTH_TOKEN`.
   Bez něj na `central` (výchozí) klíč API (`ANTHROPIC_API_KEY`) — vlastní klíč
   účtu, nebo společný klíč brány (viz api_key); platí se podle spotřeby. Když
-  není ani klíč, přihlásí se člověk v prostoru sám (`/login`). Sdílet jedno
-  předplatné mezi víc lidí je proti podmínkám Anthropicu, proto token patří
-  vždycky jen účtu, který ho připojil.
+  není ani klíč, přihlásí se člověk v prostoru sám (`/login`). Vedle vlastních
+  předplatných má server svoje (spravují je administrátoři), viz pristup_claude.
 
 Do domova brána zapisuje jen přes `safefs` — domov patří session a ta v něm
 může nechat odkaz kamkoli na server (viz safefs).
@@ -395,6 +394,40 @@ def api_key(user=None):
     return ""
 
 
+def _own_key_path(user):
+    return os.path.join(config.API_KEYS_DIR, str(int(user["id"])))
+
+
+def has_own_api_key(user):
+    return os.path.isfile(_own_key_path(user))
+
+
+def remove_own_api_key(user):
+    """Odpojí klíč API patřící jen tomuhle účtu (společný klíč brány zůstává)."""
+    try:
+        os.remove(_own_key_path(user))
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def remove_own_login(user):
+    """Odhlásí účet Claude přihlášený přímo v prostoru. V souboru jsou i
+    přihlášení napojení (MCP) — ta zůstanou."""
+    home = home_for(user)
+    name = ".claude/.credentials.json"
+    if not os.path.isdir(home) or not safefs.is_file(home, name):
+        return False
+    try:
+        data = json.loads(safefs.read_text(home, name))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or data.pop("claudeAiOauth", None) is None:
+        return False
+    safefs.write_text(home, name, json.dumps(data), mode=0o600)
+    return True
+
+
 # ── vlastní předplatné Claude ────────────────────────────────────────────────
 # Token z `claude setup-token` (platí rok, jen na používání Clauda). Připojuje ho
 # appka na počítači toho člověka, prostor sám (Nastavení → Účet), případně
@@ -404,17 +437,31 @@ def api_key(user=None):
 #
 # Předplatných může mít jeden člověk víc (Max v práci, Pro doma): když jednomu
 # dojde týdenní limit, přepne na druhé. Jedno je vždycky aktivní — na tom jede
-# Claude v prostoru. Pořád ale platí „jedno předplatné = jeden člověk“: tokeny
-# patří účtu, který je připojil, a nikomu jinému se nedají.
+# Claude v prostoru. Tyhle tokeny patří účtu, který je připojil, a jiným účtům
+# se nedávají.
+#
+# Kromě toho má **server** vlastní seznam předplatných (`server.json`, stejná
+# ochrana): spravují ho administrátoři, jedno z nich (nebo serverový klíč API)
+# je aktivní pro celý server a jede na něm každý účet, který si nezvolil
+# „Moje osobní“ (viz pristup_claude). Rozlišovat: `predplatna` = co má uložené
+# účet sám, `predplatne` = na čem jeho prostor opravdu jede.
 OAUTH_TOKEN_RE = re.compile(r"sk-ant-oat01-[A-Za-z0-9_-]{20,400}")
 TOKEN_DAYS = 365
 MAX_PREDPLATNYCH = 10
 NAZEV_PREDPLATNEHO = "Předplatné"
 _PREDPLATNE_LOCK = threading.Lock()
+# Seznam serveru se chová jako předplatná „účtu“ se jménem místo čísla.
+SERVER = {"id": "server"}
+API = "api"                    # aktivní položka serveru: klíč API místo předplatného
+
+
+def _je_server(user):
+    return user.get("id") == SERVER["id"]
 
 
 def _predplatne_path(user):
-    return os.path.join(config.CLAUDE_TOKENS_DIR, "%d.json" % int(user["id"]))
+    name = "server.json" if _je_server(user) else "%d.json" % int(user["id"])
+    return os.path.join(config.CLAUDE_TOKENS_DIR, name)
 
 
 @contextlib.contextmanager
@@ -432,15 +479,130 @@ def _predplatne_zamek(user):
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def predplatna(user):
-    """(seznam předplatných s tokeny, id aktivního). Jen pro bránu — ven
-    (do prohlížeče, do appky) jde vždycky predplatna_verejne."""
+# ── čtení, které rozbitý soubor nepovažuje za prázdný ────────────────────────
+# Z čeho Claude jede, se nesmí nikomu změnit samo. Ke každému souboru se proto
+# drží poslední dobrá kopie (`.dobra`): když soubor nejde přečíst, platí ona a
+# nic se nezapisuje. Bez kopie je stav neznámý — nic se nepředpokládá.
+class Necitelne(ValueError):
+    """Uložené údaje o předplatném jsou, ale nejdou přečíst."""
+
+
+def _json_text(path, platny):
+    with open(path, encoding="utf-8") as fh:
+        raw = fh.read()
+    data = json.loads(raw)
+    if not platny(data):
+        raise ValueError("neočekávaný obsah")
+    return raw, data
+
+
+def _nacti(path, platny):
+    """(data nebo None, porouchaný?). Chybějící soubor je (None, False)."""
+    kopie = path + ".dobra"
     try:
-        with open(_predplatne_path(user), encoding="utf-8") as fh:
-            data = json.load(fh)
+        raw, data = _json_text(path, platny)
+    except FileNotFoundError:
+        return None, False
     except (OSError, ValueError):
-        return [], ""
+        try:
+            return _json_text(kopie, platny)[1], True
+        except (OSError, ValueError):
+            return None, True
+    try:
+        with open(kopie, encoding="utf-8") as fh:
+            stejna = fh.read() == raw
+    except (OSError, ValueError):
+        stejna = False
+    if not stejna:                  # zapsala starší verze nebo správce ručně
+        try:
+            _zapis_text(kopie, raw)
+        except OSError:
+            pass
+    return data, False
+
+
+def _zapis_text(path, text):
+    """Atomicky, 0600."""
+    tmp = f"{path}.{secrets.token_hex(4)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def _smaz_s_kopii(path):
+    for p in (path, path + ".dobra"):
+        try:
+            os.remove(p)
+        except FileNotFoundError:
+            pass
+
+
+def _polozka_ok(it):
+    return (isinstance(it, dict) and re.fullmatch(r"[a-z0-9]{1,16}", str(it.get("id") or "")) is not None
+            and OAUTH_TOKEN_RE.fullmatch(str(it.get("token") or "")) is not None
+            and isinstance(it.get("created") or 0, (int, float)))
+
+
+def _predplatne_ok(data):
     if not isinstance(data, dict):
+        return False
+    if "items" in data:
+        return isinstance(data["items"], list) and all(map(_polozka_ok, data["items"]))
+    return OAUTH_TOKEN_RE.fullmatch(str(data.get("token") or "")) is not None
+
+
+def _nacti_predplatne(user):
+    return _nacti(_predplatne_path(user), _predplatne_ok)
+
+
+CHYBA_VOLBY = "Uložená volba předplatných na serveru je poškozená (volby.json)."
+CHYBA_SERVER = "Uložená předplatná serveru jsou poškozená (server.json)."
+CHYBA_OSOBNI = "Uložené osobní předplatné tohohle účtu je poškozené."
+CHYBA_DAL = " Nic se samo nemění a dokud to správce serveru neopraví, nejde to upravit."
+
+
+def zkontroluj(*soubory):
+    """Před zápisem: "volby", SERVER, nebo účet. Poškozené se nepřepisuje."""
+    for co in soubory:
+        if co == "volby":
+            if _nacti_volby()[1]:
+                raise Necitelne(CHYBA_VOLBY + CHYBA_DAL)
+        elif _nacti_predplatne(co)[1]:
+            raise Necitelne((CHYBA_SERVER if _je_server(co) else CHYBA_OSOBNI) + CHYBA_DAL)
+
+
+def _nezname_predplatne(user):
+    data, porucha = _nacti_predplatne(user)
+    return porucha and data is None
+
+
+def nezname(user):
+    """Na čem má účet jet, teď nejde zjistit (rozbité a bez dobré kopie).
+    Běžícímu prostoru se pak nic neposílá a nová zpráva neodejde."""
+    data, porucha = _nacti_volby()
+    if porucha and data is None:
+        return True
+    return _nezname_predplatne(SERVER if zdroj_predplatneho(user) == "server" else user)
+
+
+def chyba_udaju(user):
+    """Věta pro člověka, když některý ze souborů, na kterých účet závisí, je
+    poškozený (i když se zatím jede podle kopie), jinak ""."""
+    if _nacti_volby()[1]:
+        return CHYBA_VOLBY + CHYBA_DAL
+    server = zdroj_predplatneho(user) == "server"
+    if _nacti_predplatne(SERVER if server else user)[1]:
+        return (CHYBA_SERVER if server else CHYBA_OSOBNI) + CHYBA_DAL
+    return ""
+
+
+def predplatna(user):
+    """(seznam předplatných s tokeny, id aktivního) uložených u tohohle účtu
+    (nebo SERVER). Jen pro bránu — ven (do prohlížeče, do appky) jde vždycky
+    predplatna_verejne."""
+    data = _nacti_predplatne(user)[0]
+    if data is None:
         return [], ""
     items = data.get("items")
     if not isinstance(items, list):
@@ -466,8 +628,13 @@ def predplatna(user):
                           "email": str(it.get("email") or "")[:120],
                           "tarif": it.get("tarif") if it.get("tarif") in TARIFY else ""})
     active = str(data.get("active") or "")
+    if _je_server(user):
+        # Odebrané aktivní se nenahrazuje jiným: server na ničem nejede, dokud
+        # administrátor nevybere.
+        return clean, (active if active == API or active in {it["id"] for it in clean} else "")
     if clean and active not in {it["id"] for it in clean}:
-        active = clean[0]["id"]
+        # Prázdné zapsané = používané člověk odebral a jiné nevybral.
+        active = "" if data.get("active") == "" else clean[0]["id"]
     return clean, (active if clean else "")
 
 
@@ -478,26 +645,192 @@ def _uloz_predplatna(user, items, active):
     label): starší brána by po návratu verze zpátky jinak nenašla nic a
     Claude v prostoru by spadl na „nepřihlášený“."""
     path = _predplatne_path(user)
-    if not items:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
+    server = _je_server(user)
+    zkontroluj(user)
+    if not items and not server:
+        _smaz_s_kopii(path)
         return
-    cur = next(it for it in items if it["id"] == active)
-    data = {"v": 2, "active": active, "items": items,
-            "token": cur["token"], "created": cur["created"], "label": cur["source"]}
-    tmp = f"{path}.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False)
-    os.replace(tmp, path)
+    data = {"v": 2, "active": active, "items": items}
+    if not server:
+        # Starší brána čeká nahoře nějaký token i bez vybraného.
+        cur = next((it for it in items if it["id"] == active), items[0])
+        data.update(token=cur["token"], created=cur["created"], label=cur["source"])
+    _zapis_json(path, data)
+
+
+def _stary_tvar(user):
+    """Soubor účtu zapsala starší verze (jeden token, bez seznamu)."""
+    data = _nacti_predplatne(user)[0]
+    return bool(data) and "items" not in data
+
+
+# ── na čem účet jede ────────────────────────────────────────────────────────
+# Volba účtu (server / vlastni) a povolení pro externí leží vedle tokenů, ne
+# v databázi: starší brána po návratu verze soubor prostě nečte. U čísla účtu
+# je i e-mail — sqlite čísla po smazání používá znovu.
+ZDROJE = ("server", "vlastni")
+
+
+def _volby_path():
+    return os.path.join(config.CLAUDE_TOKENS_DIR, "volby.json")
+
+
+def _volby_ok(data):
+    return isinstance(data, dict) and all(
+        isinstance(v, dict) and v.get("zdroj", "") in ("", *ZDROJE)
+        and isinstance(v.get("povoleno", False), bool) for v in data.values())
+
+
+def _nacti_volby():
+    return _nacti(_volby_path(), _volby_ok)
+
+
+def _volby():
+    return _nacti_volby()[0] or {}
+
+
+def volba(user):
+    """{"zdroj": "server"|"vlastni"|"", "povoleno": bool} uložené k účtu."""
+    v = _volby().get(str(user.get("id"))) or {}
+    email, ulozeny = str(user.get("email") or "").lower(), str(v.get("email") or "").lower()
+    if email and ulozeny and email != ulozeny:
+        v = {}
+    return {"zdroj": v.get("zdroj") if v.get("zdroj") in ZDROJE else "", "povoleno": bool(v.get("povoleno"))}
+
+
+def nastav_volbu(user, zdroj=None, povoleno=None):
+    """Zapíše volbu účtu (None = neměnit, "" = zpátky na výchozí)."""
+    if zdroj not in (None, "", *ZDROJE):
+        raise ValueError("Neznámá volba předplatného.")
+    with _predplatne_zamek(SERVER):
+        zkontroluj("volby")
+        # Vlastní připojené na starší verzi přebíjí starou volbu „server“; kdo
+        # si teď server vybral, tomu se soubor přepíše do nového tvaru.
+        vracene = zdroj == "server" and _stary_tvar(user)
+        data, nova = _volby(), volba(user)
+        if zdroj is not None:
+            nova["zdroj"] = zdroj
+        if povoleno is not None:
+            nova["povoleno"] = bool(povoleno)
+        if nova == volba(user) and not vracene:
+            return False
+        if nova["zdroj"] or nova["povoleno"]:
+            data[str(int(user["id"]))] = {**nova, "email": str(user.get("email") or "")}
+        else:
+            data.pop(str(int(user["id"])), None)
+        _zapis_json(_volby_path(), data)
+        if vracene:
+            _uloz_predplatna(user, *predplatna(user))
+    return True
+
+
+def server_povolen(user):
+    """Smí účet na předplatné serveru? Interní vždy, externí a lidé z veřejné
+    registrace jen když jim to administrátor povolí."""
+    return not shared.verejny(user) or volba(user)["povoleno"]
+
+
+def server_predplatne():
+    """(předplatná serveru s tokeny, aktivní: id / "api" / "", je seznam
+    založený). Dokud založený není, platí jako dřív klíč API serveru."""
+    items, active = predplatna(SERVER)
+    return items, active, os.path.isfile(_predplatne_path(SERVER))
+
+
+def ma_vlastni(user):
+    """Má účet něco svého, na čem dnes jede? Podle toho se po aktualizaci
+    nikomu nic samo nepřepne: vlastní předplatné, klíč API jen pro něj, nebo
+    přihlášení přímo v prostoru (pokud ho nepřebíjí společný klíč)."""
+    if _nezname_predplatne(user) or predplatna(user)[0] or has_own_api_key(user):
+        return True
+    if claude_auth(user) == "central" and api_key():
+        return False
+    return _prihlaseny_v_prostoru(user)
+
+
+def _prihlaseny_v_prostoru(user):
+    """Vlastní účet Claude v domově — ne token, který tam zapsal hub."""
+    home = home_for(user)
+    if not os.path.isdir(home):
+        return False
+    if safefs.is_file(home, ".claude/.credentials.json.pred-predplatnym"):
+        return True
+    if not safefs.is_file(home, ".claude/.credentials.json"):
+        return False
+    try:
+        oauth = json.loads(safefs.read_text(home, ".claude/.credentials.json")).get("claudeAiOauth")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+    return not (isinstance(oauth, dict) and oauth.get("hubPredplatne"))
+
+
+def zdroj_predplatneho(user):
+    """"server" nebo "vlastni"."""
+    if not server_povolen(user):
+        return "vlastni"
+    ulozeny = volba(user)["zdroj"]
+    if ulozeny == "server" and _stary_tvar(user):
+        return "vlastni"              # po návratu ze starší verze, kde si ho připojil
+    return ulozeny or ("vlastni" if ma_vlastni(user) else "server")
+
+
+def _navrat_ze_starsi(user):
+    """Před zápisem k účtu: co platí jen díky starému tvaru souboru, zapsat."""
+    if not _je_server(user) and volba(user)["zdroj"] == "server" and _stary_tvar(user):
+        nastav_volbu(user, zdroj="vlastni")
+
+
+def server_pro(user):
+    """Dostal by účet po přepnutí na server něco, na čem jet?"""
+    items, active, zalozeny = server_predplatne()
+    if zalozeny and active != API:
+        return any(it["id"] == active for it in items)
+    return claude_auth(user) == "central" and bool(api_key(user) if shared.verejny(user) else api_key())
+
+
+def pristup_claude(user):
+    """Na čem prostor účtu pojede: {"zdroj", "predplatne": položka s tokenem
+    nebo None, "klic": klíč API nebo "", "chybi": bool}. `chybi` = účet patří
+    na server, ale správce aktivní předplatné odebral — jiné se samo nepoužije."""
+    zdroj = zdroj_predplatneho(user)
+    out = {"zdroj": zdroj, "predplatne": None, "klic": "", "chybi": False}
+    if nezname(user):
+        return {**out, "chybi": True}
+    central = claude_auth(user) == "central"
+    if zdroj == "server":
+        items, active, zalozeny = server_predplatne()
+        if zalozeny and active != API:
+            out["predplatne"] = next((it for it in items if it["id"] == active), None)
+            out["chybi"] = out["predplatne"] is None
+        elif central:
+            # Povolený externí / registrovaný má klíč API dál ten svůj.
+            out["klic"] = api_key(user) if shared.verejny(user) else api_key()
+        # Kdo je na serveru zapsaný a ten pro něj nic nemá (odebraný klíč),
+        # nespadne potichu na přihlášení v prostoru.
+        if not out["predplatne"] and not out["klic"] and volba(user)["zdroj"] == "server":
+            out["chybi"] = True
+        return out
+    items, active = predplatna(user)
+    out["predplatne"] = next((it for it in items if it["id"] == active), None)
+    if not out["predplatne"] and central:
+        # Účet, který na server nesmí, má klíč API jako dřív; ostatním na
+        # „Moje osobní“ patří jen klíč nastavený jim.
+        if not server_povolen(user) or has_own_api_key(user):
+            out["klic"] = api_key(user)
+    return out
 
 
 def predplatne(user):
-    """Aktivní předplatné {"id", "token", "created", "label", "source"}, nebo None."""
-    items, active = predplatna(user)
-    return next((it for it in items if it["id"] == active), None)
+    """Předplatné, na kterém Claude v prostoru jede ({"id", "token", "created",
+    "label", "source"}), nebo None."""
+    return pristup_claude(user)["predplatne"]
+
+
+def _zapis_json(path, data):
+    """Atomicky, 0600, i s poslední dobrou kopií (viz `_nacti`)."""
+    text = json.dumps(data, ensure_ascii=False)
+    _zapis_text(path, text)
+    _zapis_text(path + ".dobra", text)
 
 
 def _volny_nazev(items):
@@ -530,7 +863,9 @@ def save_predplatne(user, token, source="", label="", replace="", activate=True,
 
     Nové se rovnou zapne — kdo právě klikl na Authorize, chce na něm jet.
     Tentýž token podruhé nepřibude, jen se zapne. `source` = odkud přišlo
-    (appka na počítači, prostor, správce), `label` = jak mu člověk říká."""
+    (appka na počítači, prostor, správce), `label` = jak mu člověk říká.
+    Vlastní zapnuté přepne účet na „Moje osobní“. Na serveru se nové zapne,
+    jen když žádné aktivní není — celý server se sám nepřepíná."""
     token = str(token or "").strip()
     if not OAUTH_TOKEN_RE.fullmatch(token):
         raise ValueError("Tohle nevypadá jako token předplatného Claude (sk-ant-oat01-…).")
@@ -541,8 +876,12 @@ def save_predplatne(user, token, source="", label="", replace="", activate=True,
     except ValueError:
         email = ""                       # špatný e-mail nesmí zahodit platný token
     tarif = tarif if tarif in TARIFY else ""
+    _navrat_ze_starsi(user)
     with _predplatne_zamek(user):
+        zkontroluj(user, *(["volby"] if activate and not _je_server(user) else []))
         items, active = predplatna(user)
+        if _je_server(user) and not os.path.isfile(_predplatne_path(user)) and api_key():
+            active = API                 # dosud se jelo na klíči API — zůstává aktivní
         same = next((it for it in items if it["token"] == token), None)
         old = next((it for it in items if it["id"] == replace), None) if replace else None
         if same:
@@ -567,45 +906,131 @@ def save_predplatne(user, token, source="", label="", replace="", activate=True,
             item["email"] = email
         if tarif:
             item["tarif"] = tarif
-        if activate or not active:
+        if _je_server(user):
+            activate = not active        # celý server se sám nepřepne
+        if activate or (not active and not _je_server(user)):
             active = sid
         _uloz_predplatna(user, items, active)
+    if activate and not _je_server(user):
+        nastav_volbu(user, zdroj="vlastni")
     return sid
 
 
-def remove_predplatne(user, sid=None):
-    """Odebere jedno předplatné (`sid`), nebo všechna (bez `sid` — „Odpojit“
-    ze starší appky a claude-hub-admin). Když odejde aktivní, zapne se další
-    v pořadí: Claude v prostoru má radši jet na jiném vlastním předplatném než
-    spadnout na firemní klíč. Vrací, jestli se něco odebralo."""
+def remove_predplatne(user, sid):
+    """Odebere jedno předplatné. Po odebrání aktivního se jiné samo nezapne
+    (u účtu vybírá `odeber_predplatne`). Vrací, jestli se něco odebralo."""
     with _predplatne_zamek(user):
+        zkontroluj(user)
         items, active = predplatna(user)
-        left = [it for it in items if sid and it["id"] != sid]
+        left = [it for it in items if it["id"] != sid]
         if len(left) == len(items):
             return False
-        if active not in {it["id"] for it in left}:
-            active = left[0]["id"] if left else ""
+        if sid == active or not left:
+            active = ""
         _uloz_predplatna(user, left, active)
     return True
 
 
+def server_dostupny():
+    """Má server něco, na co se dá přepnout?"""
+    if _nezname_predplatne(SERVER):
+        return False
+    items, active, zalozeny = server_predplatne()
+    if not zalozeny or active == API:
+        return bool(api_key())
+    return any(it["id"] == active for it in items)
+
+
+JAK_DAL = "Tohle předplatné se právě používá — vyber, na čem má Claude jet dál."
+
+
+def odeber_predplatne(user, sid, dalsi=""):
+    """Odebere jedno předplatné účtu. Je-li právě v použití a je z čeho vybrat,
+    musí volající říct, na čem jet dál: "server", nebo id jiného osobního."""
+    _navrat_ze_starsi(user)
+    zkontroluj(user, "volby")
+    items, active = predplatna(user)
+    jine = {it["id"] for it in items} - {sid}
+    if len(jine) == len(items):
+        return False
+    pouziva = sid == active and zdroj_predplatneho(user) == "vlastni"
+    server = server_povolen(user) and server_dostupny()
+    dalsi = str(dalsi or "")
+    if pouziva and (jine or server) and not (dalsi in jine or (dalsi == "server" and server)):
+        raise ValueError(JAK_DAL)
+    if pouziva and dalsi in jine:
+        set_active_predplatne(user, dalsi)
+    elif pouziva and dalsi == "server":
+        nastav_volbu(user, zdroj="server")
+    elif pouziva:
+        # Není z čeho vybrat: zůstává na „Moje osobní“, i kdyby server
+        # později něco dostal.
+        nastav_volbu(user, zdroj="vlastni")
+    return remove_predplatne(user, sid)
+
+
+def prepni_zdroj(user, zdroj):
+    """„Předplatné serveru“ / „Moje osobní“ (to naposledy používané). Vrací,
+    jestli se volba změnila."""
+    if zdroj not in ZDROJE:
+        raise ValueError("Neznámá volba předplatného.")
+    if zdroj == "server" and not server_povolen(user):
+        raise PermissionError("Předplatné serveru tomuhle účtu nepovolil administrátor.")
+    zkontroluj("volby", *([user] if zdroj == "vlastni" else []))
+    if zdroj == "server" and server_dostupny() and not server_pro(user):
+        raise ValueError("Server teď jede na klíči API a ten tenhle účet nedostává.")
+    _navrat_ze_starsi(user)
+    items, active = predplatna(user)
+    if zdroj == "vlastni" and items and not active:
+        raise ValueError("Vyber, které osobní předplatné se má používat.")
+    return nastav_volbu(user, zdroj=zdroj)
+
+
+def zapomen_predplatna(user):
+    """Smazaný účet: jeho tokeny pryč. Soubor je podle čísla účtu a to sqlite po
+    smazání posledního účtu použije znovu — nový člověk by jel na cizím."""
+    from . import brzda                     # brzda importuje tenhle modul
+    brzda.zapomen(user)
+    _smaz_s_kopii(_predplatne_path(user))
+    try:
+        os.remove(_predplatne_path(user) + ".lock")
+    except FileNotFoundError:
+        pass
+    with _predplatne_zamek(SERVER):
+        if _nacti_volby()[1]:
+            return                    # poškozené nepřepisovat; číslo účtu hlídá e-mail
+        data = _volby()
+        if data.pop(str(int(user["id"])), None) is not None:
+            _zapis_json(_volby_path(), data)
+
+
 def set_active_predplatne(user, sid):
     """Přepne, na kterém předplatném Claude v prostoru jede. Vrací, jestli se změnilo."""
+    _navrat_ze_starsi(user)
     with _predplatne_zamek(user):
+        zkontroluj(user, *([] if _je_server(user) else ["volby"]))
         items, active = predplatna(user)
-        if sid not in {it["id"] for it in items}:
+        known = {it["id"] for it in items}
+        if _je_server(user) and api_key():
+            known.add(API)
+        if sid not in known:
             raise ValueError("Tohle předplatné už neexistuje — obnov stránku.")
-        if sid == active:
-            return False
-        _uloz_predplatna(user, items, sid)
-    return True
+        changed = sid != active
+        if changed:
+            _uloz_predplatna(user, items, sid)
+    if not _je_server(user):
+        # Kdo si vybral svoje, jede na svém, i kdyby byl na serveru.
+        changed = nastav_volbu(user, zdroj="vlastni") or changed
+    return changed
 
 
 def rename_predplatne(user, sid, label):
     label = re.sub(r"\s+", " ", str(label or "")).strip()[:80]
     if not label:
         raise ValueError("Napiš název, třeba „Max — práce“.")
+    _navrat_ze_starsi(user)
     with _predplatne_zamek(user):
+        zkontroluj(user)
         items, active = predplatna(user)
         item = next((it for it in items if it["id"] == sid), None)
         if not item:
@@ -621,7 +1046,9 @@ def udaje_predplatne(user, sid, email=None, tarif=None):
         email = _email_ok(email)
     if tarif is not None and tarif not in TARIFY and tarif != "":
         raise ValueError("Neznámý tarif.")
+    _navrat_ze_starsi(user)
     with _predplatne_zamek(user):
+        zkontroluj(user)
         items, active = predplatna(user)
         item = next((it for it in items if it["id"] == sid), None)
         if not item:
@@ -756,29 +1183,58 @@ def web_mark(user):
 def auth_mark(user):
     """Otisk přihlášení, se kterým by prostor nastartoval teď — podle něj se
     pozná, že běžící prostor potřebuje restart (připojené předplatné)."""
-    env = session_env(user)
+    return otisk_prihlaseni(session_env(user))
+
+
+def otisk_prihlaseni(env):
     raw = env.get("CLAUDE_CODE_OAUTH_TOKEN") or env.get("ANTHROPIC_API_KEY") or ""
     return hashlib.sha256(raw.encode()).hexdigest()[:16] if raw else ""
+
+
+def vlastni_jine(user):
+    """Osobní přístup bez předplatného: "klic" (klíč API jen pro účet),
+    "prihlaseni" (přihlásil se v prostoru), nebo ""."""
+    if has_own_api_key(user):
+        return "klic"
+    return "prihlaseni" if _prihlaseny_v_prostoru(user) else ""
 
 
 def claude_state(user):
     """Na čem Claude v prostoru jede — pro appku i nastavení v prostoru.
 
-    `mode`: predplatne (vlastní předplatné přes bránu), api (klíč API),
-    ucet (přihlásil se v prostoru sám), zadne (musí se přihlásit).
-    `predplatna` = všechna připojená předplatná bez tokenů, `aktivni` = id
-    toho, na kterém se jede (since/expires/label/expiring patří jemu — tak to
-    čte i starší appka)."""
+    `mode`: predplatne (předplatné přes bránu — serveru nebo vlastní), api
+    (klíč API), ucet (přihlásil se v prostoru sám), zadne (musí se přihlásit).
+    `zdroj`: server / vlastni; `server_povolen`: smí si vybrat server.
+    `predplatna` = vlastní připojená předplatná bez tokenů (i když se zrovna
+    jede na serveru), `aktivni` = id toho, na kterém se jede. `server_chybi` =
+    patří na server, ale ten nemá aktivní předplatné."""
+    p = pristup_claude(user)
     items, active = predplatna_verejne(user)
-    if items:
-        cur = next(it for it in items if it["active"])
-        return {"mode": "predplatne", "since": cur["since"], "expires": cur["expires"],
-                "label": cur["label"], "expiring": cur["expiring"],
-                "aktivni": active, "predplatna": items}
-    out = {"mode": "zadne", "aktivni": "", "predplatna": []}
-    if claude_auth(user) == "central" and api_key(user):
-        out["mode"] = "api"
-        return out
+    if p["zdroj"] == "server":
+        items = [{**it, "active": False} for it in items]
+        active = ""
+    out = {"mode": "zadne", "aktivni": active, "predplatna": items, "zdroj": p["zdroj"],
+           "server_povolen": server_povolen(user), "server_chybi": p["chybi"],
+           "vlastni_jine": "" if items else vlastni_jine(user)}
+    chyba = chyba_udaju(user)
+    if chyba:
+        out["chyba"] = chyba
+    sub = p["predplatne"]
+    if sub:
+        cur = predplatne_verejne(sub, sub["id"])
+        # Jak se předplatné serveru jmenuje, vidí jen administrátoři.
+        out["label"] = "Předplatné serveru" if p["zdroj"] == "server" else cur["label"]
+        if p["zdroj"] == "server":
+            # Konec platnosti a obnovení řeší administrátor, ne člověk.
+            return {**out, "mode": "predplatne", "since": 0, "expires": 0, "expiring": False}
+        return {**out, "mode": "predplatne", "since": cur["since"], "expires": cur["expires"],
+                "expiring": cur["expiring"]}
+    if p["klic"]:
+        return {**out, "mode": "api"}
+    return out if p["chybi"] else _stav_bez_predplatneho(user, out)
+
+
+def _stav_bez_predplatneho(user, out):
     home = home_for(user)
     if os.path.isdir(home) and safefs.is_file(home, ".claude/.credentials.json"):
         out["mode"] = "ucet"
@@ -812,15 +1268,21 @@ def session_env(user):
     """Proměnné prostředí navíc pro prostor: přihlášení Clauda a klient OAuth
     pro napojení na Google (všem — účty si každý přidává sám).
 
-    Přihlášení: vlastní předplatné má přednost před klíčem API — kdo si ho
-    připojil, chce jet na něm. Klíč API jen na `central`."""
+    Přihlášení: předplatné (serveru nebo vlastní, viz pristup_claude), jinak
+    klíč API, na který účet patří."""
     env = {}
-    sub = predplatne(user)
-    key = api_key(user) if claude_auth(user) == "central" else ""
-    if sub:
-        env["CLAUDE_CODE_OAUTH_TOKEN"] = sub["token"]
-    elif key:
-        env["ANTHROPIC_API_KEY"] = key
+    p = pristup_claude(user)
+    if p["predplatne"]:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = p["predplatne"]["token"]
+        # Kdo jednou jede na serveru, zůstává tam, dokud se sám nepřepne —
+        # ani pozdější /login v prostoru ho potichu nepřehodí.
+    elif p["klic"]:
+        env["ANTHROPIC_API_KEY"] = p["klic"]
+    # Zapsat se smí jen z toho, co se opravdu přečetlo.
+    if ((p["predplatne"] or p["klic"]) and p["zdroj"] == "server" and user.get("id")
+            and not volba(user)["zdroj"] and not _nacti_volby()[1]
+            and not _nacti_predplatne(user)[1] and not _nacti_predplatne(SERVER)[1]):
+        nastav_volbu(user, zdroj="server")
     cid, secret = google_client()
     if cid and secret:
         env["GOOGLE_OAUTH_CLIENT_ID"] = cid
@@ -929,8 +1391,14 @@ def _hub_config(user, home):
         "gateway_user": {"email": user.get("email", ""),
                          "name": user.get("name", ""),
                          "role": user.get("role", "user"),
+                         # Správce: vidí statistiky všech, jinak je to člen.
+                         "statistiky": bool(user.get("role") != "admin" and shared.ACCOUNTS
+                                            and shared.ACCOUNTS.sees_statistics(user)),
                          # Z veřejné registrace: hub ho uvítá průvodcem a prohlídkou.
-                         "verejny": bool(user.get("verejny"))},
+                         "verejny": bool(user.get("verejny")),       # externí
+                         # Z veřejné registrace: zkušební limit a nabídka předplatného.
+                         "z_registrace": bool(shared.ACCOUNTS
+                                              and shared.ACCOUNTS.from_registration(user))},
         # Tlačítko Nahlásit chybu / Podat návrh — klíč pro celou bránu, prostor
         # si ho sám nemění (hub/server.py to na bráně odmítne).
         "verxee_debug_klic": verxee_klic(),

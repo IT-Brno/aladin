@@ -29,7 +29,7 @@ něm běžet Aladin a telefon musí být v Tailscale.</p>
    tlačítko, které načetlo tutéž mrtvou adresu a „nic nedělalo“. */
 var pc = ['127.0.0.1', 'localhost', '[::1]'].indexOf(location.hostname) >= 0;
 if (pc) {
-  document.getElementById('n').textContent = 'Aladin na tomhle počítači teď neodpovídá.';
+  document.getElementById('n').textContent = 'Aladin teď neodpovídá.';
   document.getElementById('t').innerHTML = 'Nejspíš se restartuje po aktualizaci — chvilku počkej, okno se připojí samo. ' +
     'Když se nic neděje: zavři okno, u hodin klikni pravým na ikonu Aladina → Ukončit appku a otevři Aladina znovu ze zástupce. ' +
     'A když ani to nepomůže, přeinstaluj ho (PowerShell):' +

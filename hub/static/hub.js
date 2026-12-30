@@ -637,6 +637,7 @@ window.HubSoubor = {
   async stahni(path) {
     const info = await this.info(path).catch(() => null);
     if (!info || !info.ok) { toast((info && info.error) || 'Soubor teď nejde stáhnout.'); return; }
+    if (window.HubNahledSouboru && HubNahledSouboru.stahni(souborUrl(path), path.split(/[\\/]/).pop(), toast)) return;
     const a = document.createElement('a');
     a.href = souborUrl(path);
     a.download = path.split(/[\\/]/).pop();
@@ -796,8 +797,8 @@ let firmaBusy = false;                 // nahrávání z firemního tabu běží
 let firmaDotaz = false;                // dotaz na návrhy (checkFirma) běží
 
 /* ── prostor okna: osobní, nebo firma (gateway/firmy.py) ─────────────────────
-   Každé okno je buď v osobním prostoru, nebo v jedné firmě (přepínač vedle
-   „Server" v hlavičce, sessionStorage — jiné okno, jiná firma). Podle prostoru
+   Každé okno je buď v osobním prostoru, nebo v jedné firmě (čip místa dole u
+   pole na psaní, sessionStorage — jiné okno, jiná firma). Podle prostoru
    se řídí nový chat, seznam chatů, taby, Projekty (ve firmě Klienti), Obsidian
    i úvodní stránka. Chat firmy běží ve složce ~/firmy/<zkratka>[/<klient>/
    <podkategorie>] — podle ní hub pozná, kam chat patří, i po letech.
@@ -941,7 +942,7 @@ function zeptejSeNaAgenta(ready, otevri) {
 }
 
 /* Cizí prostory, kam mě vlastník pustil (gateway/pristup.py — jménem, nebo
-   „Všichni na serveru“). Brána je vrací lehce (?jen=kam); přepínač prostoru
+   „Všichni na serveru“). Brána je vrací lehce (?jen=kam); čip místa dole
    je ukazuje hned pod Osobní a firmami, ať se do nich nemusí přes nastavení
    ani přes stránku brány. Načítá se nejvýš jednou za minutu, při otevření
    nabídky znovu. */
@@ -955,94 +956,52 @@ async function loadProstory(maxAge = 60000) {
     const d = await r.json().catch(() => ({}));
     if (r.ok) PROSTORY = {kam: Array.isArray(d.kam) ? d.kam : [], at: Date.now()};
   } catch (_) { /* brána neodpovídá — nabídka zůstane, jak byla */ }
-  renderProstorBtn();
+  renderMistoChips();
   return PROSTORY;
 }
 const prostorKdo = (k) => k.name || k.email || '?';
 
-/* Přepínač prostoru v hlavičce: osobní, firmy, cizí prostory a správa. */
-function renderProstorBtn() {
-  const b = $('btn-prostor');
-  if (!b) return;
-  const f = prostorFirma();
-  const g = STATE.guest;
-  const zakladat = !!(STATE.firma && STATE.firma.zakladat);
-  if (!onServer()) return renderProstorBtnPc(b);
-  b.hidden = (!hasFirma() && !zakladat && !g && !PROSTORY.kam.length);
-  b.classList.toggle('firma', !!f);
-  b.classList.toggle('guest', !!g);
-  // V cizím prostoru: čí je a role — Osobní / firma je pak ta vlastníkova.
-  b.querySelector('.prostor-name').textContent = g
-    ? (g.owner_name || '?') + ' · ' + (f ? f.nazev : (g.label || g.role))
-    : f ? f.nazev : 'Osobní';
-  b.title = g
-    ? `Jsi v prostoru: ${g.owner_name || '?'} (${g.label || g.role})` + (f ? ' · firma ' + f.nazev : '') +
-      ' — klikni pro přepnutí nebo návrat do svého'
-    : f ? 'Okno pracuje pro firmu ' + f.nazev + ' (' + ROLE_FIRMY[f.role] + ') — klikni pro přepnutí'
-    : PROSTORY.kam.length && !hasFirma() ? 'Okno je v tvém prostoru — klikni a přepneš do prostoru, kam máš přístup'
-    : 'Okno je v osobním prostoru — klikni pro přepnutí na firmu';
-  renderMistoChips();
-}
-/* Na počítači: kdo je „aktivní prostor“ — čí napojení a Obsidian má Claude.
-   Výkon zůstává na počítači, mění se jen prostor na serveru. */
-function renderProstorBtnPc(b) {
-  const cfg = STATE.config || {};
-  const on = !!(cfg.gw_server && cfg.gw_logged_in);
-  b.hidden = !on;
-  b.classList.remove('firma');
-  b.classList.toggle('guest', !!cfg.gw_space);
-  const name = b.querySelector('.prostor-name');
-  if (name) name.textContent = cfg.gw_space ? (cfg.gw_space_name || '?') : cfg.gw_firma ? (cfg.gw_firma_name || cfg.gw_firma) : 'Můj prostor';
-  b.title = 'Prostor pro napojení a Obsidian (' + (hostOfServer(cfg.gw_server) || 'server') +
-    '). Výpočty zůstávají na počítači — klikni a přepneš prostor nebo server.';
-  renderMistoChips();
-}
 function hostOfServer(url) {
   try { return new URL(url).host; } catch (_) { return url || ''; }
 }
 
-async function prostorMenuPc(ev) {
-  const r = ev.currentTarget.getBoundingClientRect();
-  let res = {};
-  try { res = await api('account', {action: 'spaces'}); } catch (e) { res = {error: e.message}; }
-  const items = [];
-  if (res.error) {
-    items.push({heading: 'Prostory'}, {icon: 'i-lock', label: res.error, run: () => {}});
-  } else {
-    items.push({heading: 'Prostory na ' + hostOfServer(STATE.config.gw_server)});
-    for (const sp of res.spaces) {
-      items.push({icon: sp.id ? 'i-lock' : 'i-user', on: sp.active,
-                  label: sp.id || sp.firma ? sp.name + ' · ' + sp.label : 'Můj prostor',
-                  color: sp.firma ? 'var(--firma)' : undefined,
-                  run: () => { if (sp.pracovat === false) return otevriProstorNaServeru(sp); if (!sp.active) vyberProstorPc(sp); }});
-    }
-  }
-  const known = (STATE.config.gw_servers || []).filter((s) => !s.active);
-  if (known.length) {
-    items.push({heading: 'Další servery'});
-    for (const sv of known) {
-      items.push({icon: 'i-hub', label: sv.host + (sv.email ? ' · ' + sv.email : ''),
-                  run: () => vyberServerPc(sv)});
-    }
-  }
-  items.push({heading: 'Jinak'});
-  items.push({icon: 'i-hub', label: 'Otevřít prostor na serveru', run: () => switchPlace()});
-  items.push({icon: 'i-user', label: 'Přidat server…',
-              run: () => HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'})});
-  showMenu(r.left, r.bottom, items);
-}
-
-/* Prostor, kde Claude z počítače pracovat nesmí (Správa předplatného): okno se
-   otevře na serveru rovnou v něm. */
-async function otevriProstorNaServeru(sp, sv) {
+/* Místo na serveru vybrané čipem v počítači: okno se otevře rovnou v tom prostoru (vlastní,
+   firma, cizí) a vezme s sebou text rozepsaný na úvodu. Taby v počítači běží dál. */
+async function naServer(sv, sp) {
   try {
-    if (sv && !sv.active) {
+    if (!sv.active) {
       await vyberServerPc(sv);
-      if (!STATE.config.gw_logged_in || STATE.config.gw_server !== sv.server) return;
+      if (STATE.config.gw_server !== sv.server) return;
+      if (!STATE.config.gw_logged_in) return prihlasitZnovu(sv.server);
     }
-    const res = await HubServer.go(hubIO(), {vstoupit: sp.id}).catch((e) => ({error: e.message}));
+    const pole = $('welcome-prompt-input');
+    // Nový chat, kde ještě nepadla zpráva: jde s ním i to, co je v něm rozepsané.
+    const novy = ACTIVE && ACTIVE.composer && ACTIVE.composer.draft && ACTIVE.cteni && ACTIVE.cteni.prazdny && ACTIVE.cteni.prazdny();
+    const text = novy ? ACTIVE.composer.draft() : !ACTIVE && pole ? pole.value : '';
+    const res = await HubServer.go(hubIO(), {vstoupit: Number(sp.id || 0), firma: sp.id ? '' : (sp.firma || ''),
+                                             text}).catch((e) => ({error: e.message}));
     if (res && res.error) toast(res.error);
   } catch (e) { toast(e.message); }
+}
+
+/* Okno přišlo z počítače s vybraným místem (naServer): dojít do něj a vrátit rozepsaný text.
+   Vrací, jestli nějaké místo vybrané bylo. */
+function dojdiNaMisto() {
+  const c = onServer() && HubServer.takeCil();
+  if (!c) return false;
+  const ted = STATE.guest ? STATE.guest.owner : 0;
+  if (c.vstoupit !== null && c.vstoupit !== ted) {
+    HubServer.nechCil({...c, vstoupit: null});    // po načtení cílového prostoru zbývá firma a text
+    prostorJdi(c.vstoupit);
+    return true;
+  }
+  if (!STATE.guest && c.firma !== null) setProstor(c.firma);
+  const pole = $('welcome-prompt-input');
+  if (c.text && pole && !pole.value) {
+    pole.value = c.text;
+    pole.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  return true;
 }
 
 async function vyberProstorPc(sp) {
@@ -1053,7 +1012,7 @@ async function vyberProstorPc(sp) {
     STATE.config.gw_space_name = sp.id ? sp.name : '';
     STATE.config.gw_firma = sp.id ? '' : (sp.firma || '');
     STATE.config.gw_firma_name = STATE.config.gw_firma ? sp.name : '';
-    renderProstorBtn();
+    renderMistoChips();
     toast('Prostor: ' + (sp.id || sp.firma ? sp.name : 'můj') + '. Napojení a Obsidian se přepínají…');
     nabidniNovyStart();
   } catch (e) { toast(e.message); }
@@ -1070,7 +1029,7 @@ async function vyberServerPc(sv) {
     STATE.config.gw_space_name = '';
     STATE.config.gw_firma = '';
     STATE.config.gw_firma_name = '';
-    renderProstorBtn();
+    renderMistoChips();
     if (!st.logged_in) {
       toast('Přihlášení k ' + sv.host + ' vypršelo, přihlas se znovu.');
       return HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
@@ -1079,35 +1038,6 @@ async function vyberServerPc(sv) {
   } catch (e) { toast(e.message); }
 }
 
-async function prostorMenu(ev) {
-  if (!onServer()) return prostorMenuPc(ev);
-  const r = ev.currentTarget.getBoundingClientRect();
-  await loadProstory(10000);
-  const now = prostor();
-  const g = STATE.guest;
-  // Each space keeps its colour from the top bar: personal = accent (blue on
-  // the server), company = purple — at a glance it's clear where you'll land.
-  const items = [{icon: 'i-user', label: g ? 'Osobní · ' + (g.owner_name || '?') : 'Osobní prostor',
-                  on: !now, color: 'var(--accent)', run: () => setProstor('')}];
-  for (const f of firmyList()) {
-    items.push({icon: 'i-folder', label: f.nazev + ' · ' + ROLE_FIRMY[f.role], on: now === f.zkratka,
-                color: 'var(--firma)', run: () => setProstor(f.zkratka)});
-  }
-  // Cizí prostory: přepnutí = cookie na bráně a nové načtení stránky.
-  if (g || PROSTORY.kam.length) {
-    items.push({heading: 'Prostory, kam máš přístup'});
-    if (g) items.push({icon: 'i-hub', label: 'Zpět do svého prostoru', run: () => prostorJdi(0)});
-    for (const k of PROSTORY.kam) {
-      const tady = !!(g && g.owner === k.id);
-      items.push({icon: 'i-lock', on: tady,
-                  label: prostorKdo(k) + ' · ' + k.label + (k.pres === 'vsem' ? ' (všem)' : ''),
-                  run: () => { if (!tady) prostorJdi(k.id); }});
-    }
-  }
-  // Zakládání a správa firem bydlí v Nastavení → Firmy (spravaFirem), menu
-  // je jen přepínač prostorů.
-  showMenu(r.left, r.bottom, items);
-}
 function spravaFirem() {
   HubSettings.open({...hubIO(), state: STATE, tab: 'firmy'});
 }
@@ -1119,7 +1049,7 @@ function applyProstor(keepTab) {
   const f = prostorFirma();
   document.documentElement.dataset.prostor = f ? 'firma' : '';
   renderGreeting();
-  renderProstorBtn();
+  renderMistoChips();
   renderNewTabButtons();
   const nav = $('nav-projekty');
   if (nav) nav.lastChild.textContent = f && !jeProjekty(f) ? ' Klienti' : ' Projekty';
@@ -1838,7 +1768,6 @@ async function nactiZrcadla() {
    Přihlášení jde přes prohlížeč (passkey, nebo heslo a kód) a appka si přihlášení
    vyzvedne sama (account.browser_start/poll) — nic se nevyplňuje tady.
    „Chci, aby jen vyskočilo hele nepřihlášeno a jedním tlačítkem se přihlásím“ (Jura, 1. 12. 2026). */
-let reloginBezi = false;
 let reloginKontrola = 0;
 async function hlidejPrihlaseni() {
   if (onServer() || !STATE || !STATE.config || !STATE.config.gw_server) return;
@@ -1846,9 +1775,51 @@ async function hlidejPrihlaseni() {
   reloginKontrola = Date.now();
   let st;
   try { st = await api('account', {action: 'status'}); } catch (_) { return; }
-  if (!st || st.offline || !st.server) return;             // bez sítě nic nehlásit
+  if (!st) return;
+  ukazVypadek(!!st.offline && st);
+  if (st.offline || !st.server) return;                    // bez sítě přihlášení platí dál
   STATE.config.gw_logged_in = !!st.logged_in;
-  ukazRelogin(st.logged_in ? null : st);
+  // Žádné platné přihlášení: celá obrazovka (zprava „prihlaseni“ ze serveru), proužek netřeba.
+  ukazRelogin(st.logged_in || st.zamceno ? null : st);
+}
+
+/* Server neodpovídá: malý řádek nahoře, práce na počítači jede dál. Zavřený zůstane
+   zavřený do dalšího výpadku. */
+let vypadekSkryty = false;
+let vypadekTimer = 0;
+function ukazVypadek(st) {
+  let bar = $('vypadek-bar');
+  clearTimeout(vypadekTimer);
+  if (!st) { vypadekSkryty = false; if (bar) bar.remove(); return; }
+  vypadekTimer = setTimeout(hlidejPrihlaseni, 45000);      // ať řádek zmizí brzy po návratu
+  if (bar || vypadekSkryty) return;
+  bar = document.createElement('div');
+  bar.id = 'vypadek-bar';
+  bar.className = 'vypadek-bar';
+  bar.setAttribute('role', 'status');
+  const txt = document.createElement('span');
+  txt.textContent = 'Server ' + (st.host || hostOfServer(st.server)) + ' teď neodpovídá. Na počítači pracuješ dál.';
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.title = 'Skrýt';
+  x.setAttribute('aria-label', 'Skrýt');
+  x.textContent = '×';
+  x.onclick = () => { vypadekSkryty = true; bar.remove(); };
+  bar.append(txt, x);
+  document.body.prepend(bar);
+}
+
+/* Přihlášení k serveru skončilo, nebo je zpátky (hub/account.py, zamceno). */
+function zmenaPrihlaseni(zamceno) {
+  if (!STATE || !STATE.config || onServer()) return;
+  STATE.config.zamceno = zamceno;
+  if (zamceno) {
+    ukazRelogin(null);
+    HubServer.prihlaseni({...hubIO(), state: STATE});
+    return;
+  }
+  HubServer.odemkni();
+  reload().catch(() => {});
 }
 function ukazRelogin(st) {
   let bar = document.getElementById('relogin-bar');
@@ -1864,7 +1835,7 @@ function ukazRelogin(st) {
   btn.type = 'button';
   btn.className = 'btn primary';
   btn.textContent = 'Přihlásit se';
-  btn.onclick = () => prihlasitZnovu(st.server, btn, txt);
+  btn.onclick = () => prihlasitZnovu(st.server);
   const x = document.createElement('button');
   x.type = 'button';
   x.className = 'relogin-x';
@@ -1874,37 +1845,18 @@ function ukazRelogin(st) {
   bar.append(txt, btn, x);
   document.body.appendChild(bar);
 }
-async function prihlasitZnovu(server, btn, txt) {
-  if (reloginBezi || !server) return;
-  reloginBezi = true;
-  const say = (t) => { if (txt) txt.textContent = t; else toast(t); };
-  if (btn) btn.disabled = true;
-  try {
-    const st = await api('account', {action: 'browser-start', server});
-    if (st.error) { say(st.error); return; }
-    openLink(st.url);
-    say('Přihlas se v prohlížeči (passkey, nebo heslo a kód) a potvrď. Čekám…');
-    for (let i = 0; i < 300; i++) {                         // asi 10 minut
-      await new Promise((r) => setTimeout(r, 2000));
-      const r = await api('account', {action: 'browser-poll', server: st.server, n: st.n});
-      if (r.error) { say(r.error); return; }
-      if (r.stav === 'hotovo') {
-        STATE.config.gw_logged_in = true;
-        STATE.config.gw_server = r.server || st.server;
-        if (r.servers) STATE.config.gw_servers = r.servers;
-        ukazRelogin(null);
-        toast('Přihlášeno. Chaty a prostory ze serveru se načítají…');
-        loadChats();
-        return;
-      }
-    }
-    say('Čekání vypršelo. Zkus to znovu.');
-  } catch (e) {
-    say(e.message);
-  } finally {
-    reloginBezi = false;
-    if (btn) btn.disabled = false;
-  }
+/* Přihlásit se k uloženému serveru, nebo (bez adresy) k dalšímu. Vrátí stav účtu, nebo null. */
+async function prihlasitZnovu(server) {
+  const res = await HubServer.okno(hubIO(), {server});
+  if (!res) return null;
+  const cfg = STATE.config;
+  if (res.server !== cfg.gw_server) Object.assign(cfg, {gw_space: 0, gw_space_name: '', gw_firma: '', gw_firma_name: ''});
+  Object.assign(cfg, {gw_logged_in: true, gw_server: res.server, gw_servers: res.servers || cfg.gw_servers});
+  ukazRelogin(null);
+  toast('Přihlášeno k ' + (res.host || hostOfServer(res.server)) + '.');
+  renderMistoChips();
+  loadChats();
+  return res;
 }
 window.prihlasitZnovu = prihlasitZnovu;
 setInterval(() => { if (!document.hidden) hlidejPrihlaseni(); }, 5 * 60 * 1000);
@@ -2148,10 +2100,12 @@ function renderChats() {
   // pokud si člověk nerozbalil celou historii.
   const filtrovat = !!(STATE && STATE.config && hasFirma());
   const ted = prostor();
-  const here = filtrovat ? CHATS.filter((c) => prostorCesty(c.cwd) === ted) : CHATS;
-  const others = CHATS.length - here.length;
+  // Agent chats live in their threads (agent-vlakno.js); search and Shared still show them.
+  const VSE = window.HubVlakno ? HubVlakno.chats(CHATS, words.length || filtr === 'sdilene') : CHATS;
+  const here = filtrovat ? VSE.filter((c) => prostorCesty(c.cwd) === ted) : VSE;
+  const others = VSE.length - here.length;
   const vse = filtrovat && others > 0 && chatsVse();
-  const scope = vse ? CHATS : here;
+  const scope = vse ? VSE : here;
   const list00 = words.length
     ? scope.filter((c) => {
       const hay = foldText([c.title, c.prompt, c.project, c.posledni].join(' '));
@@ -2164,7 +2118,7 @@ function renderChats() {
   const sdileneZ = (filtr === 'sdilene' && filtrovat) ? (words.length ? CHATS.filter((c) => {
     const hay = foldText([c.title, c.prompt, c.project, c.posledni].join(' '));
     return words.every((w) => hay.includes(w));
-  }) : CHATS) : list00;
+  }) : VSE) : list00;
   const list0a = filtr === 'sdilene' ? sdileneZ.filter((c) => druhChatu(c) === 'sdileny' || !!komuSdilim(c))
     : filtr === 'prohlizec' ? list00.filter((c) => !!c.prohlizec)
     : filtr === 'volani' ? list00.filter((c) => !!c.volani)
@@ -2217,7 +2171,9 @@ function renderChats() {
   };
   // Otevřené taby, které nejsou chat v seznamu (terminál, nový chat bez první zprávy):
   // řádek nahoře, ať stačí seznam Chaty a samostatné „Otevřené“ není potřeba.
+  if (window.HubVlakno) { HubVlakno.tabs(); HubVlakno.panel(); }
   const tabRadky = TABS.filter((t) => t.el && !t.el.hidden && !t.exited && t.el.dataset.vseznamu === '0' &&
+    !(window.HubVlakno && HubVlakno.hiddenTab(t)) &&
     (!words.length || words.every((w) => foldText(t.title).includes(w))));
   if (!list.length && !tabRadky.length) {
     const note = document.createElement('div');
@@ -2730,6 +2686,7 @@ function syncPanelNav() {
   $('btn-brain').hidden = !mem.enabled || !panelUkazuje('obsidian');
   $('nav-projekty').hidden = !panelUkazuje('projekty');
   $('nav-terminal').hidden = !(devMode() && panelUkazuje('terminal'));
+  if (window.HubVlakno) HubVlakno.refresh();
 }
 
 /* Rychlé akce jsou slash příkazy — dávají smysl jen v tabu s agentem, který
@@ -3539,18 +3496,6 @@ function prehledHtml(tab, box) {
     }
     neco = true;
   }
-  /* Přenos chatu na druhou stranu: počítač ↔ server (hub/prenos.py). */
-  const prenos = prenosMoznost();
-  if (prenos && (tab.chat || tab.resume)) {
-    const s = sekce('Přenos');
-    s.appendChild(mk('div', 'pr-napoveda', prenos.smer === 'na-server'
-      ? 'Pošli tenhle chat na server a pokračuj v něm tam.'
-      : 'Pošli tenhle chat na počítač a pokračuj v něm tam.'));
-    const b = mk('button', 'btn ghost pr-sdilet', prenos.pokracovat);
-    b.onclick = () => prenosPoslat(tab.chat || tab.resume, tab.title);
-    s.appendChild(b);
-    neco = true;
-  }
   if (p.todos && p.todos.length) {
     const hotovo = p.todos.filter((t) => t.stav === 'completed').length;
     const s = sekce('Postup', hotovo + ' z ' + p.todos.length);
@@ -3616,6 +3561,11 @@ function prehledHtml(tab, box) {
         sl.title = 'Otevřít složku';
         sl.onclick = () => HubSoubor.otevri(f, true);
         r.appendChild(sl);
+      } else if (window.HubNahledSouboru && HubNahledSouboru.umi(f)) {
+        const o = mk('button', 'pr-soubor-akce', '↗');
+        o.title = 'Otevřít tady v okně';
+        o.onclick = () => HubNahledSouboru.otevri(souborUrl(f), f.split(/[\\/]/).pop(), {stahni: () => HubSoubor.stahni(f)});
+        r.appendChild(o);
       }
       const d = mk('button', 'pr-soubor-akce', '⤓');
       d.title = 'Stáhnout ' + f;
@@ -3743,51 +3693,6 @@ function renderFooter() {
   foot.appendChild(ver);
 }
 
-/* Kde se pracuje. Okno vypadá na počítači i na serveru stejně, tak to říká
-   štítek v hlavičce — a klik na něj vede do Účtu, odkud se přepíná. */
-/* Přepnutí prostředí jedním kliknutím. Dřív se na to muselo přes
-   Nastavení → Účet, což je na věc, která se dělá několikrát denně, schovaná
-   cesta. Když přepnout nejde (není adresa serveru, vypršelo přihlášení,
-   prostor se neotevřel z počítače), otevře se účet — tam se to dá spravit. */
-async function switchPlace() {
-  const badge = $('btn-place');
-  if (badge) badge.disabled = true;
-  try {
-    if (onServer()) {
-      // Zpátky na počítač jde jen okno, které z počítače přišlo. V prohlížeči
-      // se odznak nedá ani zmáčknout (renderPlace), takže se tu nic neohlašuje.
-      HubServer.backTo('local');
-      return;
-    } else {
-      const known = (STATE.config.gw_servers || []);
-      if (known.length > 1) {
-        // Víc serverů: nejdřív nabídka, kam. Aktivní jde rovnou, jiný se
-        // nejdřív přepne (a když mu vypršelo přihlášení, otevře se Účet).
-        const b = badge.getBoundingClientRect();
-        showMenu(b.left, b.bottom, known.map((s) => ({
-          icon: 'i-hub',
-          label: (s.active ? '● ' : '') + s.host + (s.email ? ' · ' + s.email : ''),
-          run: () => prepniNaServer(s),
-        })));
-        return;
-      }
-      const res = await HubServer.go(hubIO()).catch((e) => ({error: e.message}));
-      if (res && res.ok) return;
-      if (res && res.error) toast(res.error);
-    }
-    HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
-  } finally {
-    if (badge) badge.disabled = false;
-  }
-}
-
-/* Jak se tomuhle prostředí říká: „PC" na počítači, „server" v prostoru.
-   Stojí to nahoře v liště, na uvítací obrazovce i v titulku okna — ať je
-   z každého místa poznat, kde se to, co napíšu, odehraje. */
-function placeName() {
-  return onServer() ? 'na serveru' : 'na počítači';
-}
-
 /* Vlastní název a ikona appky (Nastavení → Vzhled, hub/vzhled.py): v liště,
    v šuplíku a na úvodní stránce. Bez nastavení zůstává „Aladin"
    (app.shown = vlastní název, jinak výchozí ze serveru). */
@@ -3795,7 +3700,7 @@ function renderBranding() {
   const app = STATE.app || {};
   const name = app.shown || 'Aladin';
   // Titulek = název okna appky (Chrome v režimu appky, záložka prohlížeče).
-  document.title = titulekOkna(app.name ? app.name : name + ' ' + placeName());
+  document.title = titulekOkna(name);
   // Logo v liště a v hlavičce šuplíku (telefon) — obojí vede domů.
   for (const home of [$('btn-home'), $('btn-drawer-brand')]) {
     if (!home) continue;
@@ -3818,7 +3723,7 @@ function renderBranding() {
   }
   const big = document.querySelector('.welcome-big');
   if (big && big.firstChild && big.firstChild.nodeType === 3) {
-    big.firstChild.textContent = name + ' ';
+    big.firstChild.textContent = name;
   }
   for (const link of document.querySelectorAll('link[rel="icon"]')) {
     if (app.icon) link.href = '/app-ikona/32.png?v=' + app.icon;
@@ -3840,27 +3745,6 @@ async function pristupGw(payload) {
   return data;
 }
 
-/* Přepnout appku na jiný uložený server a rovnou do něj vejít. */
-async function prepniNaServer(s) {
-  try {
-    if (!s.active) {
-      const st = await api('account', {action: 'switch', server: s.server});
-      if (st.error) return toast(st.error);
-      STATE.config.gw_server = st.server;
-      STATE.config.gw_servers = st.servers || [];
-      STATE.config.gw_logged_in = !!st.logged_in;
-      if (!st.logged_in) {
-        toast('Přihlášení k ' + s.host + ' vypršelo, přihlas se znovu.');
-        return HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
-      }
-    }
-    const res = await HubServer.go(hubIO()).catch((e) => ({error: e.message}));
-    if (res && res.ok) return;
-    if (res && res.error) toast(res.error);
-    HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
-  } catch (e) { toast(e.message); }
-}
-
 async function prostorJdi(ownerId) {
   try {
     await pristupGw(ownerId ? {akce: 'vstoupit', vlastnik: ownerId} : {akce: 'odejit'});
@@ -3868,31 +3752,8 @@ async function prostorJdi(ownerId) {
   } catch (e) { toast(e.message); }
 }
 
-/* Klik na odznak v prostoru na serveru: nabídka „Prostory, kam máš přístup“
-   (a cesta zpátky na počítač, když okno z počítače přišlo). */
-async function placeMenu(ev) {
-  const b = ev.currentTarget.getBoundingClientRect();
-  let data = {kam: []};
-  try { data = await pristupGw(); } catch (e) { toast(e.message); }
-  const items = [];
-  if (STATE.guest) {
-    items.push({icon: 'i-hub', label: 'Zpět do svého prostoru', run: () => prostorJdi(0)});
-  } else if (window.HubServer && HubServer.localBack()) {
-    items.push({icon: 'i-laptop', label: 'Na tomto počítači', run: () => HubServer.backTo('local')});
-  }
-  for (const k of data.kam || []) {
-    if (STATE.guest && STATE.guest.owner === k.id) continue;
-    items.push({icon: 'i-user', label: `Prostor: ${k.name || k.email} · ${k.label}`,
-                run: () => prostorJdi(k.id)});
-  }
-  if (!items.length) {
-    toast('Do žádného cizího prostoru přístup nemáš. Pozvat tě může jeho vlastník v Nastavení → Účet → Přístup.');
-    return;
-  }
-  showMenu(b.left, b.bottom, items);
-}
-
-/* Pruh nahoře, když je host v cizím prostoru — ať je pořád jasné, čí je to. */
+/* Pruh nahoře, když je host v cizím prostoru — ať je pořád jasné, čí je to.
+   Jen říká, kde jsi; zpátky do svého se jde čipem dole u pole na psaní (mistoMenu). */
 function renderGuestBar() {
   const g = STATE.guest;
   document.documentElement.dataset.guest = g ? g.role : '';
@@ -3908,11 +3769,6 @@ function renderGuestBar() {
   const txt = document.createElement('span');
   txt.textContent = `Prostor: ${g.owner_name || '?'} · ${g.label || g.role}`;
   bar.appendChild(txt);
-  const back = document.createElement('button');
-  back.className = 'btn ghost';
-  back.textContent = 'Zpět do svého';
-  back.onclick = () => prostorJdi(0);
-  bar.appendChild(back);
 }
 
 /* Odznak „spravuje …“ u tabu, který otevřel host z jiného účtu. */
@@ -3929,35 +3785,11 @@ function markGuest(tab, name) {
 }
 
 function renderPlace() {
-  const badge = $('btn-place');
-  if (!badge) return;
   const u = STATE.config.gateway_user;
   renderGuestBar();
-  const app = STATE.app || {};
-  const shown = app.shown || 'Aladin';
-  document.title = titulekOkna(app.name ? app.name : shown + ' ' + placeName());
-  const big = $('welcome-place');
-  if (big) big.textContent = placeName();
   renderBranding();
   // Barva celé appky se odvozuje odsud: počítač jantarově, prostor modře.
   document.documentElement.dataset.place = u ? 'server' : 'pc';
-  // Čí prostor to je, říká přepínač prostoru vedle (renderProstorBtn) a pruh
-  // nahoře — odznak zůstane krátký, na telefonu by se jinak nevešel.
-  badge.textContent = u ? 'Server' : 'PC';
-  badge.classList.toggle('guest', !!STATE.guest);
-  badge.setAttribute('aria-label', shown + ' ' + placeName());
-  badge.classList.toggle('on-server', !!u);
-  /* Přepnout jde jen z appky: okno v prohlížeči se na počítač vrátit nemá kam.
-     Tam je odznak pouhá cedulka — po kliknutí se nestane nic a netváří se, že
-     by mělo. Dřív otvíral nastavení, což s nápisem „server" nesouvisí. */
-  const lzePrepnout = !u || !!(window.HubServer && HubServer.localBack());
-  // Na serveru vede odznak i do cizích prostorů, kam má člověk přístup.
-  badge.classList.toggle('plain', false);
-  badge.onclick = u ? placeMenu : switchPlace;
-  badge.title = u
-    ? `Pracuješ na serveru · ${u.name || u.email}` +
-      (lzePrepnout ? ' — klikni a přepneš na počítač' : '')
-    : ((STATE.config.gw_servers || []).length > 1 ? 'Pracuješ na tomhle počítači — klikni a vybereš server' : 'Pracuješ na tomhle počítači — klikni a přepneš na server');
   // Počítač, na který Claude z prostoru dosáhne (hub/pocitac.py).
   if (u) HubPocitac.chip(hubIO());
   // Připojené předplatné, které běžící prostor ještě nemá — jednou za načtení.
@@ -3966,22 +3798,24 @@ function renderPlace() {
   if (!renderPlace.noticed) {
     renderPlace.noticed = true;
     if (u) HubPredplatne.notice(hubIO());
-    HubPredplatne.hlidej(hubIO());
+    HubPredplatne.hlidej({...hubIO(), oPredplatnem: true});
   }
   renderMistoChips();
 }
 
-/* ── Kde pracuju: přepínač dole u bubliny ────────────────────────────────────
-   Dřív to byly dvě cedulky nahoře vedle loga (PC/Server a prostor). Lidi je
-   tam nehledali a na přepínání mezi servery byly malé — teď je to jeden čip
-   v liště pole na psaní (v chatu i na úvodu), jako výběr modelu v Claude.ai.
-   Nabídka: kde chat běží (počítač / servery), ze kterého serveru a prostoru
-   jsou napojení a Obsidian, osobní / firma / cizí prostory. Cedulky nahoře
-   zůstávají v motivech bez pole na úvodu (jinak by se z úvodu nedalo přepnout). */
+/* ── Kde chat běží: čip dole u pole na psaní ─────────────────────────────────
+   Jediné místo, kde se vybírá počítač, můj prostor na serveru, cizí prostor nebo
+   firma. Je v poli v chatu i na úvodu, na počítači i na telefonu; motivy bez pole
+   na úvodu mají tentýž čip pod uvítáním (#welcome-misto). */
 function zkratkaServeru(url) {
   const host = hostOfServer(url).replace(/^www\./, '');
   const parts = host.split('.');
   return parts.length >= 2 ? parts[parts.length - 2] : host;
+}
+
+/* Jméno serveru před prostorem jen tomu, kdo jich má víc — jinak je jasné, o který jde. */
+function jmenoServeru(url) {
+  return (((STATE && STATE.config) || {}).gw_servers || []).length > 1 ? zkratkaServeru(url) + ' · ' : '';
 }
 
 function mistoText() {
@@ -3992,10 +3826,10 @@ function mistoText() {
     const f = prostorFirma();
     const g = STATE.guest;
     const kdo = g ? (g.owner_name || '?') + (f ? ' · ' + f.nazev : '') : f ? f.nazev : 'Osobní';
-    return {ico: 'i-hub', text: kdo, druh: f ? 'firma' : g ? 'guest' : 'server',
+    return {ico: 'i-hub', text: 'Server · ' + kdo, druh: f ? 'firma' : g ? 'guest' : 'server',
             tecka: f ? 'var(--firma)' : g ? 'var(--green)' : 'var(--cloud)',
             title: 'Chat běží na serveru ' + location.host + ' · prostor: ' + kdo +
-                   ' — klikni a přepneš prostor, firmu nebo se vrátíš na počítač'};
+                   ' — klikni a vyber jiné místo'};
   }
   // Otevřený chat má své místo (hub/misto.py): vybírá se u nového chatu, od první
   // zprávy je pevné — čip pak jen ukazuje, kde chat je (Jura, 6. 11. 2026).
@@ -4003,17 +3837,17 @@ function mistoText() {
   const tm = t && t.misto;
   if (tm) {
     const pevne = !!t.mistoPevne;
-    const pozn = pevne ? ' — místo chatu je pevné, jinde založ nový chat'
+    const pozn = pevne ? ' — chat už začal a přesunout nejde, klikni a založíš jinde nový'
                        : ' — klikni a vyber, kde chat poběží (jen do první zprávy)';
     if (tm.kde !== 'server') {
       return {ico: 'i-laptop', text: 'Počítač', druh: 'pc', tecka: 'var(--pc)', pevne,
               title: 'Chat jen na tomhle počítači: Obsidian, napojení i konverzace' + pozn};
     }
-    const jm = zkratkaServeru(tm.server) + ' · ' + (tm.firma || tm.prostor
+    const jm = 'Počítač · ' + jmenoServeru(tm.server) + (tm.firma || tm.prostor
       ? (tm.nazev || (tm.firma === 'firma' ? 'Firma' : tm.firma) || '?') : 'Osobní');
-    return {ico: 'i-hub', text: jm, druh: tm.firma ? 'pc-firma' : 'pc-server', pevne,
+    return {ico: 'i-laptop', text: jm, druh: tm.firma ? 'pc-firma' : 'pc-server', pevne,
             tecka: tm.firma ? 'var(--firma)' : 'var(--cloud)',
-            title: 'Chat s Obsidianem a napojeními ze serveru ' + hostOfServer(tm.server) + ' (' + jm + ')' + pozn};
+            title: 'Chat běží na počítači, poznámky a napojení má ze serveru ' + hostOfServer(tm.server) + ' (' + jm + ')' + pozn};
   }
   const kde = pcProstor();
   if (!kde) {
@@ -4022,7 +3856,7 @@ function mistoText() {
   }
   const jenPc = cfg.zrcadlo === false;
   // Barvy jako v nabídce: počítač oranžově, server modře, firma fialově.
-  return {ico: 'i-hub', text: zkratkaServeru(cfg.gw_server) + ' · ' + kde.jmeno,
+  return {ico: 'i-laptop', text: 'Počítač · ' + jmenoServeru(cfg.gw_server) + kde.jmeno,
           druh: kde.firma ? 'pc-firma' : 'pc-server',
           tecka: kde.firma ? 'var(--firma)' : 'var(--cloud)',
           title: 'Výkon: tento počítač. Obsidian a napojení: ' + hostOfServer(cfg.gw_server) + ' · ' + kde.jmeno +
@@ -4088,14 +3922,19 @@ function renderMistoChips() {
     btn.hidden = false;
     btn.innerHTML = icon(m.ico) + '<span class="val"></span>' +
       (m.tecka ? '<span class="misto-tecka"></span>' : '') + '<span class="misto-caret">▾</span>';
-    btn.querySelector('.val').textContent = m.text;
+    // „server · prostor“: na telefonu zbude jen prostor, že jde o server říká ikona a barva.
+    const rez = m.text.indexOf(' · ') + 1 && m.text.indexOf(' · ') + 3;
+    const val = btn.querySelector('.val');
+    if (rez) val.appendChild(Object.assign(document.createElement('span'), {className: 'misto-srv', textContent: m.text.slice(0, rez)}));
+    val.append(m.text.slice(rez));
     if (m.tecka) btn.querySelector('.misto-tecka').style.background = m.tecka;
     btn.title = m.title;
+    btn.setAttribute('aria-label', 'Kde chat běží: ' + m.text);
     btn.dataset.druh = m.druh;
     btn.classList.toggle('pevne', !!m.pevne);
     btn.onclick = mistoMenu;
   }
-  // Pole na úvodu je jen v některých motivech; kde je, cedulky nahoře zmizí.
+  // Pole na úvodu je jen v některých motivech; jinde se ukáže čip pod uvítáním.
   // getComputedStyle vynutí přepočet stylů — jednou za snímek stačí.
   if (!mistoDoleRaf) {
     mistoDoleRaf = requestAnimationFrame(() => {
@@ -4112,15 +3951,16 @@ window.HubMisto = {render: renderMistoChips};
 /* Prostor na kterémkoli uloženém serveru: nejdřív přepnout server (když není
    aktivní), pak prostor. Výkon i chaty zůstávají na počítači. */
 async function vyberPcProstor(sv, sp) {
-  if (!(await napojeniZeServeru(true))) return;
+  if (!(await napojeniZeServeru(true))) return false;
   if (!sv.active) {
     await vyberServerPc(sv);
-    if (!STATE.config.gw_logged_in || STATE.config.gw_server !== sv.server) return;
+    if (!STATE.config.gw_logged_in || STATE.config.gw_server !== sv.server) return false;
   }
   if (sp.id || STATE.config.gw_space || (sp.firma || '') !== (STATE.config.gw_firma || '')) await vyberProstorPc(sp);
   renderMistoChips();
   chatsSig = '';
   loadChats();
+  return Number(STATE.config.gw_space || 0) === Number(sp.id || 0) && (STATE.config.gw_firma || '') === (sp.id ? '' : (sp.firma || ''));
 }
 
 /* Místo nového chatu (před první zprávou) — hub/misto.py, /api/tab-misto. */
@@ -4138,24 +3978,48 @@ function vcas(promise, ms, fallback) {
   return Promise.race([promise, new Promise((r) => setTimeout(() => r(fallback), ms))]);
 }
 
+/* Nový chat na vybraném místě, když otevřený chat už své místo má a změnit ho nejde. */
+async function novyChatJinde(prepni) {
+  if (await prepni() === false) return;
+  newChatHere();
+}
+
 async function mistoMenu(ev) {
   ev.preventDefault();
   ev.stopPropagation();
   const btn = ev.currentTarget;
   const cfg = STATE.config || {};
   const items = [];
+  // Začatý chat zůstává, kde je. Řekne se to hned nahoře a volby pod tím platí pro nový.
+  const zacaty = !!(ACTIVE && ACTIVE.kind !== 'shell' &&
+    (onServer() ? (ACTIVE.chat || ACTIVE.resume) : ACTIVE.misto && ACTIVE.mistoPevne));
+  if (zacaty) {
+    items.push({info: [{k: 'Tenhle chat', v: mistoText().text}]});
+    const chat = ACTIVE.chat || ACTIVE.resume;
+    const p = chat && !STATE.guest && (!onServer() || HubPocitac.jePocitac()) ? prenosMoznost() : null;
+    if (p) {
+      const na = p.smer === 'na-server';
+      const tab = ACTIVE;
+      items.push({icon: na ? 'i-hub' : 'i-laptop', label: p.pokracovat, color: na ? 'var(--cloud)' : 'var(--pc)',
+                  desc: 'Tenhle chat se přesune ' + (na ? 'na server' : 'na počítač') + ' a tady se zavře.',
+                  run: () => prenosPoslat(chat, tab.title)});
+    }
+    items.push({heading: (p ? 'Jinam začatý chat přesunout nejde.' : 'Začatý chat přesunout nejde.') + ' Nový chat:'});
+  }
   if (onServer()) {
     await vcas(loadProstory(10000), 2500, null);
     const now = prostor();
     const g = STATE.guest;
     const f = prostorFirma();
     const kdo = g ? (g.owner_name || '?') + (f ? ' · ' + f.nazev : '') : f ? f.nazev : 'Osobní';
-    items.push({heading: 'Prostor'});
+    // Vybrané místo u začatého chatu = nový chat tady; jiné = okno přejde tam.
+    const jdi = (slug) => () => { if (slug !== now) setProstor(slug); if (zacaty) newChatHere(); };
+    if (HubServer.localBack()) items.push({heading: 'Na serveru – běží i s vypnutým počítačem'});
     items.push({icon: 'i-user', label: g ? 'Osobní · ' + (g.owner_name || '?') : 'Osobní',
-                on: !now, color: 'var(--cloud)', run: () => setProstor('')});
+                on: !now, color: 'var(--cloud)', run: jdi('')});
     for (const fi of firmyList()) {
       items.push({icon: 'i-folder', label: fi.nazev + ' · ' + ROLE_FIRMY[fi.role], on: now === fi.zkratka,
-                  color: 'var(--firma)', run: () => setProstor(fi.zkratka)});
+                  color: 'var(--firma)', run: jdi(fi.zkratka)});
     }
     if (g || PROSTORY.kam.length) {
       items.push({heading: 'Prostory, kam máš přístup'});
@@ -4167,49 +4031,48 @@ async function mistoMenu(ev) {
                     run: () => { if (!tady) prostorJdi(k.id); }});
       }
     }
-    if (!g && window.HubServer && HubServer.localBack()) {
-      items.push({heading: 'Výkon'});
-      items.push({icon: 'i-laptop', label: 'Zpět na počítač (výkon počítače, tenhle prostor zůstane)',
-                  color: 'var(--pc)', run: () => HubServer.backTo('local')});
+    if (window.HubServer && HubServer.localBack()) {
+      items.push({heading: 'Na počítači'});
+      items.push({icon: 'i-laptop', label: 'Počítač', color: 'var(--pc)',
+                  desc: 'Chaty na serveru běží dál.', run: () => HubServer.backTo('local')});
     }
   } else {
-    /* Na počítači: výkon je vždycky tenhle počítač. Vybírá se jen, odkud má Claude
-       Obsidian a napojení — a podle toho i kam se ukládají chaty (Jura, 6. 11. 2026,
-       „nechme to nejjednodušší“):
-         Počítač (oranžově)          → vše jen na počítači,
-         server · Osobní (modře)     → Obsidian a napojení ze serveru, chaty i na server,
-         server · firma (fialově)    → totéž, výchozí Obsidian firemní.
-       Žádné nadpisy, žádná zvláštní volba chatů, žádné „Jinak“. */
+    /* Dvě skupiny podle toho, co chat počítá:
+         Na tomhle počítači → jen počítač, nebo s poznámkami a napojením z prostoru na serveru
+                              (podle toho i kam se ukládají chaty),
+         Na serveru         → okno se otevře rovnou v tom prostoru (naServer). */
     const servers = cfg.gw_servers || [];
     const kde = pcProstor();
     const t = ACTIVE && ACTIVE.misto ? ACTIVE : null;
-    if (t && t.mistoPevne) {
-      toast('Místo chatu je pevné: ' + mistoText().text + '. Chat jinde založíš tlačítkem Nový chat.');
-      return;
-    }
-    // Co je teď vybrané: místo nového chatu, jinak výchozí místo pro nové chaty.
+    // Co je teď vybrané: místo chatu, jinak výchozí místo pro nové chaty.
     const ted = t ? t.misto : (kde ? {kde: 'server', server: cfg.gw_server, prostor: Number(cfg.gw_space || 0),
                                        firma: cfg.gw_space ? '' : (cfg.gw_firma || '')} : {kde: 'pc'});
-    items.push({icon: 'i-laptop', label: 'Počítač', on: ted.kde !== 'server', color: 'var(--pc)',
-                run: async () => {
-                  if (kde && await napojeniZeServeru(false)) renderMistoChips();
+    const vyberMisto = (prepni) => () => (zacaty ? novyChatJinde(prepni) : prepni());
+    const vic = servers.length > 1;
+    items.push({heading: 'Na tomhle počítači' + (servers.length ? ' – poznámky z prostoru' : '')});
+    items.push({icon: 'i-laptop', label: 'Jen počítač', on: ted.kde !== 'server', color: 'var(--pc)',
+                run: vyberMisto(async () => {
+                  if (kde && !(await napojeniZeServeru(false))) return false;
+                  renderMistoChips();
                   await mistoTabu({kde: 'pc'});
-                }});
+                })});
+    const tam = [];                                  // skupina Na serveru
     const prostory = await Promise.all(servers.map((sv) => sv.logged_in
       ? vcas(api('account', {action: 'spaces', server: sv.server}).catch((e) => ({error: e.message})), 3000, {error: 'pomalé'})
       : Promise.resolve({error: 'nepřihlášený'})));
     servers.forEach((sv, i) => {
       const jmeno = zkratkaServeru(sv.server);
       if (!sv.logged_in) {
-        items.push({icon: 'i-user', label: jmeno + ' · Přihlásit se…', color: 'var(--cloud)', run: () => vyberServerPc(sv)});
+        tam.push({icon: 'i-user', label: jmeno + ' · Přihlásit se…', color: 'var(--cloud)',
+                    run: () => { prihlasitZnovu(sv.server); }});
         return;
       }
       const res = prostory[i] || {};
       // Přihlášení vypršelo (třeba po změně hesla): server prostory nedá a v nabídce by zbylo
       // jen holé „Osobní“ bez firem a cizích prostorů — místo toho rovnou nabídka přihlášení.
       if (res.error && /přihl|vypršel|401/i.test(String(res.error))) {
-        items.push({icon: 'i-user', label: jmeno + ' · Přihlásit se znovu…', color: 'var(--cloud)',
-                    run: () => prihlasitZnovu(sv.server)});
+        tam.push({icon: 'i-user', label: jmeno + ' · Přihlásit se znovu…', color: 'var(--cloud)',
+                    run: () => { prihlasitZnovu(sv.server); }});
         return;
       }
       const seznam = (res.spaces && res.spaces.length) ? res.spaces : [{id: 0, name: '', label: ''}];
@@ -4218,22 +4081,26 @@ async function mistoMenu(ev) {
                     Number(ted.prostor || 0) === Number(sp.id || 0) && (ted.firma || '') === (sp.id ? '' : (sp.firma || ''));
         const vyber = {kde: 'server', server: sv.server, prostor: Number(sp.id || 0), firma: sp.id ? '' : (sp.firma || ''),
                        nazev: sp.firma || sp.id ? sp.name : ''};
-        items.push({icon: sp.firma ? 'i-folder' : sp.id ? 'i-lock' : 'i-user', on: zde,
-                    color: sp.firma ? 'var(--firma)' : 'var(--cloud)',
-                    label: jmeno + ' · ' + (sp.firma || sp.id ? sp.name : 'Osobní'),
-                    run: async () => {
-                      if (zde) return;
-                      if (sp.pracovat === false) return otevriProstorNaServeru(sp, sv);
-                      await vyberPcProstor(sv, sp);      // výchozí místo + mosty pro tenhle server
+        const vzhled = {icon: sp.firma ? 'i-folder' : sp.id ? 'i-lock' : 'i-user',
+                        color: sp.firma ? 'var(--firma)' : 'var(--cloud)',
+                        label: (vic ? jmeno + ' · ' : '') + (sp.firma || sp.id ? sp.name : 'Osobní')};
+        tam.push({...vzhled, run: () => { setTimeout(() => naServer(sv, sp), 0); }});
+        // Správa předplatného: v tom prostoru Claude z počítače pracovat nesmí, jen na serveru.
+        if (sp.pracovat === false) continue;
+        items.push({...vzhled, on: zde,
+                    run: vyberMisto(async () => {
+                      if (zde && !zacaty) return;
+                      if (!(await vyberPcProstor(sv, sp))) return false;   // výchozí místo + mosty pro tenhle server
                       await mistoTabu(vyber);
                       renderMistoChips();
-                    }});
+                    })});
       }
     });
+    if (tam.length) items.push({heading: 'Na serveru – běží i s vypnutým počítačem'}, ...tam);
+    items.push({icon: 'i-plus', label: 'Přidat další server…', run: () => { prihlasitZnovu(''); }});
   }
-  /* Poloha se bere až teď: nabídka se skládá z pomalých dotazů a za tu dobu se
-     pole na psaní na telefonu posunulo (klávesnice, překreslení) — nabídka pak
-     „skákala“ mimo čip. */
+  // Stejná nabídka na počítači (u čipu) i na telefonu (panel zespodu).
+  if (window.HubSheet) return HubSheet.open(zacaty ? '' : 'Kde chat poběží', items, btn);
   const b = btn.getBoundingClientRect();
   showMenu(b.left, b.top - 4, items, {above: true});
 }
@@ -4567,7 +4434,7 @@ function welcomeBar() {
     ], $('welcome-prompt-plus'));
   };
   $('welcome-prompt-model').onclick = welcomeModelMenu;
-  // Možnosti: kde chat poběží, model, příkazy, režim — vše v jedné nabídce (PC i telefon).
+  // Možnosti: model, příkazy, režim — vše v jedné nabídce (PC i telefon). Místo má vlastní čip.
   $('welcome-prompt-opts').onclick = (ev) => {
     ev.preventDefault();
     if (!window.HubSheet) return welcomeModeMenu(ev);
@@ -4581,12 +4448,6 @@ function welcomeBar() {
       const val = (v ? v.textContent : '').trim();
       items.push({icon: ico, label, value: val === label ? '' : val, more: true, run: () => run(kotva)});
     };
-    const m = $('welcome-prompt-misto');
-    if (m && !m.hidden && m.onclick) {
-      items.push({icon: 'i-globe', label: 'Kde chat poběží',
-                  value: ((m.querySelector('.val') || m).textContent || '').trim(), more: true,
-                  run: () => m.onclick(kotva)});
-    }
     cip('welcome-prompt-model', 'i-star', 'Model', welcomeModelMenu);
     cip('welcome-prompt-slash', 'i-terminal', 'Příkazy', welcomeSlashMenu);
     cip('welcome-prompt-mode', 'i-lock', 'Režim', welcomeModeMenu);
@@ -4673,6 +4534,7 @@ async function welcomeSend(bezPovelu) {
   const model = lsGet('hub.auto:' + id) === '0' ? (lsGet('hub.model:' + id) || '') : '';
   const tab = newChatHere('', {model});
   if (!tab) return;
+  tab.prvniText = text;
   input.value = '';
   WELCOME.atts = [];
   welcomeRenderAtts();
@@ -4843,7 +4705,8 @@ function renderWelcomeOpen() {
   const box = $('welcome-open');
   if (!box) return;
   box.textContent = '';
-  const tabs = TABS.filter(t => !t.exited && tabProstor(t) === prostor());
+  const tabs = TABS.filter(t => !t.exited && tabProstor(t) === prostor() &&
+    !(window.HubVlakno && HubVlakno.hiddenTab(t)));
   box.hidden = !tabs.length;
   if (!tabs.length) return;
   box.appendChild(Object.assign(document.createElement('div'),
@@ -4873,33 +4736,13 @@ function renderWelcomeFirmy() {
   if (!box) return;
   box.textContent = '';
   const f = prostorFirma();
-  const zakladat = !!(STATE.firma && STATE.firma.zakladat);
-  box.hidden = !onServer() || (!hasFirma() && !zakladat);
+  box.hidden = !onServer() || !hasFirma();
   if (box.hidden) return;
   const title = (text) => box.appendChild(Object.assign(document.createElement('div'),
     {className: 'wcol-title', textContent: text}));
   if (!f) {
-    title('Tvoje firmy');
-    const row = document.createElement('div');
-    row.className = 'wf-cards';
-    for (const x of firmyList()) {
-      const b = document.createElement('button');
-      b.className = 'wf-card';
-      b.innerHTML = '<span class="wf-name"></span><span class="wf-role"></span>';
-      b.querySelector('.wf-name').textContent = x.nazev;
-      b.querySelector('.wf-role').textContent = ROLE_FIRMY[x.role] || x.role;
-      b.title = 'Přepnout okno do firmy ' + x.nazev;
-      b.onclick = () => setProstor(x.zkratka);
-      row.appendChild(b);
-    }
-    if (zakladat) {
-      const add = document.createElement('button');
-      add.className = 'wf-card wf-add';
-      add.innerHTML = icon('i-plus') + '<span>Založit firmu</span>';
-      add.onclick = spravaFirem;
-      row.appendChild(add);
-    }
-    box.appendChild(row);
+    // Firma se vybírá jen čipem místa u pole na psaní (mistoMenu), zakládá se v Nastavení → Firmy.
+    box.hidden = true;
     return;
   }
   title(f.nazev + ' · ' + (ROLE_FIRMY[f.role] || f.role));
@@ -5036,26 +4879,18 @@ function renderDoctor() {
 /* Které „+" tlačítko se ukazuje. Kdo jede jen v agentovi, nechce vedle sebe
    pořád tlačítko na holý shell — a naopak. Klíč `claude` je tu z verzí do 1.6,
    kde se tlačítko tak jmenovalo; starý konfig se tím pádem nemusí přepisovat. */
-/* Na počítači, který je připojený k serveru, je potřeba rozlišit, kde chat poběží:
-   „PC" (tady) × „Server osobní" / „Server firemní" (tam). Bez serveru zůstává „Nový chat". */
 function naPcSeServerem() {
   const cfg = (STATE && STATE.config) || {};
   return !onServer() && !!(cfg.gw_server && cfg.gw_logged_in);
 }
-/* Text tlačítka pro nový chat. */
+/* Text tlačítka pro nový chat. Kde poběží, říká čip u pole na psaní. */
 function novyChatText() {
-  // Ve firmě je „Nový chat" fialový a otevře chat firmy (prostor okna).
-  return naPcSeServerem() ? 'PC' : 'Nový chat';
+  return 'Nový chat';
 }
 const TITULKY_BEZ_JMENA = /^(Chat|Rozhovor|Osobní chat|Server osobní|Server firemní|Firemní chat|PC)$/;
 
 function newTabLabel() {
-  // Tlačítko říká, KDE se bude pracovat, ne kdo to odpracuje — to je vidět
-  // na odznaku agenta a v popisku. Na počítači „PC", v prostoru „Server";
-  // kde je firemní trezor, je potřeba rozlišit i nad čím Claude pojede.
-  // Kde se pracuje, říká prostor okna (přepínač v hlavičce) — taby jiného
-  // prostoru v liště nejsou, takže „Server osobní" už rozlišovat netřeba.
-  return naPcSeServerem() ? 'PC' : 'Chat';
+  return 'Chat';
 }
 
 function renderNewTabButtons() {
@@ -5067,14 +4902,13 @@ function renderNewTabButtons() {
   // kouká do shellu a neví, kde je.
   $('btn-new-shell').hidden = cfg.shell === false || !STATE.config.dev_mode;
   // Firma okna má jediné „+ Nový chat" (fialové) — samostatné firemní tlačítko
-  // nahradil přepínač prostoru v hlavičce.
+  // nahradil čip místa u pole na psaní.
   const firma = !!prostorFirma();
   $('btn-new-firma').hidden = true;
   btn.classList.toggle('firma', firma);
   // Panel vlevo: „Server osobní" a pod ním fialový „Server firemní".
   const dn = $('btn-drawer-new');
-  // V motivu Claude je to prostě „Nový chat“ (název prostředí říká odznak v liště).
-  if (dn) dn.querySelector('.nav-text').textContent = document.documentElement.dataset.motiv === 'claude' ? 'Nový chat' : novyChatText();
+  if (dn) dn.querySelector('.nav-text').textContent = novyChatText();
   const df = $('btn-drawer-firma');
   if (df) df.hidden = true;
   if (dn) dn.classList.toggle('firma', firma);
@@ -5183,8 +5017,6 @@ async function reload() {
   renderFooter();
   renderPlace();
   loadProstory();                    // cizí prostory do přepínače (jen na serveru)
-  // Appka poslala okno rovnou do cizího prostoru (Správa předplatného…).
-  { const vst = HubServer.takeVstoupit(); if (vst && onServer() && !STATE.guest) prostorJdi(vst); }
   renderDoctor();
   renderWelcome();
   renderNewTabButtons();
@@ -5259,6 +5091,7 @@ function openTab({kind, path, title, agent, model, mode, resume, fork, vault, pr
   // `background`: obnova po restartu — tab se nepřepne a vykreslí se až při otevření.
   const tab = createTab({kind, path, title, agent, model, mode, resume, vault,
                          novy: !resume && !OBNOVA_TABU, background: !!background});
+  if (postava) tab.postava = postava;
   const dims = measure(tab);
   // Soubory v kontextu vybrané na úvodu (kontext.js) jdou s prvním novým chatem.
   const kontext = window.HubKontext && kind === 'project' && !resume && (!agent || agent === 'claude')
@@ -5428,6 +5261,8 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
           const r = await api('fronta', {tab: tab.id, id, text});
           // Stopka od správce (hub/stopka.py): zpráva neodejde ani jinou cestou.
           if (r && r.stopka) { ukazStopku(r.stopka); return 'stopka'; }
+          // Brzda: zpráva je uložená ve frontě a odejde sama, jen říct proč čeká.
+          if (r && r.brzda) { stopkaSkryta = null; ukazStopku(r.brzda); }
           return !!(r && r.ok);
         } catch (_) { return false; }
       },
@@ -5571,8 +5406,9 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
   if (typeof renderChatsSoon === 'function') { chatsSig = ''; renderChatsSoon(); }
   // Při prvním načtení (restore) se nepřepíná — appka zůstane na Domů.
   // Obnovený tab z jiného prostoru okno nepřepíná — zůstane schovaný.
-  if (!background || (!ACTIVE && !START_HOME && (!STATE || !STATE.config
-                                                 || tabProstor(tab) === prostor()))) activate(tab);
+  // A background tab never takes the screen: with no active tab the person is on
+  // Home or a page (Agents, Projects) and used to be thrown out of it.
+  if (!background) activate(tab);
   else if (!ACTIVE) renderWelcomeOpen();
   return tab;
 }
@@ -5792,6 +5628,7 @@ function activate(tab) {
   }
   for (const o of SDILENE_TABY.values()) { o.el.classList.remove('active'); o.pane.classList.remove('active'); }
   syncShareBtn();
+  if (window.HubVlakno) HubVlakno.tabs();
   renderMistoChips();          // čip ukazuje místo otevřeného chatu
   // Bez tabu (activate(null)) je vidět úvod — i když jsou taby otevřené:
   // domů se dá kdykoli (logo v liště, Domů v šuplíku) a taby běží dál.
@@ -5928,11 +5765,27 @@ function showAgenti(pohled) {
   if (ACTIVE) activate(null);
   showProjekty(false);
   $('welcome').hidden = true;
-  $('nav-agenti').classList.add('on');
-  HubPostavy.ukaz(postavyIO(), pohled);
+  $('nav-agenti').classList.toggle('on', !(pohled && pohled.co === 'vlakno'));
+  HubPostavy.ukaz(postavyIO(), pohled).then(() => { if (window.HubVlakno) HubVlakno.panel(); });
   if (window.HubMobile) HubMobile.closeDrawer();
 }
 window.hubAgenti = showAgenti;
+
+/* The Agents section and agent threads (agent-vlakno.js). Personal space only:
+   in a company space agent chats stay ordinary chats. */
+function vlaknoIO() {
+  return {
+    api, toast, openLink,
+    zapnuto: () => !!(STATE && STATE.config && STATE.config.agenti_sekce && !STATE.guest && !prostorFirma()),
+    taby: () => TABS, aktivni: () => ACTIVE, chaty: () => CHATS,
+    cizi: (cwd) => !!prostorCesty(cwd),
+    aktivuj: (t) => activate(t), otevritChat: (c) => openChat(c),
+    probudit: (t) => { if (t.uspany) send({t: 'wake', id: t.id}); },
+    otevriTab: (a, resume, prompt) => openTab({kind: 'project', path: a.slozka || STATE.home, title: a.nazev,
+      agent: 'claude', postava: a.id, resume: resume || undefined, prompt, background: true}),
+    ukazAgenty: (pohled) => showAgenti(pohled),
+  };
+}
 
 /* Nový chat s agentem: složka a model od agenta (server, Hub.open), první zpráva
    jako z úvodního pole. Bez textu jen otevřený chat, ať člověk napíše sám. */
@@ -6937,6 +6790,7 @@ function handle(msg) {
                            vault: msg.vault, background: true}));
       const novy = TABS.find(t => t.id === msg.id);
       if (novy) { novy.misto = msg.misto || null; novy.mistoPevne = !!msg.misto_pevne; }
+      if (novy && msg.postava) { novy.postava = msg.postava; novy.chat = novy.chat || msg.chat || ''; renderChatsSoon(); }
       if (msg.guest) {
         markGuest(TABS.find(t => t.id === msg.id), msg.guest);
         if (!STATE.guest) toast(`${msg.guest} otevřel(a) ve tvém prostoru tab „${msg.title}“.`);
@@ -6956,6 +6810,9 @@ function handle(msg) {
   } else if (msg.t === 'tab-renamed') {
     const tab = TABS.find(t => t.id === msg.id);
     if (tab) setTitle(tab, msg.title);
+  } else if (msg.t === 'widget-vzhled') {
+    // Light/dark was switched from outside (the system, another window): follow it without a reload.
+    api('state').then(state => { if (state && state.config) { STATE.config = state.config; themeFromState(); } }).catch(() => {});
   } else if (msg.t === 'sessions') {
     if (staleVersion(msg.version)) return;
     restore(msg.list);
@@ -6995,8 +6852,16 @@ function handle(msg) {
   } else if (msg.t === 'pocitac-ukol') {
     // Úkol, který nechal Claude ze serveru (hub/pocitac.py): dorazil, nebo běží.
     HubPocitac.ukol(hubIO(), msg);
+  } else if (msg.t === 'prihlaseni') {
+    zmenaPrihlaseni(!!msg.zamceno);
   } else if (msg.t === 'error') {
     const tab = TABS.find(t => t.ref === msg.ref);
+    if (msg.kod === 'prihlaseni') {
+      // Chat nezačal: co člověk napsal na úvodu, se mu vrátí do pole.
+      const pole = $('welcome-prompt-input');
+      if (tab && tab.prvniText && pole && !pole.value) pole.value = tab.prvniText;
+      zmenaPrihlaseni(true);
+    }
     if (tab) closeTab(tab);
     toast(msg.d);
   }
@@ -7136,7 +7001,7 @@ function restore(list) {
     START_HOME = false;
     // Zpátky na tab, kde člověk skončil — jinak Domů s přehledem chatů.
     const last = before && TABS.includes(before) ? before : findPlaceTab(LAST_PLACE.tab);
-    activate(last);
+    activate(dojdiNaMisto() ? null : last);      // místo vybrané v počítači = nový chat v něm
     placeReady = true;
     reopenVaultPlace();
     return;
@@ -7540,6 +7405,10 @@ async function main() {
 
   await reload();
   themeFromState();
+  // Bez přihlášení k serveru jen přihlašovací obrazovka; zbytek se spustí po něm.
+  if (STATE.config.zamceno && !STATE.setup) {
+    HubServer.prihlaseni({...hubIO(), state: STATE}, {start: true});
+  }
   autoUpdateAtStart();
   if (!STATE.config.gateway_user) HubPocitac.watchPending(hubIO());
 
@@ -7552,7 +7421,7 @@ async function main() {
   // Zkušební limit vyčerpaný (stopka s `pripojit`): Nastavení → Účet, kde se
   // připojí vlastní předplatné Claude (predplatne.js, serverBlock).
   document.addEventListener('hub-pripojit-predplatne', () => {
-    if (!document.querySelector('.set-modal')) HubSettings.open({...hubIO(), state: STATE, tab: 'ucet'});
+    if (!document.querySelector('.set-modal')) HubSettings.open({...hubIO(), state: STATE, tab: 'predplatne'});
   });
   $('btn-menu').onclick = (ev) => topbarMenu(ev.currentTarget);
   $('btn-home').onclick = goHome;
@@ -7567,7 +7436,7 @@ async function main() {
   $('btn-new-agent').onclick = (ev) => {
     const ready = agentList(true);
     const def = agentById(STATE.default_agent);
-    // Ve firmě je nový chat chatem firmy (prostor okna, přepínač v hlavičce).
+    // Ve firmě je nový chat chatem firmy (prostor okna, čip místa).
     if (ready.length > 1 && ev.altKey) return newAgentMenu(ev);
     newChatHere();
   };
@@ -7582,7 +7451,6 @@ async function main() {
     const f = prostorFirma();
     return f ? openVault('', firmaVaultId(f)) : openVault();
   };
-  $('btn-prostor').onclick = prostorMenu;
   $('nav-projekty').onclick = () => showProjekty(true);
   // Položky panelu jako v appce Claude (viditelné v motivu Claude — hub.css).
   $('btn-chats-vyber').onclick = () => { if (vyberRezim) vyberKonec(); else vyberZapni(); };
@@ -7593,7 +7461,7 @@ async function main() {
   $('nav-agenti').onclick = () => showAgenti();
   if (window.HubPostavy) {
     // Po načtení agentů se seznam chatů překreslí s jejich ikonami.
-    HubPostavy.init(postavyIO()).then(() => renderChatsSoon());
+    HubPostavy.init(postavyIO()).then(() => { if (window.HubVlakno) HubVlakno.init(vlaknoIO()); renderChatsSoon(); });
     HubPostavy.pripojNapovedu($('welcome-prompt-input'));
   }
   $('nav-terminal').onclick = () => openTab({kind: 'shell', path: '', title: 'Terminál'});
@@ -7754,6 +7622,7 @@ async function applyReturn() {
 async function startScreen(returned) {
   // Hub puštěný instalačkou ke stažení: nejdřív se musí nainstalovat.
   if (STATE.setup) return HubSetup.open(hubIO());
+  if (STATE.config.zamceno) return;          // přihlašovací obrazovka (main), pak nové načtení
   const onLocal = (opts) => {
     // Napoprvé se hub nastavuje tady, ne v instalačce — ta běží jednou a v
     // terminálu, takže po ní nebylo kde nastavení změnit.
@@ -7772,11 +7641,11 @@ async function startScreen(returned) {
 
   if (returned === 'ukoly') {
     // Z prostoru kvůli úkolu ze serveru: potvrdit ho, nebo přejít na jeho tab.
-    // Serverový režim zůstává — do prostoru se vrací přes Nastavení → Účet.
+    // Serverový režim zůstává — do prostoru se vrací čipem místa dole.
     return onLocal({focus: true});
   }
   if (returned === 'local') {
-    toast('Pracuješ na tomhle počítači. Na server se vrátíš v Nastavení → Účet.');
+    toast('Pracuješ na počítači. Na server se vrátíš dole u pole na psaní.');
     return onLocal();
   }
   if (returned === 'pocitac' || returned === 'predplatne') {

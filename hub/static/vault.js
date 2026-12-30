@@ -948,9 +948,16 @@
   }
 
   function download(path) {
+    const N = window.HubNahledSouboru, nazev = path.split('/').pop(), url = io.fileUrl(path) + '&download=1';
+    // PDF se čte rovnou v okně; na iPhonu z plochy jde stažení přes nabídku systému.
+    if (N && N.umi(path)) return void N.otevri(url, nazev, {stahni: () => stahniSoubor(url, nazev)});
+    stahniSoubor(url, nazev);
+  }
+  function stahniSoubor(url, nazev) {
+    if (window.HubNahledSouboru && window.HubNahledSouboru.stahni(url, nazev, io.toast)) return;
     const a = document.createElement('a');
-    a.href = io.fileUrl(path) + '&download=1';
-    a.download = path.split('/').pop();
+    a.href = url;
+    a.download = nazev;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1285,7 +1292,7 @@
       who.append(node('strong', '', p.name || p.email), node('span', 'acc-mail', p.email));
       row.appendChild(who);
       if (p.role === 'admin') {
-        row.appendChild(node('span', 'acc-admin', 'správce · čte i upravuje'));
+        row.appendChild(node('span', 'acc-admin', 'administrátor · čte i upravuje'));
       } else {
         const sel = node('div', 'acc-seg');
         for (const [lvl, label] of LEVELS) {

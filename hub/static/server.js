@@ -3,10 +3,10 @@
  * Appka má dvě místa, kde může hub běžet: tady na počítači, nebo na serveru
  * v prostoru, který patří jen tobě. Tenhle modul je všechno, co je spojuje:
  *
- *  - `panel()`   adresa → Ověřit → e-mail a heslo → přihlášení. Adresa se
- *                ověřuje dřív, než se píše heslo: na překlepnuté adrese by
- *                se jinak heslo poslalo cizímu webu.
+ *  - `panel()`   adresa a „Přihlásit se“: hub adresu ověří a otevře přihlášení
+ *                serveru v prohlížeči. `okno()` je totéž v malém okně.
  *  - `go()`      okno přejde do prostoru na serveru a appka si to zapamatuje.
+ *  - `prihlaseni()` celá obrazovka přihlášení: bez něj appka na počítači nejede.
  *  - `gate()`    obrazovka při startu, když se na server nedalo rovnou přejít
  *                (neodpovídá, přihlášení vypršelo).
  *  - `backTo()`  z hubu na serveru zpátky na počítač (`mode`: local, logout,
@@ -16,7 +16,7 @@
  * Cesta zpátky: při přechodu na server se do adresy přidá `#local=<adresa
  * hubu na počítači>`. Fragment prohlížeč serveru neposílá, takže token hubu na
  * počítači neskončí v logu nginx; hub na serveru si ho uloží do sessionStorage
- * a „Pracovat na tomto počítači" pak vede sem.
+ * a „Počítač“ v čipu místa pak vede sem.
  */
 'use strict';
 
@@ -27,15 +27,19 @@
   // Prostor je vždycky nový, appka u člověka může být starší — a co nezná,
   // to po návratu na počítač tiše přeskočí a okno problikne zpátky.
   const APP_KEY = 'hub.appVersion';
-  const VSTOUPIT_KEY = 'hub.vstoupit';
+  const CIL_KEY = 'hub.cil';
 
-  /* Id prostoru, do kterého měla appka okno rovnou zavést (jednou, pak zmizí). */
-  function takeVstoupit() {
+  /* Místo na serveru vybrané čipem v počítači: {vstoupit: id prostoru (0 = svůj, null = už
+     jsme v něm), firma: zkratka nebo null, text rozepsaný na úvodu}. Vybere se jednou. */
+  function nechCil(c) {
+    try { sessionStorage.setItem(CIL_KEY, JSON.stringify(c)); } catch (_) { /* bez úložiště */ }
+  }
+  function takeCil() {
     try {
-      const v = sessionStorage.getItem(VSTOUPIT_KEY);
-      sessionStorage.removeItem(VSTOUPIT_KEY);
-      return v ? Number(v) : 0;
-    } catch (_) { return 0; }
+      const v = sessionStorage.getItem(CIL_KEY);
+      sessionStorage.removeItem(CIL_KEY);
+      return v ? JSON.parse(v) : null;
+    } catch (_) { return null; }
   }
 
   // Věta od serveru (česky) projde; výpadek spojení nebo syrový výpis
@@ -74,7 +78,7 @@
     let back = '';
     try { back = decodeURIComponent(m[1]); } catch (_) { return; }
     // Jen hub na tomhle počítači. Odkaz s `#local=` na cizí web by jinak
-    // z tlačítka „Pracovat na tomto počítači" udělal přesměrování kamkoli.
+    // z „Zpět na počítač" udělal přesměrování kamkoli.
     try {
       const u = new URL(back);
       if (u.protocol !== 'http:' ||
@@ -85,7 +89,12 @@
       sessionStorage.setItem(APP_KEY, app ? app[1] : '');
       // Appka chce rovnou do cizího prostoru (Správa předplatného…): hub ho po načtení otevře.
       const vst = /&vstoupit=(\d{1,9})(?:&|$)/.exec(location.hash);
-      if (vst) sessionStorage.setItem(VSTOUPIT_KEY, vst[1]);
+      const fir = /&firma=([a-z0-9_-]{0,40})(?:&|$)/i.exec(location.hash);
+      const txt = /&text=([^&]*)/.exec(location.hash);
+      if (vst) {
+        nechCil({vstoupit: Number(vst[1]), firma: fir ? fir[1] : null,
+                 text: txt ? decodeURIComponent(txt[1]) : ''});
+      }
       /* Navíc i trvale: sessionStorage zmizí s oknem, a když se appka otevře rovnou na serveru
          (pamatuje si ho) nebo vznikne druhé okno, cesta zpátky na počítač by chyběla. */
       // Jen od 2.120 (stálý port a token hubu na počítači): starší hub po každém restartu
@@ -131,7 +140,7 @@
     const box = document.createElement('div');
     const note = document.createElement('div');
     note.className = 'set-warn';
-    note.textContent = '! Aplikace Aladin na tomhle počítači je starší a tohle ještě neumí.';
+    note.textContent = '! Aplikace v tomhle počítači je starší a tohle ještě neumí.';
     const how = document.createElement('div');
     how.className = 'set-note';
     how.textContent = 'Aktualizuj ji: tlačítkem se vrátíš na počítač, tam Nastavení → ' +
@@ -182,281 +191,185 @@
     const version = (io.state && io.state.version && io.state.version.version) || '';
     location.href = res.url + '#local=' + encodeURIComponent(here.toString()) +
       '&app=' + encodeURIComponent(version) +
-      (opts && opts.vstoupit ? '&vstoupit=' + Number(opts.vstoupit) : '');
+      (opts && opts.vstoupit !== undefined ? '&vstoupit=' + Number(opts.vstoupit) +
+        '&firma=' + encodeURIComponent(opts.firma || '') + '&text=' + encodeURIComponent((opts.text || '').slice(0, 8000)) : '');
     return {ok: true};
   }
 
-  /* ── adresa → ověřit → přihlásit ─────────────────────────────────────────── */
-  /* opts: {server, email, onReady(status), autoProbe}
-     Vrací element. Po úspěšném přihlášení zavolá onReady se stavem účtu. */
+  /* ── adresa → přihlásit v prohlížeči ─────────────────────────────────────── */
+  /* Obrázek, odkud adresu vzít: okno prohlížeče s Aladinem a zvýrazněnou adresou.
+     Kreslený, ať sedí ke světlému i tmavému vzhledu a neukazuje ničí server. */
+  function kdeJeAdresa() {
+    const f = el('figure', 'srv-kde');
+    const okno = el('div', 'srv-kde-okno');
+    okno.setAttribute('aria-hidden', 'true');
+    const karty = el('div', 'srv-kde-karty');
+    karty.append(el('i'), el('i'), el('i'), el('span', 'srv-kde-karta', 'Aladin'));
+    const lista = el('div', 'srv-kde-lista');
+    const adresa = el('span', 'srv-kde-adresa');
+    adresa.append(el('b', null, 'https://aladin.firma.cz'), el('span', null, '/'));
+    lista.append(el('span', 'srv-kde-sipky', '‹  ›'), adresa);
+    okno.append(karty, lista);
+    f.append(okno, el('figcaption', null, 'Otevři Aladina v prohlížeči a zkopíruj adresu z horního řádku.'));
+    return f;
+  }
+
+  /* Jediná cesta k přihlášení v celé appce: adresa a tlačítko. Adresu ověří hub
+     (account.browser_start), heslo, Google, passkey, kód i registrace jsou na stránce
+     serveru v prohlížeči a tady se jen čeká, až tam člověk skončí.
+     opts: {server, onReady(stav účtu), hned: rovnou otevřít prohlížeč,
+            onCancel: co po „Zrušit“ (jinak zpátky na adresu)} */
   function panel(io, opts) {
     opts = opts || {};
     const box = el('div', 'srv');
-
-    const addrRow = el('div', 'srv-row');
+    const form = el('form', 'srv-form');
     const addr = el('input', 'srv-input');
     addr.type = 'text';
-    addr.placeholder = 'adresa serveru, např. hub.firma.cz';
+    addr.id = 'srv-adresa-' + Math.random().toString(36).slice(2, 8);
+    addr.placeholder = 'např. https://aladin.firma.cz';
     addr.autocomplete = 'url';
+    addr.inputMode = 'url';
     addr.spellcheck = false;
+    addr.setAttribute('autocapitalize', 'off');
     addr.value = opts.server ? hostOrUrl(opts.server) : '';
-    const check = el('button', 'btn ghost', 'Ověřit');
-    addrRow.appendChild(addr);
-    addrRow.appendChild(check);
-    box.appendChild(el('label', 'srv-label', 'Adresa serveru'));
-    box.appendChild(el('div', 'srv-note',
-      'Adresu ti pošle ten, kdo ti účet založil.'));
-    box.appendChild(addrRow);
-
-    const verdict = el('div', 'srv-status');
-    verdict.hidden = true;
-    box.appendChild(verdict);
-
-    const creds = el('div', 'srv-creds');
-    creds.hidden = true;
-    const email = el('input', 'srv-input');
-    email.type = 'email';
-    email.autocomplete = 'username';
-    email.placeholder = 'tvuj@email.cz';
-    email.value = opts.email || '';
-    const pass = el('input', 'srv-input');
-    pass.type = 'password';
-    pass.autocomplete = 'current-password';
-    creds.appendChild(el('label', 'srv-label', 'E-mail'));
-    creds.appendChild(email);
-    creds.appendChild(el('label', 'srv-label', 'Heslo'));
-    creds.appendChild(pass);
-    const loginRow = el('div', 'srv-row srv-actions');
+    const label = el('label', 'srv-label', 'Adresa serveru');
+    label.htmlFor = addr.id;
+    const err = el('div', 'srv-status err');
+    err.setAttribute('role', 'alert');
+    err.hidden = true;
     const login = el('button', 'btn primary', 'Přihlásit se');
-    loginRow.appendChild(login);
-    creds.appendChild(loginRow);
-    const loginErr = el('div', 'srv-status err');
-    loginErr.hidden = true;
-    // Po ověření adresy se přihlášení otevře samo v prohlížeči: tam jde Google,
-    // passkey i heslo s kódem a nic se nevypisuje v appce (Jura, 15. 12. 2026).
-    const viaBrowser = el('div', 'srv-browser');
-    viaBrowser.hidden = true;
-    const browserLogin = el('button', 'btn primary', 'Přihlásit se v prohlížeči');
-    browserLogin.title = 'Otevře přihlášení serveru v prohlížeči — Google, passkey, nebo heslo. Pak se vrátíš sem.';
-    const withPassword = el('button', 'btn ghost', 'Radši heslem tady v appce');
-    viaBrowser.appendChild(browserLogin);
-    viaBrowser.appendChild(withPassword);
-    box.appendChild(viaBrowser);
-    box.appendChild(loginErr);   // vidět i při čekání na prohlížeč, kdy je formulář schovaný
-    box.appendChild(creds);
+    login.type = 'submit';
+    form.append(kdeJeAdresa(), label, addr, err, login);
 
-    // Druhý krok přihlášení (kód z aplikace v mobilu).
-    const second = el('div', 'srv-second');
-    second.hidden = true;
-    box.appendChild(second);
-
-    let verified = '';          // adresa, která prošla ověřením
-
-    function say(node, kind, text) {
-      node.className = 'srv-status ' + kind;
-      node.textContent = text;
-      node.hidden = !text;
-    }
-
-    async function probe() {
-      const value = addr.value.trim();
-      if (!value) { say(verdict, 'err', 'Zadej adresu serveru.'); addr.focus(); return; }
-      check.disabled = true;
-      creds.hidden = true;
-      viaBrowser.hidden = true;
-      say(verdict, 'busy', 'Ověřuji ' + value + '…');
-      try {
-        const res = await io.api('account', {action: 'probe', server: value});
-        if (res.ok) {
-          verified = res.server;
-          say(verdict, 'ok', '✓ ' + res.host + ' je správná adresa');
-          viaBrowser.hidden = false;
-          creds.hidden = true;
-          if (opts.autoBrowser !== false) browserLogin.onclick();
-        } else {
-          verified = '';
-          say(verdict, 'err', res.error || 'Server se nepodařilo ověřit.');
-        }
-      } catch (e) {
-        say(verdict, 'err', friendly('probe', e));
-      }
-      check.disabled = false;
-    }
-
-    let cekani = 0;                // běžící čekání na přihlášení v prohlížeči
-    withPassword.onclick = () => {
-      cekani++;                    // přestat čekat na prohlížeč
-      viaBrowser.hidden = true;
-      say(loginErr, '', '');
-      creds.hidden = false;
-      (email.value ? pass : email).focus();
+    const wait = el('div', 'srv-ceka');
+    wait.hidden = true;
+    const text = el('div', 'srv-ceka-text', 'Dokonči přihlášení v prohlížeči');
+    text.setAttribute('role', 'status');
+    // Prohlížeč se nepodařilo otevřít: odkaz ke zkopírování.
+    const rucne = el('div', 'srv-odkaz');
+    const odkaz = el('input', 'srv-input');
+    odkaz.readOnly = true;
+    odkaz.setAttribute('aria-label', 'Odkaz na přihlášení');
+    odkaz.onfocus = () => odkaz.select();
+    const kopie = el('button', 'btn ghost', 'Zkopírovat');
+    kopie.type = 'button';
+    kopie.onclick = async () => {
+      try { await io.copy(odkaz.value); io.toast('Odkaz zkopírován.'); } catch (_) { odkaz.focus(); }
     };
-    browserLogin.onclick = async () => {
-      if (!verified) return probe();
+    rucne.append(odkaz, kopie);
+    const znovu = el('button', 'btn ghost', 'Otevřít znovu');
+    znovu.type = 'button';
+    const zrusit = el('button', 'btn ghost', 'Zrušit');
+    zrusit.type = 'button';
+    const tl = el('div', 'srv-tl');
+    tl.append(znovu, zrusit);
+    wait.append(text, rucne, tl);
+    box.append(form, wait);
+
+    let cekani = 0;                // číslo běžícího čekání, zrušení ho zvedne
+
+    function chyba(veta) {
+      err.textContent = veta || '';
+      err.hidden = !veta;
+    }
+    function zpet(veta) {
+      cekani++;
+      wait.hidden = true;
+      form.hidden = false;
+      login.disabled = false;
+      chyba(veta);
+      if (box.isConnected) addr.focus();
+    }
+    async function otevri(url) {
+      let ok = false;
+      if (isAppWindow()) {
+        try { ok = (await io.api('open-path', {path: url, overit: true})).ok; } catch (_) { /* ukáže se odkaz */ }
+      } else {
+        ok = !!window.open(url, '_blank');       // appka otevřená z jiného zařízení
+      }
+      odkaz.value = url;
+      rucne.hidden = !!ok;
+      text.textContent = ok ? 'Dokonči přihlášení v prohlížeči' : 'Otevři tenhle odkaz v prohlížeči a dokonči přihlášení';
+      znovu.hidden = !ok;
+    }
+
+    async function start() {
       const mine = ++cekani;
-      browserLogin.disabled = true;
-      say(loginErr, 'busy', 'Otevírám prohlížeč…');
+      login.disabled = true;
+      chyba('');
       try {
-        const st = await io.api('account', {action: 'browser-start', server: verified});
-        if (st.error) { say(loginErr, 'err', st.error); browserLogin.disabled = false; return; }
-        if (io.open) io.open(st.url); else window.open(st.url, '_blank');
-        say(loginErr, 'busy', 'Přihlas se v prohlížeči (Google, passkey, nebo heslo) a potvrď. Čekám…');
-        for (let i = 0; i < 300 && mine === cekani; i++) {      // asi 10 minut
+        const st = await io.api('account', {action: 'browser-start', server: addr.value.trim()});
+        if (mine !== cekani) return;
+        if (st.error) return zpet(st.error);
+        rucne.hidden = true;
+        form.hidden = true;
+        wait.hidden = false;
+        znovu.onclick = () => otevri(st.url);
+        await otevri(st.url);
+        for (let i = 0; i < 300; i++) {                     // asi 10 minut, déle odkaz neplatí
           await new Promise((r) => setTimeout(r, 2000));
+          if (mine !== cekani || !box.isConnected) return;
+          const res = await io.api('account', {action: 'browser-poll', server: st.server, n: st.n});
           if (mine !== cekani) return;
-          const res = await io.api('account', {action: 'browser-poll', server: verified, n: st.n});
-          if (res.error) { say(loginErr, 'err', res.error); break; }
+          if (res.error) return zpet(res.error);
           if (res.stav === 'hotovo') {
-            say(loginErr, '', '');
+            cekani++;
             if (opts.onReady) await opts.onReady(res);
-            browserLogin.disabled = false;
             return;
           }
         }
-        if (mine === cekani) say(loginErr, 'err', 'Čekání vypršelo. Zkus to znovu.');
+        zpet('Přihlášení vypršelo. Zkus to znovu.');
       } catch (e) {
-        say(loginErr, 'err', friendly('browser', e));
+        if (mine === cekani) zpet(friendly('login', e));
       }
-      browserLogin.disabled = false;
-    };
-
-    async function doLogin() {
-      if (!verified) return probe();
-      if (!email.value.trim() || !pass.value) {
-        say(loginErr, 'err', 'Vyplň e-mail i heslo.');
-        return;
-      }
-      login.disabled = true;
-      login.textContent = 'Přihlašuji…';
-      say(loginErr, '', '');
-      try {
-        const res = await io.api('account', {
-          action: 'login', server: verified,
-          email: email.value, password: pass.value,
-        });
-        pass.value = '';
-        if (res.error) {
-          say(loginErr, 'err', res.error);
-        } else if (res.need) {
-          showSecond(res);
-        } else if (opts.onReady) {
-          await opts.onReady(res);
-        }
-      } catch (e) {
-        say(loginErr, 'err', friendly('login', e));
-      }
-      login.disabled = false;
-      login.textContent = 'Přihlásit se';
     }
+    form.onsubmit = (ev) => { ev.preventDefault(); if (!login.disabled) start(); };
+    addr.oninput = () => chyba('');
+    zrusit.onclick = () => { zpet(''); if (opts.onCancel) opts.onCancel(); };
 
-    /* Druhý krok: kód z aplikace v mobilu. Při prvním přihlášení se aplikace
-       teprve nastavuje — QR kód nakreslil hub na počítači (hub/account.py). */
-    function showSecond(res) {
-      const setup = res.need === 'setup';
-      creds.hidden = true;
-      second.hidden = false;
-      second.textContent = '';
-      second.appendChild(el('div', 'srv-label', setup ? 'Zapni dvoufázové ověření' : 'Ověření'));
-      second.appendChild(el('div', 'srv-note', setup
-        ? 'Server teď chce kromě hesla i kód z telefonu. Nainstaluj si aplikaci na ' +
-          'ověřovací kódy (Google Authenticator, Microsoft Authenticator…), přidej ' +
-          'v ní účet a naskenuj QR kód:'
-        : 'Opiš šesticiferný kód z aplikace v mobilu. Nemáš telefon? Zadej záložní kód.'));
-      if (setup) {
-        const pic = el('div', 'srv-qr');
-        pic.innerHTML = res.qr || '';
-        second.appendChild(pic);
-        const key = el('div', 'srv-note');
-        key.appendChild(document.createTextNode('Nejde skenovat? Ruční klíč: '));
-        key.appendChild(el('code', 'srv-secret', res.secret_grouped || res.secret || ''));
-        second.appendChild(key);
-      }
-      const code = el('input', 'srv-input');
-      code.inputMode = 'numeric';
-      code.autocomplete = 'one-time-code';
-      code.placeholder = setup ? 'kód z aplikace' : 'kód z aplikace nebo záložní kód';
-      second.appendChild(code);
-      const row = el('div', 'srv-row srv-actions');
-      const go = el('button', 'btn primary', setup ? 'Zapnout a přihlásit' : 'Ověřit');
-      const back = el('button', 'btn ghost', 'Zpět');
-      row.appendChild(go);
-      row.appendChild(back);
-      second.appendChild(row);
-      const err = el('div', 'srv-status err');
-      err.hidden = true;
-      second.appendChild(err);
-
-      back.onclick = () => {
-        second.hidden = true;
-        second.textContent = '';
-        creds.hidden = false;
-        pass.focus();
-      };
-      const submit = async () => {
-        if (!code.value.trim()) { say(err, 'err', 'Opiš kód z aplikace.'); return; }
-        go.disabled = true;
-        try {
-          const r = await io.api('account', {action: '2fa', server: res.server,
-                                             ticket: res.ticket, code: code.value});
-          if (r.error) {
-            say(err, 'err', r.error);
-            code.select();
-            if (/Přihlas se znovu|vypršelo|zablokované/.test(r.error)) setTimeout(back.onclick, 1500);
-          } else if (r.recovery && r.recovery.length) {
-            showRecovery(r);
-          } else if (opts.onReady) {
-            await opts.onReady(r);
-          }
-        } catch (e) {
-          say(err, 'err', friendly('2fa', e));
-        }
-        go.disabled = false;
-      };
-      go.onclick = submit;
-      code.onkeydown = (ev) => { if (ev.key === 'Enter') submit(); };
-      setTimeout(() => code.focus(), 0);
-    }
-
-    /* Záložní kódy po zapnutí ověřování — ukážou se jen jednou. */
-    function showRecovery(r) {
-      second.textContent = '';
-      second.appendChild(el('div', 'srv-label', 'Záložní kódy'));
-      second.appendChild(el('div', 'srv-note',
-        'Když ztratíš telefon, přihlásíš se jedním z nich — každý platí jednou. ' +
-        'Ulož si je (správce hesel, papír). Znovu se neukážou.'));
-      const list = el('div', 'srv-codes');
-      for (const c of r.recovery) list.appendChild(el('code', '', c));
-      second.appendChild(list);
-      const row = el('div', 'srv-row srv-actions');
-      const done = el('button', 'btn primary', 'Uloženo, pokračovat');
-      done.onclick = async () => {
-        done.disabled = true;
-        if (opts.onReady) await opts.onReady(r);
-      };
-      row.appendChild(done);
-      second.appendChild(row);
-    }
-
-    check.onclick = probe;
-    login.onclick = doLogin;
-    // Změněná adresa už není ta ověřená — heslo se nesmí poslat jinam.
-    addr.oninput = () => {
-      if (verified && hostOrUrl(verified) !== addr.value.trim()) {
-        verified = '';
-        creds.hidden = true;
-        say(verdict, '', '');
-      }
-    };
-    addr.onkeydown = (ev) => { if (ev.key === 'Enter') probe(); };
-    email.onkeydown = (ev) => { if (ev.key === 'Enter') pass.focus(); };
-    pass.onkeydown = (ev) => { if (ev.key === 'Enter') doLogin(); };
-
-    box.focusFirst = () => (addr.value ? check : addr).focus();
-    // Známá adresa (vypršelé přihlášení, návrat k serveru) se ověří sama,
-    // ať člověk rovnou píše heslo.
-    if (opts.server && opts.autoProbe !== false) setTimeout(probe, 0);
-    else setTimeout(() => addr.focus(), 0);
+    if (opts.hned && opts.server) {
+      form.hidden = true;
+      wait.hidden = false;
+      rucne.hidden = true;
+      start();
+    } else setTimeout(() => (addr.value ? login : addr).focus(), 0);
     return box;
+  }
+
+  /* Totéž v malém okně: vypršelé přihlášení, další server. Vrátí stav účtu, nebo null. */
+  let oknoRoot = null;
+  function okno(io, opts) {
+    opts = opts || {};
+    if (oknoRoot) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const root = el('div', 'onb srv-okno');
+      const box = el('div', 'onb-box');
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', 'Přihlášení');
+      const head = el('div', 'onb-head');
+      const x = el('button', 'set-x', '×');
+      x.type = 'button';
+      x.title = 'Zavřít (Esc)';
+      x.setAttribute('aria-label', 'Zavřít');
+      head.append(el('div', 'onb-title', opts.server ? 'Přihlášení' : 'Přidat server'), el('span', 'spacer'), x);
+      const telo = el('div', 'onb-body');
+      const zavri = (res) => {
+        document.removeEventListener('keydown', klavesa, true);
+        root.remove();
+        oknoRoot = null;
+        resolve(res || null);
+      };
+      const klavesa = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); zavri(); } };
+      x.onclick = () => zavri();
+      telo.appendChild(panel(io, {server: opts.server, hned: !!opts.server, onReady: zavri,
+                                  onCancel: opts.server ? () => zavri() : null}));
+      box.append(head, telo);
+      root.appendChild(box);
+      document.addEventListener('keydown', klavesa, true);
+      document.body.appendChild(root);
+      oknoRoot = root;
+    });
   }
 
   /* https://host → host; cokoli s cestou nebo portem nechat, jak je. */
@@ -465,6 +378,51 @@
       const u = new URL(url);
       return u.protocol === 'https:' && u.pathname === '/' ? u.host : url;
     } catch (_) { return url || ''; }
+  }
+
+  /* ── bez přihlášení jen přihlášení ────────────────────────────────────────── */
+  /* Celá obrazovka přes appku (hub/account.py, zamceno). `start` = stránka se už
+     načetla bez přihlášení, po něm se načte znovu a taby z minula se vrátí. Jinak
+     přihlášení skončilo za běhu: stránka pod tím zůstává, jak je — běžící práce jede
+     dál a rozepsaný text nezmizí — a po přihlášení se obrazovka jen sundá. */
+  let prihlRoot = null;
+  let podTim = [];
+  function prihlaseni(io, opts) {
+    opts = opts || {};
+    if (prihlRoot) return prihlRoot;
+    const cfg = (io.state && io.state.config) || {};
+    const root = el('div', 'onb srv-prihl');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Přihlášení');
+    root.innerHTML = `
+      <div class="srv-prihl-in">
+        <svg class="srv-prihl-znak" viewBox="17 25 1220 1220" aria-hidden="true"><use href="#i-aladin"/></svg>
+        <h1>Přihlas se do Aladina</h1>
+        <div class="srv-prihl-telo"></div>
+      </div>`;
+    root.dataset.start = opts.start ? '1' : '';
+    root.querySelector('.srv-prihl-telo').appendChild(panel(io, {server: cfg.gw_server, onReady: odemkni}));
+    // Pod přihlášením se nedá nikam dostat ani klávesnicí.
+    podTim = [...document.body.children].filter((n) => !n.inert && !/^(SCRIPT|STYLE|svg)$/.test(n.tagName));
+    for (const n of podTim) n.inert = true;
+    document.body.appendChild(root);
+    prihlRoot = root;
+    return root;
+  }
+
+  /* Přihlášeno tady, nebo v jiném okně téhle appky. */
+  function odemkni() {
+    if (!prihlRoot) return;
+    if (prihlRoot.dataset.start) {
+      global.HUB_LEAVING = true;             // není to odchod, jen nové načtení
+      location.reload();
+      return;
+    }
+    prihlRoot.remove();
+    prihlRoot = null;
+    for (const n of podTim) n.inert = false;
+    podTim = [];
   }
 
   /* ── při startu: na server se nedalo rovnou ──────────────────────────────── */
@@ -482,13 +440,13 @@
             <svg viewBox="0 0 24 24" width="34" height="34"><use href="#i-hub"/></svg>
           </span>
           <div>
-            <div class="onb-title">Prostor na serveru</div>
+            <div class="onb-title">Server</div>
             <div class="onb-sub"></div>
           </div>
         </div>
         <div class="onb-body"></div>
         <div class="onb-foot">
-          <button class="btn ghost srv-local">Pracovat na tomto počítači</button>
+          <button class="btn ghost srv-local">Pracovat na počítači</button>
           <span class="spacer"></span>
           <button class="btn primary srv-retry" hidden>Zkusit znovu</button>
         </div>
@@ -518,19 +476,23 @@
       body.appendChild(el('p', 'onb-lead', note ||
         'Spojení se serverem se nepodařilo navázat.'));
       body.appendChild(el('p', 'onb-note',
-        'Na počítači můžeš pracovat hned. Až bude server zpátky, přepneš se ' +
-        'v Nastavení → Účet.'));
+        'Na počítači můžeš pracovat hned. Až bude server zpátky, přejdeš na něj ' +
+        'dole u pole na psaní, kde se vybírá, kde chat běží.'));
       retry.hidden = false;
       retry.focus();
     }
 
     function login(status, note) {
+      // Bez přihlášení k žádnému serveru se nepracuje ani na počítači (hub/account.py, zamceno).
+      if (status.zamceno || cfg.zamceno) {
+        root.remove();
+        return prihlaseni(io, {start: true});
+      }
       body.textContent = '';
       retry.hidden = true;
       if (note) body.appendChild(el('div', 'srv-status warn', note));
       body.appendChild(panel(io, {
         server: status.server || cfg.gw_server,
-        email: (status.user && status.user.email) || cfg.gw_email,
         onReady: connect,
       }));
     }
@@ -562,7 +524,7 @@
     return root;
   }
 
-  global.HubServer = {takeVstoupit, captureLocal, localBack, backTo, go, panel, gate,
+  global.HubServer = {takeCil, nechCil, captureLocal, localBack, backTo, go, panel, okno, gate, prihlaseni, odemkni,
                       isAppWindow, hostOf, appAtLeast, oldAppNote, friendly};
 
 })(window);

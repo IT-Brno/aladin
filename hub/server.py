@@ -580,7 +580,10 @@ class Session:
         return True
 
     def probud(self):
-        """Pustí uspaný tab znovu (`claude --resume`) a doručí, co mezitím přišlo."""
+        """Pustí uspaný tab znovu (`claude --resume`) a doručí, co mezitím přišlo.
+        Bez přihlášení spí dál — co mezitím přišlo, zůstává (Hub.odemkni)."""
+        if account.zamceno():
+            return
         with self._buzeni:
             if not self.uspany:
                 return
@@ -757,6 +760,9 @@ class Hub:
     def open(self, kind, path, title, cols, rows, agent="", model="", resume="", fork=False,
              vault="", prompt="", ukol="", spici=False, chce_misto=None, navic=None, postava="",
              kontext=None):
+        # Jediné místo, kudy vzniká nový tab — z okna, widgetu, plánu i přes API.
+        if account.zamceno():
+            raise account.NutnePrihlaseni()
         # Tab s úkolem ze serveru (hub/pocitac.py): otevřený kvůli úkolu, nebo
         # pokračování jeho konverzace. Dostane hook, přes který žádosti
         # o souhlas jdou i na server; ručně otevřený tab nic z toho nemá.
@@ -786,6 +792,13 @@ class Hub:
         if navic and kind == "project" and (agent or core.default_agent()) == "claude":
             launch = dict(launch or {"args": [], "env": {}, "bypass": True})
             launch["args"] = list(launch.get("args") or []) + [str(x) for x in navic]
+        # Stopka nebo brzda (hub/stopka.py): úvodní zpráva by nový tah hned
+        # spustila (a hook by ji zahodil) — počká ve frontě.
+        drzet = ""
+        if prompt.strip() and kind == "project" and (agent or core.default_agent()) == "claude":
+            from . import stopka
+            if stopka.plati_pro(stopka.zablokovano(cerstve=True), agent, path):
+                drzet, prompt = prompt, ""
         script, cwd, env = self._command_for(kind, path, agent, model, resume, fork, vault, prompt,
                                              launch, postava, kontext=kontext)
         # Agent si model mohl doplnit sám (Ollama bez modelu nespustíš) —
@@ -802,7 +815,7 @@ class Hub:
             m = misto.zapis_tab(core.tab_tag(sid), misto.pro_otevreni(resume, chce_misto))
         # Uspaný start jen tam, kde je co probudit: Claude nad uloženou
         # konverzací, bez úvodní zprávy (ta by čekala, až ho někdo otevře).
-        spici = (resume if spici and resume and not prompt and not fork and not launch
+        spici = (resume if spici and resume and not prompt and not drzet and not fork and not launch
                  and (kind == "project" or kind.startswith("slash:"))
                  and (agent or core.default_agent()) == "claude" else "")
         session = Session(sid, title, kind, path, core.bash_argv(script), cwd,
@@ -828,6 +841,11 @@ class Hub:
         session.postava = postava
         # Kopie konverzace (fork): dokud nemá vlastní přepis, čtení ukazuje původní (core.transcript_for).
         session.fork_z = resume if fork and resume else ""
+        if drzet:
+            try:
+                fronta.pridej(fronta.chat_tabu(session), drzet, None)
+            except ValueError as exc:
+                core.log(f"fronta: {exc}", "warn")
         return session
 
     @staticmethod
@@ -875,8 +893,63 @@ class Hub:
                                              resume=chat, vault=s.vault)
         env = {**env, "HUB_TAB": core.tab_tag(s.id)}
         s.straz = "sdileni_hook.py" in script
+        stary = fronta.chat_tabu(s)
         s.relaunch(core.bash_argv(script), cwd, env)
+        fronta.prestehuj(stary, fronta.chat_tabu(s))     # nový chat bez zprávy dostal nové id
         core.log(f"tab {s.id}: probuzený" + (f" (pokračuje v {chat[:8]})" if chat else ""))
+
+    def obnov_pro_frontu(self):
+        """A message waits for a tab saved before the space slept or restarted,
+        and nobody may ever open the page: bring the tabs back here, the same way
+        the page would (hub.js, restoreAfterRestart). Returns how many."""
+        if account.zamceno():
+            return 0                             # taby i zprávy počkají na přihlášení (odemkni)
+        chaty = fronta.cekajici_chaty()
+        if not chaty or not restart.ulozeno(chaty):
+            return 0
+        tabs, _duvod = restart.take()
+        n = 0
+        for t in tabs:
+            kind, path, agent = t.get("kind") or "", t.get("path") or "", t.get("agent") or ""
+            resume = t.get("resume") or ""
+            if kind.startswith("slash:") and resume:
+                kind = "project"                 # pokračovat, ne pustit příkaz znovu
+            if not (kind in ("project", "shell") or kind.startswith("slash:")):
+                continue                         # nasazení a instalace samy od sebe ne
+            chat = "" if resume else t.get("chat") or ""
+            postava = ""
+            if chat:
+                from . import postavy
+                postava = postavy.pro_chat(chat) or ""
+            prompt = (t.get("prompt") or "") if resume else ""
+            try:
+                session = self.open(kind, path, t.get("title") or "", 120, 32, agent=agent,
+                                    model=t.get("model") or "", resume=resume,
+                                    vault=t.get("vault") or "", prompt=prompt,
+                                    spici=bool(resume) and not prompt, postava=postava)
+            except Exception as exc:
+                core.log_error("obnova tabu kvůli frontě", exc)
+                continue
+            fronta.prestehuj(chat, fronta.chat_tabu(session))
+            n += 1
+        return n
+
+    def zmena_prihlaseni(self, bylo):
+        """Přihlášení nebo odhlášení (`bylo` = account.zamceno() před akcí): všechna okna
+        i widget to hned ukážou. Běžících chatů se to nedotkne."""
+        ted = account.zamceno()
+        if ted == bylo:
+            return
+        core.log("přihlášení k serveru: " + ("chybí, nové chaty čekají" if ted else "v pořádku"))
+        if not ted:
+            try:
+                self.obnov_pro_frontu()
+            except Exception as exc:
+                core.log_error("obnova tabů po přihlášení", exc)
+            for s in list(self.sessions.values()):
+                if s.uspany and s._fronta:
+                    threading.Thread(target=s.probud, daemon=True).start()
+        self.broadcast({"t": "prihlaseni", "zamceno": ted})
 
     def prenacti_chaty(self, cekat=6 * 3600):
         """Nové přihlášení Clauda (hub/predplatne.py) i do už běžících chatů:
@@ -908,7 +981,15 @@ class Hub:
                             continue
                         chat = restart._resume_for(self, s)
                         if not chat:
-                            continue
+                            # Prázdný tab taky, jinak by první zpráva šla po
+                            # starém. Čerstvě otevřený ještě nemá přepis (a může
+                            # mít úvodní zadání) — ten počká.
+                            if s.kind != "project":
+                                continue
+                            if time.time() - s.started < 60:
+                                zbyva.append(s)
+                                continue
+                        stary = fronta.chat_tabu(s)
                         meta = pocitac.ukol_for_tab("", chat)
                         launch = pocitac.tab_launch(meta) if meta else None
                         script, cwd, env = self._command_for("project", s.path, s.agent, s.model,
@@ -917,9 +998,11 @@ class Hub:
                         env = {**env, "HUB_TAB": core.tab_tag(s.id)}
                         s.straz = "sdileni_hook.py" in script
                         s.relaunch(core.bash_argv(script), cwd, env)
+                        fronta.prestehuj(stary, fronta.chat_tabu(s))    # prázdný chat dostal nové id
                         if launch:
                             pocitac.bind_tab(launch, s, meta)
-                        core.log(f"tab {s.id}: Claude s novým přihlášením (pokračuje v {chat[:8]})")
+                        core.log(f"tab {s.id}: Claude s novým přihlášením"
+                                 + (f" (pokračuje v {chat[:8]})" if chat else ""))
                     except Exception as exc:
                         core.log_error("přenačtení chatu s novým přihlášením", exc)
                 cekaji = zbyva
@@ -1303,7 +1386,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api(self, name, query, payload=None):
         try:
-            return self._api_inner(name, query, payload)
+            if name != "account" or core.on_gateway():
+                return self._api_inner(name, query, payload)
+            bylo = account.zamceno()
+            try:
+                return self._api_inner(name, query, payload)
+            finally:
+                HUB.zmena_prihlaseni(bylo)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             raise                                   # klient odešel — řeší handle_error, není to chyba akce
         except Exception as exc:
@@ -1871,11 +1960,17 @@ class Handler(BaseHTTPRequestHandler):
                     # Stopka od správce (hub/stopka.py): zpráva Claudovi neodejde,
                     # okno řekne proč a do kdy (a nepošle ji jinou cestou).
                     from . import stopka
-                    st = stopka.zablokovano()
-                    if st:
+                    st = stopka.zablokovano(cerstve=True)
+                    s = fronta._session(chat) if st else None
+                    if st and s and not fronta._drzi(st, s):
+                        st = None
+                    if st and not st.get("brzda"):
                         return self._json({"ok": False, "stopka": st, "error": st["text"]})
                     try:
-                        return self._json({"ok": True, "zprava": fronta.pridej(chat, payload.get("text"), payload.get("id"))})
+                        out = {"ok": True, "zprava": fronta.pridej(chat, payload.get("text"), payload.get("id"))}
+                        if st:                  # brzda: zpráva zůstane ve frontě a odejde sama
+                            out["brzda"] = st
+                        return self._json(out)
                     except ValueError as exc:
                         return self._json({"error": str(exc)}, 400)
                 return self._json({"zpravy": fronta.seznam(chat), "pauza": fronta.pauza(chat)})
@@ -2070,6 +2165,7 @@ class Handler(BaseHTTPRequestHandler):
                            "dev_mode": bool(core.CONFIG.get("dev_mode")),
                            # Co je v panelu vlevo (hub.js, syncPanelNav).
                            "panel": core.CONFIG.get("panel") or {},
+                           "agenti_sekce": bool(core.CONFIG.get("agenti_sekce")),
                            # Agent pro nový chat: "" = zeptat se (když jich je víc), jinak vždy tenhle (hub.js, newChatHere).
                            "novy_chat_agent": core.CONFIG.get("novy_chat_agent") or "",
                            "muj_jmeno": core.CONFIG.get("muj_jmeno") or "",
@@ -2100,6 +2196,8 @@ class Handler(BaseHTTPRequestHandler):
                            "gw_server": core.CONFIG.get("gw_server") or "",
                            "gw_email": (core.CONFIG.get("gw_user") or {}).get("email", ""),
                            "gw_logged_in": bool(core.CONFIG.get("gw_token")),
+                           # Bez přihlášení jen přihlašovací obrazovka (account.zamceno, server.js).
+                           "zamceno": account.zamceno(),
                            # Servery, kde má appka účet (bez tokenů) — rychlé přepnutí v hlavičce.
                            "gw_servers": account.servers(),
                            "gw_space": int(core.CONFIG.get("gw_space") or 0),
@@ -2295,7 +2393,7 @@ class Handler(BaseHTTPRequestHandler):
                     target = (f"obsidian://open?vault="
                               f"{urllib.parse.quote(os.path.basename(core._vault_root()))}"
                               f"&file={urllib.parse.quote(rel[:-3] if rel.endswith('.md') else rel)}")
-            return self._json({"ok": core.open_path(target)})
+            return self._json({"ok": core.open_path(target, overit=bool(payload.get("overit")))})
         if name == "image":
             raw = os.path.abspath(os.path.expanduser(
                 query.get("path", [""])[0]))
@@ -2354,24 +2452,12 @@ class Handler(BaseHTTPRequestHandler):
             # do prostoru na serveru.
             payload = payload or {}
             action = payload.get("action", "status")
-            if action == "probe":
-                return self._json(account.probe(payload.get("server", "")))
-            if action == "login":
-                res = account.login(payload.get("server", ""), payload.get("email", ""),
-                                    payload.get("password", ""))
-                pocitac.wake()          # most k nově přihlášenému serveru hned
-                return self._json(res)
             if action == "browser-start":
                 return self._json(account.browser_start(payload.get("server", "")))
             if action == "browser-poll":
                 res = account.browser_poll(payload.get("server", ""), payload.get("n", ""))
                 if res.get("stav") == "hotovo":
-                    pocitac.wake()
-                return self._json(res)
-            if action == "2fa":
-                res = account.second_factor(payload.get("server", ""), payload.get("ticket", ""),
-                                            payload.get("code", ""))
-                pocitac.wake()
+                    pocitac.wake()      # most k nově přihlášenému serveru hned
                 return self._json(res)
             if action == "logout":
                 res = account.logout()
@@ -2423,8 +2509,8 @@ class Handler(BaseHTTPRequestHandler):
                 core.save_config({"server_mode": False})
                 HUB.na_serveru = False
                 return self._json({"ok": True})
-            return self._json(account.status(
-                timeout=5 if payload.get("quick") else account.TIMEOUT))
+            stav = account.status(timeout=5 if payload.get("quick") else account.TIMEOUT)
+            return self._json({**stav, "zamceno": account.zamceno()})
         if name == "restart":
             # Restart po aktualizaci: uloží otevřené taby, pustí novou instanci
             # a tuhle ukončí. Obnovu pak udělá stránka v novém okně (/api/restore).
@@ -2485,7 +2571,7 @@ class Handler(BaseHTTPRequestHandler):
             if not core.on_gateway():
                 return self._json({"error": "Jen v prostoru na serveru."}, 400)
             from . import uspavani
-            return self._json({"pracuje": uspavani.pracujicich(HUB)})
+            return self._json({"pracuje": uspavani.pracujicich(HUB) + fronta.ceka_na_doruceni()})
         if name == "prostor-snapshot":
             # Prostor na serveru se přepíná na novou verzi (restartuje ho brána,
             # /gw/restart). Před tím se uloží taby — nová instance je otevře
@@ -2494,6 +2580,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Jen v prostoru na serveru."}, 400)
             reason = "uspani" if (payload or {}).get("duvod") == "uspani" else "restart"
             return self._json({"tabs": restart.snapshot(HUB, reason)})
+        if name == "tabule-brana":
+            # Appka na počítači: sdílené tabule drží server, ne tenhle stroj.
+            if guest or core.on_gateway():
+                return self._json({"error": "Nepovoleno."}, 403)
+            res = account.tabule_brana((payload or {}).get("dotaz"), (payload or {}).get("telo"))
+            return self._json(res, 400 if res.get("error") else 200)
         if name.startswith("tabule"):
             # Tabule u chatu (hub/tabule.py): uložená kresba, PNG + popis pro
             # Clauda, snímky prohlížeče a obrázky z výsledků nástrojů. Hostům ne.
@@ -2532,6 +2624,8 @@ class Handler(BaseHTTPRequestHandler):
         if name == "restore":
             # Co bylo otevřené před restartem, zavřením appky nebo uspáním
             # prostoru. Čte se jednou, pak je soubor pryč.
+            if account.zamceno():
+                return self._json({"tabs": [], "duvod": ""})     # počkají na přihlášení
             tabs, reason = restart.take()
             return self._json({"tabs": tabs, "duvod": reason})
         if name == "clockify":
@@ -2734,7 +2828,7 @@ class Handler(BaseHTTPRequestHandler):
                        "theme", "prohlizec_okno", "na_pozadi", "bez_spanku", "tray", "maskot", "widget", "povely",
                        "baterie_hlidat", "baterie_varovat", "baterie_zastavit",
                        "auto_update", "verxee_debug_klic", "panel", "novy_chat_agent", "muj_jmeno",
-                       "uspat_taby_min", "mcp_lina", "usporny", "uvitani_hotovo")
+                       "uspat_taby_min", "mcp_lina", "usporny", "uvitani_hotovo", "agenti_sekce")
             updates = {k: v for k, v in payload.items() if k in allowed}
             if "usporny" in updates and updates["usporny"] not in ("", "on", "off"):
                 return self._json({"error": "Neplatný úsporný režim."}, 400)
@@ -2768,6 +2862,8 @@ class Handler(BaseHTTPRequestHandler):
             if "muj_jmeno" in updates:
                 # Jméno na tomhle počítači (patka panelu vlevo). Prázdné = jméno ze systému.
                 updates["muj_jmeno"] = " ".join(str(updates["muj_jmeno"] or "").split())[:60]
+            if "agenti_sekce" in updates:
+                updates["agenti_sekce"] = bool(updates["agenti_sekce"])
             if "theme" in updates and updates["theme"] not in ("", "dark", "light"):
                 return self._json({"error": "Neznámé téma."}, 400)
             if not updates:
@@ -2852,7 +2948,15 @@ class Handler(BaseHTTPRequestHandler):
                 core.start_job("stats", lambda: stats.collect(
                     progress=lambda m: core.job_step("stats", m)))
                 return self._json({"running": True, "step": "počítám…"})
-            return self._json({"running": False, **(cached.get("result") or {})})
+            out = {"running": False, **(cached.get("result") or {})}
+            if not core.on_gateway():
+                # Tvoje spotřeba na serveru za 7 dní, jak ji brána poslala (hub/spotreba_pc.py).
+                from . import spotreba_pc
+                srv = (spotreba_pc.STAV["radek"] or {}).get("server")
+                if srv:
+                    out["na_serveru"] = {"host": account._host(account._base()), "tyden": srv.get("tyden") or 0,
+                                         "tokenu": srv.get("tokenu") or 0}
+            return self._json(out)
         if name == "zaloha":
             # Záloha a přenos nastavení (zaloha.py): přehled, export do složky Stažené, import ze zipu.
             akce = str((payload or {}).get("akce") or "prehled")
@@ -3343,6 +3447,15 @@ class Handler(BaseHTTPRequestHandler):
                 # Firemní chat (prenosny): pokyny bez cest k osobní paměti a podkladům.
                 return self._json({"text": postavy.zminka(aid, str(payload.get("text") or "")[:20000],
                                                           prenosny=bool(payload.get("prenosny")))})
+            if akce == "vlakno":
+                from . import vlakno
+                if payload.get("zapsat"):
+                    vlakno.write_md(aid)
+                limit = payload.get("limit")
+                return self._json(vlakno.thread(aid, limit if isinstance(limit, int) else 100, HUB))
+            if akce == "vlakno-stav":
+                from . import vlakno
+                return self._json(vlakno.status(HUB))
             if akce == "pamet":
                 return self._json({"text": postavy.pamet(aid)})
             if akce == "pamet-uloz":
@@ -3562,6 +3675,9 @@ class Handler(BaseHTTPRequestHandler):
                 conn.ohlaseno = True
                 HUB.broadcast({"t": "host-vstup", "name": guest.get("name") or guest.get("email"),
                                "role": guest.get("label") or guest.get("role")}, skip=conn)
+        elif kind == "open" and account.zamceno():
+            conn.send_json({"t": "error", "ref": msg.get("ref"), "kod": "prihlaseni",
+                            "d": str(account.NutnePrihlaseni())})
         elif kind == "open":
             # Konverzace už běží v jiném tabu (obnova po restartu, druhé okno,
             # dvojí klepnutí): druhý Claude nad týmž přepisem by dělal totéž
@@ -3852,6 +3968,13 @@ def start():
                      daemon=True).start()
     # Co se stáhne ve vestavěném prohlížeči, jde do ~/Stažené a okna to nabídnou.
     stazene.spust(HUB.broadcast)
+    if account.zamceno():
+        restart.pocka_na_prihlaseni()
+        core.log("bez přihlášení k serveru: okno ukáže přihlášení, chaty počkají")
+    try:
+        HUB.obnov_pro_frontu()      # dřív, než se připojí okno
+    except Exception as exc:
+        core.log_error("obnova tabů kvůli frontě", exc)
     fronta.spust()
     # Nepoužívaný prohlížeč zavřít — sám se spustí, až ho někdo bude chtít.
     if prohlizec.povoleno(bool(core.CONFIG.get("server_mode"))):

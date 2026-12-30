@@ -51,3 +51,9 @@ header button { -webkit-app-region: no-drag; }
 .chat-cas { flex: none; color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .chat-nahled { flex: 1; min-width: 0; color: var(--dim); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-nahled.stav { color: var(--druh); font-weight: 600; }
+
+/* Bez přihlášení k serveru jen tohle (widget.js, zamkni). */
+#prihlas { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
+#prihlas p { margin: 0; color: var(--fg-bright); }
+#prihlas button { padding: 8px 16px; border-radius: 999px; background: var(--kontrast); color: var(--kontrast-na); font-weight: 600; }
+#prihlas[hidden], #pole[hidden], #chaty[hidden] { display: none; }

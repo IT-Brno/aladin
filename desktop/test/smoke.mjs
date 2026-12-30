@@ -31,7 +31,9 @@ const tmp = (j) => fs.mkdtempSync(path.join(os.tmpdir(), j));
 // stahovala a instalovala novou verzi do dočasné složky).
 const tmpClaude = () => {
   const d = tmp('hub-desktop-');
-  fs.writeFileSync(path.join(d, 'hub-config.json'), JSON.stringify({ auto_update: false }));
+  fs.writeFileSync(path.join(d, 'hub-config.json'), JSON.stringify({
+    auto_update: false, gw_server: 'http://127.0.0.1:9', gw_token: 'zkouska',      // přihlášený k serveru, který neodpovídá
+  }));
   return d;
 };
 const vysledky = [];

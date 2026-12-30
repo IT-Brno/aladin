@@ -1332,6 +1332,9 @@ def op_session_send(args):
     if len(text) > 20000:
         raise TaskError("Zpráva je moc dlouhá.")
     body = "[ze serveru] " + text
+    from . import fronta
+    if fronta.podrz(fronta.chat_tabu(session), body):
+        return {"sent": True, "queued": True, "tab": session.id}
     data = ("\x1b[200~" + body + "\x1b[201~") if "\n" in body else body
     session.write(data.encode("utf-8"))      # uspaný tab se tím probudí
     threading.Timer(0.25, lambda: None if session.exited else session.write(b"\r")).start()

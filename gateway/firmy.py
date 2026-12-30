@@ -189,8 +189,8 @@ def _accounts():
 
 def role(user, slug, data=None):
     """kapitan / clen / host, nebo '' (není členem)."""
-    if not user:
-        return ""
+    if not user or shared.verejny(user):
+        return ""                 # externí účet do firem týmu nepatří
     data = data or _load()
     entry = data["firmy"].get(slug) or {}
     mine = (entry.get("lide") or {}).get(str(int(user["id"])))
@@ -262,7 +262,7 @@ def firmy_for(user, data=None):
 
 
 def muze_zakladat(user, data=None):
-    if not user:
+    if not user or shared.verejny(user):
         return False
     if user.get("role") == "admin":
         return True

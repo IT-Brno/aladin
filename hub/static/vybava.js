@@ -30,7 +30,12 @@
     const lista = el('div', 'vyb-lista');
     const znovu = el('button', 'btn ghost', 'Zkontrolovat znovu');
     znovu.type = 'button';
-    lista.appendChild(znovu);
+    // Všechno, co chybí, jedním klikem: položky se instalují samy jedna po druhé.
+    const vsechno = el('button', 'btn primary', 'Nainstalovat vše');
+    vsechno.type = 'button';
+    vsechno.hidden = true;
+    let vse = false;
+    lista.append(vsechno, znovu);
     box.append(seznam, lista);
     let data = null;
     let timer = null;
@@ -54,11 +59,11 @@
       kresli();
       if (opts.onChange) opts.onChange(data);
       if (data.job && data.job.running) timer = setTimeout(() => nacti(true), POLL);
-      else if (opts.auto) {
-        // V průvodci se chybějící věci doinstalují samy, jedna po druhé;
+      else if (opts.auto || vse) {
+        // V průvodci (a po „Nainstalovat vše“) se chybějící věci doinstalují samy, jedna po druhé;
         // co se jednou nepovedlo, se znovu nezkouší (ruční návod se ukáže).
         const dalsi = viditelne().find((p) => !p.ok && p.auto && !p.ceka_na.length && !zkouseno.has(p.id));
-        if (dalsi) { zkouseno.add(dalsi.id); instaluj(dalsi); }
+        if (dalsi) { zkouseno.add(dalsi.id); instaluj(dalsi); } else if (vse) { vse = false; kresli(); }
       }
     }
 
@@ -76,6 +81,10 @@
     function kresli() {
       seznam.textContent = '';
       const job = data.job || {};
+      const chybi = viditelne().filter((p) => !p.ok && p.auto);
+      vsechno.hidden = opts.auto || (!vse && chybi.length < 2);
+      vsechno.disabled = vse || !!job.running;
+      vsechno.textContent = vse ? 'Instaluju vše…' : 'Nainstalovat vše';
       for (const p of viditelne()) {
         const bezi = job.running && job.id === p.id;
         const row = el('div', 'vyb-polozka ' + (p.ok ? 'ok' : (p.povinne ? 'chybi' : 'volitelne')));
@@ -192,6 +201,7 @@
     }
 
     znovu.onclick = () => nacti(false);
+    vsechno.onclick = () => { vse = true; zkouseno.clear(); kresli(); nacti(true); };
     seznam.appendChild(el('div', 'set-dim', 'Zjišťuju, co na počítači je…'));
     nacti(true);
     box.obnov = () => nacti(true);
@@ -207,9 +217,9 @@
   /* Sekce do Nastavení. */
   function sekce(io) {
     const box = el('div', 'set-sec');
-    box.appendChild(el('div', 'set-title', 'Co Aladin na tomhle počítači potřebuje'));
+    box.appendChild(el('div', 'set-title', 'Co Aladin v počítači potřebuje'));
     box.appendChild(el('div', 'set-note',
-      'Když něco chybí, klikni na Nainstalovat. Když to samo nejde, klikni na Ručně — ' +
+      'Když něco chybí, klikni na Nainstalovat vše. Když to samo nejde, klikni na Ručně — ' +
       'dostaneš příkaz ke zkopírování a návod, kam ho vložit.'));
     const dev = !!(io.state && io.state.config && io.state.config.dev_mode);
     box.appendChild(panel(io, {dev}));

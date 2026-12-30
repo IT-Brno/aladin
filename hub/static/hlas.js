@@ -2,7 +2,7 @@
  *
  * Všechno přes ElevenLabs (hub/eleven.py) vlastním klíčem člověka:
  * přepis řeči (Scribe) a hlas (Text to Speech, proudem). Kdo ElevenLabs
- * napojený nemá (Nastavení → Hlas), mikrofon, Hovor ani 🔊 nevidí.
+ * napojený nemá, Hovor ani 🔊 nevidí a mikrofon ho vede do Nastavení → Hlas.
  *
  * Hovor: klik na vlnku → mluvíš, po chvilce ticha se řeč přepíše a sama
  * odešle Claudovi, jeho odpověď se přečte nahlas a mikrofon se zase zapne.
@@ -57,10 +57,20 @@
     return ready().then((ok) => {
       const lze = !!(stav && stav.cteni);
       document.querySelectorAll('.hlas-cti').forEach((b) => nastavHlas(b, !lze));
-      document.querySelectorAll('[data-hlas="mic"]').forEach((b) => { b.hidden = !ok || !umiMikrofon(); });
+      document.querySelectorAll('[data-hlas="mic"]').forEach((b) => micStav(b, ok));
       document.querySelectorAll('[data-hlas="hovor"]').forEach((b) => { b.hidden = !ok || !lze || !umiMikrofon(); });
       return ok;
     });
+  }
+
+  /* Bez napojeného hlasu mikrofon nezmizí, jen vede do nastavení: kdo ho v poli neviděl,
+     nevěděl, že diktovat vůbec jde. Schovat se dá v Nastavení → Chat. */
+  function micStav(b, ok) {
+    const nabidnout = !ok && b.dataset.zapnout === '1' && !!global.HubSettings &&
+      !(((global.hubIO && global.hubIO()) || {}).state || {}).guest;
+    b.classList.toggle('nezapnuty', nabidnout);
+    b.title = nabidnout ? 'Zapnout diktování a hovor' : b.dataset.popis;
+    b.hidden = !umiMikrofon() || !(ok || nabidnout);
   }
 
   const umiMikrofon = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -241,9 +251,11 @@
     if (!btn || !input) return;
     btn.hidden = true;
     btn.dataset.hlas = 'mic';
+    btn.dataset.popis = btn.title;
+    if (opts.zapnout !== false) btn.dataset.zapnout = '1';
     if (!umiMikrofon()) return;
-    // Jen s napojeným ElevenLabs (přepisuje ho Scribe).
-    ready().then((ok) => { btn.hidden = !ok; });
+    // Diktuje se jen s napojeným ElevenLabs (přepisuje ho Scribe).
+    ready().then((ok) => micStav(btn, ok));
     let rec = null, timer = null, start = 0, busy = false;
     const puvodni = input.placeholder;
 
@@ -295,6 +307,7 @@
     btn.addEventListener('click', async (ev) => {
       ev.preventDefault();
       if (busy) return;
+      if (btn.classList.contains('nezapnuty')) return void global.HubSettings.open({...global.hubIO(), tab: 'hlas'});
       if (rec) return hotovo();
       const ctx = kontext();                  // hned v kliknutí, ne až po await
       try {

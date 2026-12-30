@@ -79,7 +79,7 @@ VSEM_HOST = 0
 DENY_ALL_GUESTS = {"prostor-snapshot", "prostor-pracuje", "restore", "mcp-tool", "predplatne-host", "web-host"}
 
 # Správa předplatného: akce na /gw/pristup/predplatne (POST). Nic jiného.
-PREDPLATNE_AKCE = {"prihlasit", "kod", "zrusit", "odpojit",
+PREDPLATNE_AKCE = {"prihlasit", "kod", "zrusit",
                    # přehled všech předplatných vlastníka: přepnout, název a e-mail, odebrat
                    "aktivovat", "upravit", "odebrat"}
 
@@ -477,6 +477,12 @@ def overview(accounts, user, here=None):
     return out
 
 
+def _ne_hlavni(accounts, user, owner_id):
+    """Prostor hlavního administrátora nemění nikdo jiný."""
+    if accounts.is_owner({"id": owner_id}) and owner_id != user["id"]:
+        raise PermissionError("Účet hlavního administrátora mění jen on sám.")
+
+
 def _owner_for(user, form):
     """Čí přístup se ruší: vlastní, nebo (jen admin) cizí."""
     if form.get("vlastnik") not in (None, "") and _int(form.get("vlastnik")) != user["id"]:
@@ -506,6 +512,12 @@ def act(accounts, user, form):
             # Správce v Statistiky → Tým pouští lidi i do cizích prostorů.
             if user.get("role") != "admin":
                 raise PermissionError("Do cizího prostoru přístup přidává jen admin.")
+            # Práce v cizím prostoru znamená i dosah na jeho předplatné a token.
+            if role != BLOCK and not accounts.is_owner(user):
+                if role != "predplatne" or not accounts.manages_subscriptions(user):
+                    raise PermissionError("Do cizího prostoru pouští jen hlavní administrátor; "
+                                          "administrátor jen jako Správu předplatného.")
+            _ne_hlavni(accounts, user, _int(form.get("vlastnik")))
             owner = accounts.by_id(_int(form.get("vlastnik")))
             if not owner or owner.get("disabled"):
                 raise ValueError("Takový prostor tu není.")
@@ -538,6 +550,7 @@ def act(accounts, user, form):
         return {"ok": True}
     if akce == "odebrat":
         owner_id = _owner_for(user, form)
+        _ne_hlavni(accounts, user, owner_id)
         guest_id = _int(form.get("host"))
         old = accounts.access_row(owner_id, guest_id)
         if old is None or not accounts.access_remove(owner_id, guest_id):
@@ -557,6 +570,7 @@ def act(accounts, user, form):
         return {"ok": True}
     if akce == "vsem-zrusit":
         owner_id = _owner_for(user, form)
+        _ne_hlavni(accounts, user, owner_id)
         old = accounts.access_all_remove(owner_id)
         if not old:
             raise ValueError("Přístup pro všechny tu není.")

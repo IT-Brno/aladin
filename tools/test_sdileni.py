@@ -32,7 +32,8 @@ for d in ("gateway", "claude", "projekt", "Trezor", "Druhy"):
 
 from gateway import relace, server, shared, workspace, zrcadlo  # noqa: E402
 from gateway.accounts import Accounts  # noqa: E402
-from hub import cteni, kontext_soubory, mcp_tools, sdileni  # noqa: E402
+from gateway import mcp  # noqa: E402
+from hub import cteni, fronta as fronta_zprav, kontext_soubory, mcp_tools, sdileni  # noqa: E402
 
 CHAT = "11111111-2222-4333-8444-555555555555"
 P, T, D = (os.path.join(TMP, x) for x in ("projekt", "Trezor", "Druhy"))
@@ -232,6 +233,35 @@ class Doruceni(unittest.TestCase):
             with self.assertRaises(mcp_tools.ToolError):
                 mcp_tools.sdilet_poslat_omezene({"chat": CHAT, "text": "x", "kdo": HOST})
             s.write.assert_not_called()
+
+
+class SpiciChat(unittest.TestCase):
+    def test_souhrn_po_zhusteni_neni_prace(self):
+        """Zhuštění v nečinnosti nesmí zdržet frontu zpráv ani hlásit „Claude pracuje“."""
+        p = prepis(clovek("ahoj"), {"type": "user", "isCompactSummary": True, "message": {"content": "Souhrn."}})
+        os.utime(p, (time.time() - 60,) * 2)
+        self.assertFalse(fronta_zprav._pracuje(p))
+        self.assertFalse(mcp_tools._pracuje(p))
+
+    def test_prave_otevreny_chat_jde_pres_frontu(self):
+        s = mock.Mock(exited=False, chat_id=CHAT, path=P, uspany=False, started=time.time(), _pripraven_at=0.0)
+        s.id = 3
+        with mock.patch.object(mcp_tools, "_relace_session", return_value=s), mock.patch.object(fronta_zprav, "pridej") as pridej:
+            self.assertTrue(mcp_tools.sdilet_poslat({"chat": CHAT, "text": "ahoj", "kdo": "Petr"})["ve_fronte"])
+        pridej.assert_called_once_with(CHAT, "[Petr] ahoj", "")
+        s.write.assert_not_called()
+
+    def test_zavreny_chat_se_pred_zapisem_otevre(self):
+        volani = []
+
+        def hub(_h, _u, nastroj, _args, timeout=0):
+            volani.append(nastroj)
+            if volani == ["sdilet_poslat"]:
+                raise mcp.ToolError("Majitel má chat zavřený — zpráva by nikam nedošla.")
+            return {"odeslano": True}
+        with mock.patch.object(mcp, "_hub_call", hub), mock.patch("time.sleep"):
+            server.Handler._volat_sdileny(None, {}, {"chat": CHAT}, "sdilet_poslat", {})
+        self.assertEqual(volani, ["sdilet_poslat", "sdilet_otevrit", "sdilet_poslat"])
 
 
 class Skryte(unittest.TestCase):
