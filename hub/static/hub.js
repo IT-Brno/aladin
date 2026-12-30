@@ -1806,7 +1806,7 @@ function ukazVypadek(st) {
   x.textContent = '×';
   x.onclick = () => { vypadekSkryty = true; bar.remove(); };
   bar.append(txt, x);
-  document.body.prepend(bar);
+  $('appmenu').after(bar);                      // pod nabídku okna, ta je vždycky úplně nahoře
 }
 
 /* Přihlášení k serveru skončilo, nebo je zpátky (hub/account.py, zamceno). */
