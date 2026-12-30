@@ -130,5 +130,22 @@ class Prihlaseni(unittest.TestCase):
             self.assertNotIn("browser-start", zdroj, jmeno)
 
 
+class NedostupnyServer(unittest.TestCase):
+    def test_filtr_chatu_se_nenacita_dokola(self):
+        """Server neodpovídá: seznam prostorů se zkusí jednou, ne hned znovu po každém neúspěchu."""
+        import subprocess
+        js = """
+let n = 0; const uzel = () => ({style: {}, classList: {toggle() {}}, querySelector: uzel});
+const $ = uzel, onServer = () => false, chatsFiltr = () => '', chatsFiltrVolby = () => [{f: '', label: 'Vše'}];
+const STATE = {config: {}};
+let filtrProstoryUplne = false, filtrProstoryNacitam = false, filtrProstoryPristi = 0;
+async function nactiFiltrProstory() { n++; if (n > 50) { console.log(n); process.exit(1); } }
+""" + funkce(HUB, "renderChatsFiltr") + "\n}" + """
+renderChatsFiltr(); setTimeout(() => { console.log(n); }, 100);
+"""
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.stdout.strip(), r.stderr), ("1", ""))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

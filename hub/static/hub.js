@@ -1960,6 +1960,7 @@ for (const el of [document.documentElement, document.body]) {
 let FILTR_PROSTORY = null;          // [{server, spaces}] z account/spaces, načtené jednou na pozadí
 let filtrProstoryNacitam = false;
 let filtrProstoryUplne = false;     // false = některý server neodpověděl, příště se zkusí znovu
+let filtrProstoryPristi = 0;        // dřív ne: bez pauzy se při nedostupném serveru načítalo pořád dokola
 function chatsFiltr() {
   const v = lsGet('hub.chats-filtr') || '';
   if (['moje', 'sdilene', 'prohlizec', 'volani', 'osobni'].includes(v)) return v;
@@ -2017,8 +2018,9 @@ async function nactiFiltrProstory() {
 function renderChatsFiltr() {
   const btn = $('chats-filtr-btn');
   if (!btn) return;
-  if (!onServer() && !filtrProstoryUplne && !filtrProstoryNacitam && STATE && STATE.config) {
+  if (!onServer() && !filtrProstoryUplne && !filtrProstoryNacitam && Date.now() >= filtrProstoryPristi && STATE && STATE.config) {
     filtrProstoryNacitam = true;
+    filtrProstoryPristi = Date.now() + 60000;
     nactiFiltrProstory().catch(() => {}).finally(() => { filtrProstoryNacitam = false; renderChatsFiltr(); });
   }
   const f = chatsFiltr();
