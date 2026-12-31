@@ -545,6 +545,10 @@ TOOLS = {
     "sdilet_poslat": sdilet_poslat,
     "sdilet_poslat_omezene": sdilet_poslat_omezene,
     "sdilet_priloha": sdilet_priloha,
+    "tym_cteni": lambda a: _tym("cteni", a),
+    "tym_poslat": lambda a: _tym("posli", a),
+    "tym_rozhodnout": lambda a: _tym("rozhodni", a),
+    "tym_lide": lambda a: _tym("lide", a),
     "sdilet_otevrit": sdilet_otevrit,
     "prenos_prijmout": prenos_prijmout,
     "stranka_poslat": lambda a: _rozsireni("poslat", a),
@@ -553,6 +557,26 @@ TOOLS = {
     "stranka_nastaveni": lambda a: _rozsireni("nastaveni", a),
     "stranka_zaznam": lambda a: _rozsireni("zaznam", a),
 }
+
+
+def _tym(co, args):
+    """Team conversation for the people the gateway let in (gateway/tymy.py)."""
+    from . import server, tymy
+    tid = str(args.get("tym") or "")
+    try:
+        if co == "cteni":
+            return tymy.cteni(tid, clen=args.get("clen") is not False, od=float(args.get("od") or 0),
+                              behy=args.get("behy") is True, hub=server.HUB)
+        if co == "lide":
+            return tymy.nastav_lidi(tid, args.get("lide"), args.get("cista") is True)
+        kdo = args.get("kdo") if isinstance(args.get("kdo"), dict) else None
+        if co == "posli":
+            return tymy.posli(tid, args.get("text"), args.get("komu"), kdo, args.get("omezeni"), server.HUB)
+        r = args.get("rozhodnuti")
+        return tymy.rozhodni_v_tymu(tid, r if isinstance(r, list) else [], kdo, args.get("omezeni"), server.HUB,
+                                    args.get("behy") is True)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
 
 
 def _rozsireni(fn, args):

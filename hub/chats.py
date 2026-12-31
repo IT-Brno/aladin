@@ -39,7 +39,8 @@ _NOISE = re.compile(r"<(system-reminder|local-command-stdout|local-command-stder
 # Blok s pokyny agenta přivolaného zmínkou @Jméno (hub/postavy.py, ZMINKA_HLAVA):
 # člověk napsal jen text nad ním. Zbytek do názvu ani náhledu nepatří.
 _VLOZENO = re.compile(r"</?pasted_content\b[^>]*>")
-_ZMINKA = re.compile(r"\s*\[Přivolaný agent „[^“\n]{1,80}“ — jen pro tuhle zprávu\].*", re.S)
+_ZMINKA = re.compile(r"\s*\[(?:Přivolaný agent „[^“\n]{1,80}“ — jen pro tuhle zprávu|"
+                     r"Zpráva týmu „[^“\n]{1,80}“ · [a-f0-9]{10})\].*", re.S)
 
 
 def _root():

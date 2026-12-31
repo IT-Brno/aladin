@@ -182,6 +182,26 @@ class ServerList(Base):
         self.act(self.adm, akce="server-odebrat", id_predplatneho=self.sid("A"))
         self.assertEqual([it["label"] for it in workspace.server_predplatne()[0]], ["Firma"])
 
+    def test_api_key_entered_in_settings(self):
+        with mock.patch.object(admin, "_check_key", return_value=""):
+            out = self.act(self.adm, akce="server-klic-ulozit", klic=KEY)
+            self.assertEqual((out["klic_api"], out["aktivni"]), (True, workspace.API))
+            self.assertNotIn("sk-ant", json.dumps(out))
+            self.assertEqual(os.stat(config.API_KEY_FILE).st_mode & 0o777, 0o600)
+            # A subscription added by sign-in does not take over by itself.
+            self.server_add("a")
+            self.assertEqual(workspace.server_predplatne()[1], workspace.API)
+            for bad in ("", "heslo", TOK["a"], KEY + " x"):
+                with self.assertRaises(ValueError):
+                    self.act(self.adm, akce="server-klic-ulozit", klic=bad)
+        self.assertEqual(workspace.api_key(), KEY)
+        with mock.patch.object(admin, "_check_key", return_value="Odmítnuto."):
+            with self.assertRaises(ValueError):
+                self.act(self.adm, akce="server-klic-ulozit", klic=KEY + "z")
+        self.assertEqual(workspace.api_key(), KEY)
+        out = self.act(self.adm, akce="server-klic-smazat")
+        self.assertEqual((out["klic_api"], out["stav"], workspace.api_key()), (False, "zadne", ""))
+
     def test_others_cannot(self):
         self.server_add()
         for who in (self.stats, self.m, self.ext):

@@ -275,11 +275,34 @@ def vychozi_motiv():
     nejsou přibalené v appce, tak se jednou stáhne z katalogu. Bez sítě se jen
     zkusí příště; hotový nebo odebraný (uložené `motiv: ""`) se nic neděje."""
     mid = motivy.VYCHOZI_MOTIV
-    if "motiv" in core.CONFIG or motivy._kde(mid):
+    if motivy._kde(mid):
+        obnov_vychozi_motiv()
+        return
+    if "motiv" in core.CONFIG:
         return
     try:
         out = instaluj("motivy", mid)
         core.log(f"výchozí motiv {mid}: " + ("nainstalován" if out.get("ok") else str(out.get("message"))))
+    except Exception as exc:  # síť, GitHub… — nesmí shodit start
+        core.log(f"výchozí motiv {mid}: {exc}")
+
+
+def obnov_vychozi_motiv():
+    """V prostoru na serveru si výchozí motiv novou verzi stáhne sám — jinak tam
+    zůstane ta, se kterou prostor vznikl. Výběr motivu se nemění. Na počítači
+    aktualizuje člověk tlačítkem; motiv z gitu (`.git`) se nechává být."""
+    from . import pluginy_aktualizace
+    mid = motivy.VYCHOZI_MOTIV
+    kde = motivy._kde(mid)
+    if not core.on_gateway() or not kde or os.path.exists(os.path.join(kde, ".git")):
+        return
+    try:
+        nova = next((p.get("version") for p in katalog().get("motivy") or [] if p["id"] == mid), "")
+        stara = (motivy._manifest(kde) or {}).get("version") or "0"
+        if not nova or not pluginy_aktualizace._novejsi(nova, stara):
+            return
+        out = pluginy_aktualizace.aktualizuj_aladin("motivy", mid)
+        core.log(f"výchozí motiv {mid}: " + (f"{stara} → {nova}" if out.get("ok") else str(out.get("message"))))
     except Exception as exc:  # síť, GitHub… — nesmí shodit start
         core.log(f"výchozí motiv {mid}: {exc}")
 

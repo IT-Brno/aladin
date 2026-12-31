@@ -1079,7 +1079,7 @@
     // Ve firmě se Projekty jmenují Klienti (hub.js, applyProstor).
     const projekty = ((nav('nav-projekty') || {}).textContent || '').trim() || 'Projekty';
     return [
-      prep('Agenti v panelu vlevo', 'Vlastní sekce nad Chaty a u každého agenta jedno nekonečné vlákno. Jejich chaty pak v seznamu a záložkách nejsou, hledání je najde.',
+      prep('Agenti v panelu vlevo', 'Sekce nad Chaty: týmy, úkoly, které na tebe čekají, a u každého agenta jedno nekonečné vlákno. Jejich chaty pak v seznamu a záložkách nejsou, hledání je najde.',
         !!cfg.agenti_sekce, (on) => ulozTise({agenti_sekce: on})),
       polozka('projekty', projekty + ' v panelu vlevo', null, () => nav('nav-projekty').click()),
       state.memory && state.memory.enabled ? polozka('obsidian', 'Obsidian v panelu vlevo', null, () => nav('btn-brain').click()) : null,
@@ -2575,12 +2575,12 @@
       }
 
       /* Předplatné serveru (gateway/tym.py, server-*): jeden seznam pro celý
-         server, spravuje ho každý administrátor. Token se sem jen vkládá,
-         zpátky ho server nevydá. */
+         server, spravuje ho každý administrátor. Token a klíč API se sem jen
+         vkládají, zpátky je server nevydá. */
       const SERVER_STAV = {
         chybi: 'Aktivní předplatné je odebrané. Účty na předplatném serveru teď nemají na čem jet — vyber jiné.',
         neplatne: 'Přihlášení aktivního předplatného neplatí. Připoj ho znovu, nebo vyber jiné.',
-        zadne: 'Server zatím žádné předplatné nemá. Kdo nemá vlastní, přihlašuje se sám.',
+        zadne: 'Server zatím nemá předplatné ani klíč API. Kdo nemá vlastní, přihlašuje se sám.',
         porucha: 'Uložená předplatná serveru jsou poškozená (server.json) a nejde je přečíst.',
       };
       function serverBlok() {
@@ -2631,7 +2631,13 @@
               volej({akce: 'server-aktivovat', id_predplatneho: it.id}, 'Server teď jede na „' + it.label + '“.');
             }));
           }
-          if (!api) {
+          if (api) {
+            tl.appendChild(tlacitko('Odebrat', async () => {
+              if (!(await ptej('Klíč se ze serveru smaže.' + (on ? ' Je právě aktivní: účty na předplatném serveru ' +
+                  'nebudou mít na čem jet, dokud nevybereš jiné.' : ''), 'Odebrat klíč API serveru?', 'Odebrat', true))) return;
+              volej({akce: 'server-klic-smazat'}, 'Klíč API odebraný.');
+            }));
+          } else {
             tl.appendChild(tlacitko('Přejmenovat', async () => {
               const nazev = global.HubDialog && global.HubDialog.prompt
                 ? await global.HubDialog.prompt('Jak se má předplatné jmenovat?', it.label, {title: 'Název předplatného', ok: 'Uložit'})
@@ -2685,7 +2691,19 @@
           });
           // Jen na server, na kterém je na čem jet, a když je koho přepnout.
           vsichni.disabled = !s.zmeni || !['ok', 'api'].includes(s.stav);
-          telo.append(akce, radek, vsichni);
+          const klic = el('input', 'set-input');
+          klic.type = 'password';
+          klic.autocomplete = 'new-password';
+          klic.placeholder = s.klic_api ? 'nový klíč API (nahradí uložený)' : 'klíč API (sk-ant-api…)';
+          klic.setAttribute('aria-label', 'Klíč API serveru');
+          const radekKlic = el('div', 'clen-server-token');
+          radekKlic.append(klic, tlacitko('Uložit klíč', async () => {
+            if (!klic.value.trim()) { io.toast('Vlož klíč.'); klic.focus(); return; }
+            await volej({akce: 'server-klic-ulozit', klic: klic.value.trim()}, 'Klíč API je uložený.');
+          }));
+          telo.append(el('div', 'set-note', 'Přihlášením předplatným'), akce, radek,
+            el('div', 'set-note', 'Klíčem API — platí se podle spotřeby (console.anthropic.com → API keys)'),
+            radekKlic, vsichni);
           if (s.limity_pocita && pokusy++ < 4) {
             setTimeout(() => { if (box.isConnected && !token.value) volej({akce: 'server-stav'}); }, 3000);
           }

@@ -196,6 +196,7 @@ _IMAGE_TAG = re.compile(r"\[Image #\d+\]", re.I)
 _STRANKA = re.compile(r"\n*\[Stránka(?: v prohlížeči —|, kterou má člověk teď otevřenou)")
 # Agent přivolaný do běžného chatu zmínkou @Jméno (hub/postavy.py, zminka).
 _ZMINKA = re.compile(r"\n*\[Přivolaný agent „([^“\n]{1,80})“ — jen pro tuhle zprávu\]")
+_TYM = re.compile(r"\n*\[Zpráva týmu „([^“\n]{1,80})“ · [a-f0-9]{10}\]")      # hub/tymy.py
 
 
 def _zprava_cloveka(obsah):
@@ -233,6 +234,10 @@ def _zprava_cloveka(obsah):
     if zminka:
         blok["text"] = _zkrat(text[:zminka.start()].strip(), MAX_TEXT)
         blok["agent"] = zminka.group(1)
+    tym = None if zminka else _TYM.search(text)
+    if tym:
+        blok["text"] = _zkrat(text[:tym.start()].strip(), MAX_TEXT)
+        blok["tym"] = tym.group(1)
     # Soubory v kontextu (hub/kontext_soubory.py): cesty jsou pro Clauda, v bublině čipy.
     if "[Soubory v kontextu — Aladin]" in blok["text"]:
         from . import kontext_soubory

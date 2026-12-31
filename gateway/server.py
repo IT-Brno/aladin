@@ -39,7 +39,7 @@ from . import mcp_pc, prohlizece, registrace, zrcadlo, whatsapp, tikety, wa_prov
 from . import dvafa, google_login, obnova
 from . import (config, firmy, isolation, mcp, mcp_sdilene, pocitac, poznamky, pristup, relace, shared,
                tabule_sdilene,
-               slozky, totp, workspace)
+               slozky, totp, workspace, tymy)
 from .accounts import Accounts
 
 HTML = "text/html; charset=utf-8"
@@ -1647,6 +1647,8 @@ class Handler(BaseHTTPRequestHandler):
             if route in ("/gw/relace", "/gw/relace/cteni", "/gw/relace/poslat", "/gw/relace/priloha", "/gw/relace/pokracovat",
                         "/gw/relace/zapnout", "/gw/relace/pritomnost", "/gw/relace/reakce"):
                 return self._gw_relace(route, method, user)
+            if route in ("/gw/tymy", "/gw/tymy/cteni", "/gw/tymy/poslat", "/gw/tymy/rozhodnout"):
+                return self._gw_tymy(route, method, user)
             if route == "/gw/tym":
                 return self._gw_team(method, user)
             if route == "/gw/pristup":
@@ -2754,6 +2756,78 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
 
     # Omezení hlídá appka na počítači majitele; starší by zprávu pustila bez něj.
     _STARA_APPKA = "Majitel má na počítači starší Aladin, který neumí omezený přístup hlídat. Ať ho aktualizuje."
+
+    def _gw_tymy(self, route, method, user):
+        """Lidé v týmech agentů (gateway/tymy.py): správa ze stránky Agenti, čtení
+        a psaní do rozhovoru přes hub zakladatele. Kvůli čtení se spící prostor
+        neprobouzí, zpráva nebo rozhodnutí ho zapne."""
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if method == "POST" and not self._account_post_ok():
+            return self._json({"error": "Tohle jde jen v hubu."}, 403)
+        if route == "/gw/tymy" and method != "POST":
+            data = tymy.seznam(user)
+            data["lide"] = [p for p in shared.people(user) if p["email"] != user["email"]]
+            return self._json(data)
+        try:
+            if route == "/gw/tymy":
+                form = self._read_form()
+                if form.get("akce") == "odejit":
+                    entry = tymy.odejit(user, str(form.get("id") or ""))
+                    self._tym_lide(shared.ACCOUNTS.by_id(entry["owner"]), entry, False)
+                    return self._json({"ok": True})
+                if form.get("akce") != "lide":
+                    return self._json({"error": "Neznámá akce."}, 400)
+                emaily, psat = form.get("emaily"), form.get("psat")
+                rid, entry, pribyl = tymy.nastav(user, form.get("tym"), emaily if isinstance(emaily, list) else [],
+                                                 psat if isinstance(psat, list) else [],
+                                                 form.get("omezeni", tymy.BEZE_ZMENY),
+                                                 form.get("historie"), form.get("behy"))
+                # Kdo starší zprávy vidět nemá, nedostane se k nim ani přes paměť agentů.
+                self._tym_lide(user, entry, pribyl and not entry.get("historie"))
+                return self._json({"ok": True, "id": rid if entry["members"] else ""})
+            cte = route == "/gw/tymy/cteni"
+            if cte != (method == "GET"):
+                return self._json({"error": "Tohle takhle nejde."}, 405)
+            form = {"id": (query.get("id") or [""])[0]} if cte else self._read_form()
+            rid = str(form.get("id") or "")
+            entry, moje = tymy.ziskat(user, rid, psat=not cte)
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 403 if route != "/gw/tymy" else 400)
+        owner = shared.ACCOUNTS.by_id(entry["owner"]) if shared.ACCOUNTS else None
+        if not owner or not self.hubs:
+            return self._json({"error": "Zakladatel týmu tu už účet nemá."}, 404)
+        if cte:
+            args, proc = tymy.cteni_args(user, rid, entry, moje), self.hubs.procs.get(entry["owner"])
+            try:
+                data = mcp._hub_call(self, owner, "tym_cteni", args, timeout=20) if proc and proc.alive() \
+                    else tymy.cteni_offline(owner, args)
+            except (mcp.ToolError, ValueError) as exc:
+                return self._json({"error": str(exc)}, 502)
+            return self._json({**data, "psat": moje != "cte", "majitel": relace.jmeno(owner),
+                               "ja": "" if moje == "majitel" else tymy.klic(user)})
+        if not relace.smi_poslat(user):
+            return self._json({"error": "Píšeš moc rychle, chvilku počkej."}, 429)
+        args = {"tym": entry["tym"], "omezeni": entry.get("omezeni"),
+                "kdo": None if moje == "majitel" else {"klic": tymy.klic(user), "jmeno": relace.jmeno(user)}}
+        if route == "/gw/tymy/poslat":
+            komu = form.get("komu")
+            nastroj = "tym_poslat"
+            args.update(text=str(form.get("text") or ""), komu=komu if isinstance(komu, list) else None)
+        else:
+            nastroj = "tym_rozhodnout"
+            args.update(rozhodnuti=form.get("rozhodnuti"), behy=moje == "majitel" or bool(entry.get("behy")))
+        try:
+            return self._json(mcp._hub_call(self, owner, nastroj, args, timeout=60))
+        except mcp.ToolError as exc:
+            return self._json({"error": str(exc)}, 502)
+
+    def _tym_lide(self, owner, entry, cista):
+        """Hub zakladatele si zapíše, kdo v týmu je (zmínky, co vědí agenti)."""
+        try:
+            if owner and self.hubs:
+                mcp._hub_call(self, owner, "tym_lide", {"tym": entry["tym"], "lide": tymy.lide(entry), "cista": cista}, timeout=60)
+        except mcp.ToolError as exc:
+            _errlog("lidé v týmu agentů", exc)
 
     def _gw_relace(self, route, method, user):
         """Sdílené relace: chat jednoho člověka živě u dalších (gateway/relace.py).
@@ -4809,6 +4883,8 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             return self._json({"ok": True, "chaty": zrcadlo.stav(user)})
         if op == "zrcadlo-na-server":
             return self._json(zrcadlo.chci_na_server(user, args.get("chat"), bool(args.get("vynutit"))))
+        if op == "tym-upozorneni":
+            return self._json(tymy.upozorni(user, args))
         # Prohlížeč uživatele (rozšíření Aladin, gateway/prohlizece.py).
         if op == "prohlizece":
             return self._json({"ok": True, "prohlizece": self.server.prohlizece.list(user["id"])})

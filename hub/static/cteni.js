@@ -754,6 +754,10 @@
       } else if (jazyk === 'chart') {
         const strana = stranaGrafu(pre.textContent);
         if (strana) pre.replaceWith(nahledHtml(strana, {chart: true}));
+      } else if (global.HubTymy && /^(ot[aá]zka|odpov[eě][dď]|[cč]ek[aá])$/.test(jazyk)) {
+        // Bod k rozhodnutí od agenta (tymy.js) jako karta místo kódu.
+        const bod = global.HubTymy.kartaZTextu(jazyk, pre.textContent);
+        if (bod) pre.replaceWith(bod);
       }
     }
   }

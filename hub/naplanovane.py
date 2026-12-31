@@ -377,9 +377,11 @@ def spust(uid, hub=None, rucne=True):
             navic.append("--effort=" + effort)
         zadani = (BEZ_CLOVEKA if u.get("bez_cloveka") else "") + u["zadani"]
         if u.get("postava"):
-            from . import vlakno
+            from . import tymy, vlakno
             if vlakno.enabled():
                 vlakno.write_md(u["postava"])     # so the run knows what was said before
+            if tymy.vyrizene(u["postava"]):
+                zadani += "\n\n" + tymy.vyrizene(u["postava"])
         session = hub.open("project", slozka, titulek, 120, 32, agent="claude",
                            model=u.get("model") or a_model, prompt=zadani, navic=navic or None,
                            postava=u.get("postava") or "")

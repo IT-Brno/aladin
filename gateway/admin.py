@@ -77,7 +77,7 @@ import subprocess
 import sys
 import time
 
-from . import config, firmy, isolation, mcp_sdilene, podklady, poznamky, relace, shared, slozky, whatsapp, workspace
+from . import config, firmy, isolation, mcp_sdilene, podklady, poznamky, relace, shared, slozky, tymy, whatsapp, workspace
 from .accounts import Accounts
 
 
@@ -464,6 +464,30 @@ def _save_key(path, key):
     os.replace(tmp, path)
 
 
+def _verified_key(key):
+    key = str(key or "").strip()
+    if not key.startswith("sk-ant-") or len(key) > 500 or any(c.isspace() for c in key):
+        raise ValueError("Tohle nevypadá jako klíč API Anthropicu (začíná sk-ant-).")
+    if key.startswith("sk-ant-oat"):
+        raise ValueError("To je token předplatného, ne klíč API — patří do pole pro token.")
+    problem = _check_key(key)
+    if problem:
+        raise ValueError(problem)
+    return key
+
+
+def save_server_key(key):
+    """The shared API key, entered in Nastavení → Členové."""
+    _save_key(config.API_KEY_FILE, _verified_key(key))
+
+
+def remove_server_key():
+    try:
+        os.remove(config.API_KEY_FILE)
+    except FileNotFoundError:
+        pass
+
+
 def cmd_apikey(a, args):
     """Klíč API pro prostory na `central`. Leží jen u brány (0600, uživatel
     hub) a do prostoru přijde jako ANTHROPIC_API_KEY při jeho startu.
@@ -508,11 +532,7 @@ def cmd_apikey(a, args):
         return
     key = (getpass.getpass(f"Klíč API pro {kdo} (sk-ant-…): ")
            if sys.stdin.isatty() else sys.stdin.readline()).strip()
-    if not key.startswith("sk-ant-"):
-        raise ValueError("Tohle nevypadá jako klíč API Anthropicu (začíná sk-ant-).")
-    problem = _check_key(key)
-    if problem:
-        raise ValueError(problem)
+    key = _verified_key(key)
     _save_key(path, key)
     print(f"{kdo}: klíč uložen (…{key[-5:]}). Platí od dalšího startu prostoru;"
           " běžící zastavíš: stop <e-mail>.")
@@ -882,6 +902,7 @@ def cmd_remove(a, args):
         return
     shared.forget_user(user["id"])
     relace.forget_user(user["id"])
+    tymy.forget_user(user["id"])
     poznamky.forget_user(user["id"])
     firmy.forget_user(user["id"])
     whatsapp.forget_user(user["id"])

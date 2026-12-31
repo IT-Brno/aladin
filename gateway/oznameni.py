@@ -157,7 +157,7 @@ def pro(uid):
             " AND created >= ? ORDER BY created DESC LIMIT 20", (int(uid), hranice))]
     # Do prohlížeče jen to, co člověk potřebuje — meta jsou čísla pro adminy.
     for o in aktivni + starsi:
-        o.pop("meta", None)
+        o["tym"] = o.pop("meta", {}).get("tym") or None       # which team to open (gateway/tymy.py)
         o.pop("batch", None)
     return {"oznameni": aktivni, "starsi": starsi,
             "neprectene": sum(1 for o in aktivni if not o["read_at"])}

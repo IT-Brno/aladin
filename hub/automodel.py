@@ -85,6 +85,21 @@ def _parse(out):
     return {}
 
 
+def zeptej(prompt, timeout=40):
+    """One quick question for Haiku without tools; '' when it cannot be asked."""
+    binary = _claude()
+    if not binary:
+        return ""
+    args = [binary, "-p", "--model", "haiku", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+            "--setting-sources", "", "--tools", "", "--no-session-persistence"]
+    try:
+        r = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=tempfile.gettempdir(),
+                           env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
 def classify(text):
     """{"model", "effort"} podle Haiku, nebo {} když to nejde (bez Claude
     Code, bez přihlášení, vypršel čas). Stejný text se neptá dvakrát."""

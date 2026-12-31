@@ -3,6 +3,7 @@
 
    HubSdiletChat.otevri(io) — io: {chat, titulek, slozka, rel, lide, skupiny, umi, zaklad,
    post(telo), moznosti(), hoste(), kopiruj(text), toast, icon(id), obnov(), zmena()}.
+   Tým agentů (tymy.js) má stejné okno bez odkazu: io.tym = {nadpis, volby: [[název, popis, zapnuto, změna]]}.
    Všechno se ukládá hned; dokud chat není nikomu sdílený, drží se výběr jen tady. */
 (function (global) {
   'use strict';
@@ -43,7 +44,7 @@
     for (const g of (rel && rel.skupiny) || []) pristup.set('g:' + g.id, g.pise ? 'pise' : 'cte');
     const skupiny = new Map([...(io.skupiny || []), ...((rel && rel.skupiny) || [])].map((g) => [g.id, g]));
     let odkaz = (rel && rel.odkaz) || null;
-    let omezeni = rel ? (rel.omezeni === undefined ? null : rel.omezeni) : nactiPamet();
+    let omezeni = rel ? (rel.omezeni === undefined ? null : rel.omezeni) : io.tym ? PRAZDNE() : nactiPamet();
     if (omezeni) omezeni = {...PRAZDNE(), ...omezeni};
     let rezim = omezeni === null ? 'vse' : jePrazdne(omezeni) ? 'nic' : 'vyber';
     let posledniVyber = omezeni && !jePrazdne(omezeni) ? omezeni : null;
@@ -54,12 +55,12 @@
     const wrap = el('div', 'so-wrap');
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
-    wrap.setAttribute('aria-label', 'Sdílet chat');
+    wrap.setAttribute('aria-label', io.tym ? io.tym.nadpis : 'Sdílet chat');
     const box = el('div', 'so-box');
     wrap.appendChild(box);
     const hlava = el('div', 'so-hlava');
     const h = el('div');
-    h.append(el('h2', '', 'Sdílet chat'), el('p', '', io.titulek || 'Chat'));
+    h.append(el('h2', '', io.tym ? io.tym.nadpis : 'Sdílet chat'), el('p', '', io.titulek || 'Chat'));
     const ikona = (id, popis, cls) => {
       const b = el('button', cls || 'so-ikona');
       b.type = 'button';
@@ -143,7 +144,7 @@
       return r;
     }
     function ulozOmezeni() {
-      try { localStorage.setItem(PAMET, JSON.stringify(omezeni === null ? {vse: true} : omezeni)); } catch (_) { /* soukromé okno */ }
+      if (!io.tym) try { localStorage.setItem(PAMET, JSON.stringify(omezeni === null ? {vse: true} : omezeni)); } catch (_) { /* soukromé okno */ }
       clearTimeout(cas);
       if (!sdileno()) { rekni(''); return; }
       rekni('Ukládám…');
@@ -184,7 +185,7 @@
         .filter((id) => !pristup.has(id) && (!q || bezHacku(kdoJe(id).join(' ')).includes(q)));
       nabidka.textContent = '';
       ted = Math.max(0, Math.min(ted, vse.length - 1));
-      if (!vse.length) nabidka.appendChild(el('div', 'so-nic', q ? 'Nikdo takový tu není. Komukoli jinému pošli odkaz.' : 'Všichni už přístup mají.'));
+      if (!vse.length) nabidka.appendChild(el('div', 'so-nic', q ? 'Nikdo takový tu není.' + (io.tym ? '' : ' Komukoli jinému pošli odkaz.') : 'Všichni už přístup mají.'));
       vse.forEach((id, i) => {
         const [jm, pod] = kdoJe(id);
         const b = el('button', i === ted ? 'ted' : '');
@@ -219,7 +220,7 @@
     }
 
     /* ── odkaz ── */
-    const sOdkaz = sekce('Odkaz');
+    const sOdkaz = sekce(io.tym ? 'Co vidí' : 'Odkaz');
     const kOdkaz = el('div', 'so-karta');
     const kHoste = el('div', 'so-hoste');
     sOdkaz.append(kOdkaz, kHoste);
@@ -495,18 +496,25 @@
     wrap.addEventListener('click', (ev) => { if (ev.target === wrap && zacalMimo) zavri(); });
     zavriBtn.onclick = hotovo.onclick = zavri;
     prestat.onclick = async () => {
-      if (!(await global.HubDialog.confirm('Všichni přestanou chat vidět a odkaz přestane platit.', {title: 'Přestat sdílet?', ok: 'Přestat sdílet'}))) return;
+      if (!(await global.HubDialog.confirm(io.tym ? 'Nikdo další už rozhovor neuvidí, agenti zůstanou.' : 'Všichni přestanou chat vidět a odkaz přestane platit.', {title: 'Přestat sdílet?', ok: 'Přestat sdílet'}))) return;
       clearTimeout(cas);
       cas = 0;
       const r = await posli(() => (rel ? {akce: 'zrusit', id: rel.id} : null));
       if (!r) return;
       rel = null; odkaz = null; piseHeslo = false;
       pristup.clear();
-      kresliLidi(); kresliOdkaz(); patka();
+      kresliLidi(); if (!io.tym) kresliOdkaz(); patka();
     };
 
     kresliLidi();
-    kresliOdkaz();
+    if (io.tym) {
+      for (const [nazev, popis, zap, zmena] of io.tym.volby) {
+        const r = el('div', 'so-radek');
+        r.append(popisek(nazev, popis), prepinac(zap, nazev, (on) => { zmena(on); if (sdileno()) ulozLidi(); }));
+        kOdkaz.appendChild(r);
+      }
+      kHoste.remove();
+    } else kresliOdkaz();
     if (umi.has('omezeni')) {
       kresliVyber();
       io.moznosti().then((m) => { moznosti = m; }, () => { moznosti = {mcp: [], skilly: [], obsidian: [], slozka: io.slozka}; })

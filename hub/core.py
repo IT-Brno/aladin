@@ -123,7 +123,7 @@ DEFAULTS = {
     "panel": {},
     # Own "Agents" section in the left panel with one endless thread per agent
     # (hub/vlakno.py); off unless the person turns it on in Settings.
-    "agenti_sekce": False,
+    "agenti_sekce": None,        # None = shown once there is an agent (hub/vlakno.py)
     # Účet na bráně (serverový hub). Heslo se neukládá — jen token zařízení,
     # který brána vydá při přihlášení a kdykoli zneplatní.
     "gw_server": "",

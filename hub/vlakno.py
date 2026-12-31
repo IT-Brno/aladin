@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import threading
+import time
 
 from . import core, cteni, naplanovane, postavy
 
@@ -18,7 +19,12 @@ _LOCK = threading.Lock()
 
 
 def enabled():
-    return bool(core.CONFIG.get("agenti_sekce"))
+    """The section in the left panel; without a choice it is there once there is an agent."""
+    chci = core.CONFIG.get("agenti_sekce")
+    if chci is not None:
+        return bool(chci)
+    from . import tymy
+    return bool(postavy._nacti()) and not tymy.plugin_bezi()
 
 
 def path_md(aid):
@@ -71,6 +77,8 @@ def _parse(path):
                     run = True
                     msg["text"] = text[len(naplanovane.BEZ_CLOVEKA.strip()):].strip()
                     msg["zadani"] = True
+                elif block.get("tym"):
+                    msg["tym"] = block["tym"]
                 elif msg["kdo"] == "ja" and first:
                     msg["prvni"] = True
                 first = False
@@ -81,6 +89,38 @@ def _parse(path):
             _CACHE.clear()
         _CACHE[path] = (stamp, parsed)
     return parsed
+
+
+def _vnejsi(aid):
+    """Runs of the user's own runner (outside the plans of Aladin): it writes
+    hub-agenti/<id>/behy.json {"zpravy": [{ts, kdo: "beh", stav: "ok"|"chyba", text, veta, nic}],
+    "bezi": bool, "dalsi": time of the next run}. The plugin agenti-bezec writes the same into its own folder."""
+    plugin = os.path.join(core.CLAUDE_DIR, "hub-plugins", "agenti-bezec")
+    out, bezi, dalsi = [], False, 0
+    for path in (os.path.join(postavy.slozka_agenta(aid), "behy.json"), os.path.join(plugin, "vlakno", f"{aid}.json")):
+        try:
+            if os.path.getsize(path) > 4_000_000:
+                continue
+        except OSError:
+            continue
+        data = postavy._cti(path, {})
+        for z in (data.get("zpravy") if isinstance(data, dict) else None) or []:
+            if isinstance(z, dict) and z.get("kdo") == "beh" and isinstance(z.get("ts"), (int, float)):
+                text = str(z.get("text") or z.get("veta") or "")[:20_000]
+                out.append({"ts": z["ts"], "kdo": "beh", "vnejsi": True, "text": text, "nic": bool(z.get("nic")),
+                            "stav": str(z.get("stav") or ""), "rid": f"v{int(z['ts'])}"})
+        if isinstance(data, dict):
+            bezi = bezi or data.get("bezi") is True
+            dalsi = data.get("dalsi") if isinstance(data.get("dalsi"), (int, float)) else dalsi
+    stav = postavy._cti(os.path.join(plugin, "stav.json"), {})
+    stav = (stav.get("agenti") or {}).get(aid) if isinstance(stav, dict) and isinstance(stav.get("agenti"), dict) else None
+    # A file nobody has written for a while does not say anything about now.
+    cerstvy = os.path.isfile(os.path.join(plugin, "stav.json")) and \
+        time.time() - os.path.getmtime(os.path.join(plugin, "stav.json")) < 600
+    if cerstvy and isinstance(stav, dict):
+        bezi = bezi or bool(stav.get("bezi"))
+        dalsi = stav.get("dalsi") if isinstance(stav.get("dalsi"), (int, float)) else dalsi
+    return out[-200:], bezi, dalsi
 
 
 def _runs(aid):
@@ -152,8 +192,10 @@ def thread(aid, limit=100, hub=None):
             except OSError:
                 pass
     found.sort(reverse=True)
-    runs, busy = _runs(aid), working(hub)
-    messages, chats = [], []
+    from . import tymy
+    runs, busy, tymove = _runs(aid), working(hub), tymy.chaty_tymu()
+    vnejsi = _vnejsi(aid)
+    messages, chats = vnejsi[0], []
     for mtime, chat, path in found[:MAX_CHATS]:
         try:
             parsed = _parse(path)
@@ -161,13 +203,16 @@ def thread(aid, limit=100, hub=None):
             continue
         run = parsed["beh"] or chat in runs
         items = _condense(parsed["zpravy"], runs.get(chat, "")) if run else parsed["zpravy"]
-        messages += [{k: v for k, v in m.items() if k not in ("zadani", "prvni")} | {"chat": chat}
-                     for m in items]
+        # A dash = the message did not concern the agent (hub/tymy.py).
+        messages += [{k: v for k, v in m.items() if k not in ("zadani", "prvni")}
+                     | {"chat": chat} | ({"beh_nazev": runs.get(chat) or ""} if run else {})
+                     for m in items if not (chat in tymove and m["kdo"] == "agent" and tymy.prazdna(m["text"]))]
         chats.append({"id": chat, "ts": int(mtime), "tokeny": parsed["tokeny"], "cwd": parsed["cwd"],
-                      "beh": run, "pracuje": chat in busy})
+                      "beh": run, "pracuje": chat in busy, "tym": tymove.get(chat, "")})
     messages.sort(key=lambda m: m["ts"])
     limit = max(1, min(MAX_MESSAGES, int(limit or 100)))
-    return {"zpravy": messages[-limit:], "starsi": len(messages) > limit, "chaty": chats}
+    return {"zpravy": messages[-limit:], "starsi": len(messages) > limit, "chaty": chats,
+            "bezi": vnejsi[1], "dalsi": vnejsi[2]}
 
 
 def write_md(aid):

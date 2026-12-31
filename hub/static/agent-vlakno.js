@@ -59,6 +59,7 @@
     if (s.zmena && (open || !localStorage.getItem(seenKey(a.id)))) see(a.id, s.zmena);
     return s.zmena > seen(a.id) ? 'nove' : '';
   }
+  const folded = (tid) => !!localStorage.getItem('hub-tym-' + tid);
   function panel() {
     const head = document.getElementById('list-head');
     const before = head && head.closest('.section-head');
@@ -71,20 +72,56 @@
       SECTION.append(h, el('div', 'ag-seznam'));
       before.before(SECTION);
     }
+    // Themes sort the panel by CSS `order`: stay right above the chats, under „Nový chat“.
+    SECTION.style.order = getComputedStyle(before).order;
     SECTION.hidden = !on();
     if (!on()) return;
+    const T = global.HubTymy && global.HubTymy.zapnuto() ? global.HubTymy : null;
+    const view = P().videt() ? P().pohled() : {};
     const opened = OPEN && OPEN.box.isConnected && P().videt() ? OPEN.a.id : '';
-    const rows = agents.map((a) => [a, state(a)]);
-    const key = JSON.stringify([opened, rows.map(([a, s]) => [a.id, a.nazev, a.barva, a.tvar, s])]);
+    const groups = T ? T.skupiny() : {volni: agents, tymy: [], sdilene: []};
+    const rows = agents.map((a) => [a, state(a), T ? T.cekaNa(a.id) : 0]);
+    const key = JSON.stringify([opened, view.co, view.id, rows.map(([a, s, n]) => [a.id, a.nazev, a.barva, a.tvar, s, n]),
+      groups.tymy.map((t) => [t.id, t.nazev, t.agenti.map((a) => a.id), folded(t.id)]), groups.sdilene]);
     if (SECTION.dataset.key === key) return;
     SECTION.dataset.key = key;
-    const list = rows.map(([a, s]) => {
+    const row = (a) => {
+      const [, s, n] = rows.find((x) => x[0] === a) || [a, '', 0];
       const b = btn('', 'ag-radek' + (a.id === opened ? ' on' : ''), () => IO.ukazAgenty({co: 'vlakno', id: a.id}));
       b.append(P().avatar(a, 'mini'), el('span', 'ag-jmeno', a.nazev));
-      if (s) b.appendChild(el('i', 'ag-tecka ' + s));
-      b.title = {ceka: 'Čeká na tebe', pracuje: 'Pracuje', nove: 'Něco nového'}[s] || a.popis || a.nazev;
+      if (n) b.appendChild(T.odznak(n));
+      else if (s) b.appendChild(el('i', 'ag-tecka ' + s));
+      b.title = n || s === 'ceka' ? 'Čeká na tebe' : {pracuje: 'Pracuje', nove: 'Něco nového'}[s] || a.popis || a.nazev;
       return b;
-    });
+    };
+    const list = [];
+    if (T && agents.length) {
+      const all = btn('', 'ag-radek' + (view.co === 'ukoly' ? ' on' : ''), () => T.ukolyAgenta(''));
+      all.appendChild(el('span', 'ag-jmeno', 'Všechny úkoly'));
+      if (T.cekaCelkem()) all.appendChild(T.odznak(T.cekaCelkem()));
+      list.push(all);
+    }
+    list.push(...groups.volni.map(row));
+    for (const t of groups.tymy) {
+      const head = el('div', 'ag-tym' + (view.co === 'tym' && view.id === t.id ? ' on' : ''));
+      const fold = btn('', 'ag-sbal', () => { try { localStorage.setItem('hub-tym-' + t.id, folded(t.id) ? '' : '1'); } catch (_) { /* private mode */ } panel(); });
+      fold.innerHTML = '<svg class="ico"><use href="#i-chevron"/></svg>';
+      fold.title = folded(t.id) ? 'Rozbalit' : 'Sbalit';
+      fold.setAttribute('aria-expanded', String(!folded(t.id)));
+      const name = btn(t.nazev, 'ag-jmeno', () => IO.ukazAgenty({co: 'tym', id: t.id}));
+      name.title = 'Otevřít tým';
+      head.append(fold, name);
+      const n = t.agenti.reduce((x, a) => x + T.cekaNa(a.id), 0);
+      if (folded(t.id) && n) head.appendChild(T.odznak(n));
+      list.push(head, ...(folded(t.id) ? [] : t.agenti.map(row)));
+    }
+    for (const t of groups.sdilene) {
+      const b = btn('', 'ag-radek' + (view.co === 'sdileny' && view.id === t.id ? ' on' : ''), () => IO.ukazAgenty({co: 'sdileny', id: t.id}));
+      b.innerHTML = '<svg class="ico ag-lide"><use href="#i-users"/></svg>';
+      b.appendChild(el('span', 'ag-jmeno', t.nazev));
+      b.title = 'Tým založil(a) ' + t.majitel;
+      list.push(b);
+    }
     if (!list.length) list.push(btn('+ Nový agent', 'ag-radek ag-novy', () => IO.ukazAgenty({co: 'editor'})));
     SECTION.lastChild.replaceChildren(...list);
   }
@@ -93,6 +130,7 @@
     try {
       const r = await IO.api('agenti', {akce: 'vlakno-stav'});
       STATUS = r.agenti || {};
+      if (global.HubTymy) global.HubTymy.stav(r.ukoly);
       for (const [chat, aid] of Object.entries(r.chaty || {})) P().znamyChat(chat, aid);
     } catch (_) { return; }
     tabs();
@@ -102,7 +140,8 @@
   /* ── thread ─────────────────────────────────────────────────────────── */
   /* The chat the next message continues ('' = start a new one). */
   function target(aid) {
-    const chat = ((DATA[aid] || {}).chaty || []).find((c) => !IO.cizi(c.cwd));
+    // What the agent writes in its team stays in the team (hub/tymy.py).
+    const chat = ((DATA[aid] || {}).chaty || []).find((c) => !c.tym && !IO.cizi(c.cwd));
     return chat && chat.tokeny < MAX_TOKENS && Date.now() / 1000 - chat.ts < MAX_AGE_S ? chat.id : '';
   }
   async function load(aid, write) {
@@ -158,14 +197,23 @@
     for (const m of data.zpravy.concat(wait)) {
       if (day(m.ts) !== lastDay) out.push(el('div', 'vl-den', lastDay = day(m.ts)));
       const row = el('div', 'vl-z ' + m.kdo);
-      if (m.kdo === 'beh') {
+      if (m.vnejsi) {
+        // A run of the user's own runner: no chat to open, the result is here.
+        if (m.nic) continue;
+        row.className = 'vl-z agent';
+        row.append(body(m.text), el('div', 'vl-kdy', time(m.ts) + ' · práce na pozadí'));
+      } else if (m.kdo === 'beh') {
         const b = btn('', 'vl-beh', () => openChat(m.chat));
         b.title = 'Otevřít chat tohohle běhu';
         b.innerHTML = '<svg class="ico"><use href="#i-refresh"/></svg>';
         b.appendChild(el('span', null, time(m.ts) + ' · sám na pozadí: ' + m.text));
         row.appendChild(b);
       } else {
-        row.append(m.kdo === 'ja' ? el('div', 'vl-ja', m.text) : body(m.text), el('div', 'vl-kdy', time(m.ts)));
+        row.append(m.kdo === 'ja' ? el('div', 'vl-ja', m.text) : body(m.text),
+          el('div', 'vl-kdy', time(m.ts) + (m.tym ? ' · v týmu ' + m.tym : '')));
+      }
+      if (m.body && global.HubTymy) {
+        row.insertBefore(btn('Body k rozhodnutí: ' + m.body, 'btn ghost', () => global.HubTymy.ukolyAgenta(aid)), row.lastChild);
       }
       out.push(row);
     }

@@ -913,6 +913,22 @@ Zákaz hlídá aplikace před každým nástrojem, i u pomocných agentů a v re
 udělat nemůžou. Odpovědi vidí každý, komu je chat sdílený. S povolenými **příkazy** se dá na počítači dostat ke
 všemu, proto jsou zvlášť. Chaty sdílené před verzí 2.203.0 zůstávají na *Všechno jako já*.
 
+### Agenti, týmy a úkoly
+
+Stránka **Agenti** má dvě části, **Agenti** a **Úkoly**; v levém panelu je k tomu sekce nad Chaty
+(Nastavení → Přizpůsobit → *Agenti v panelu vlevo*). Kdo má aspoň jednoho agenta, má ji zapnutou.
+
+- **Tým** je řada agentů se šipkami, co si předávají (`hub/tymy.py`, `hub/static/tymy.js`). Má jeden společný
+  rozhovor: na zprávu odpoví, koho se týká (vybere Haiku podle popisů agentů), `@jméno` osloví jen někoho.
+  Agenti odpovídají po sobě a vidí, co už řekli ostatní; kolegu si umí zavolat sami, nejvýš dvakrát za sebou.
+- **Lidé v týmu** (jen na serveru, `gateway/tymy.py`): zakladatel přidá kolegy, ti píšou do stejného rozhovoru.
+  Běží to v jeho prostoru a z jeho limitu. Co smí agent, když píše kolega, je stejné jako u sdíleného chatu;
+  výchozí je „jen si povídat“. Starší zprávy a práci na pozadí kolega vidí, jen když to zakladatel zapne.
+- **Úkoly**: co čeká na tebe, co dělá agent, na koho se čeká a co je dnes hotové. U bodu vybereš řešení,
+  napíšeš vlastní, upravíš a pošleš hotovou odpověď, nebo ho předáš jinému agentovi. Víc rozhodnutí odejde naráz.
+  Agent bod zapíše blokem ```` ```otazka ````, ```` ```odpoved ```` nebo ```` ```ceka ```` (přesný tvar má `POKYN_BODY`).
+- Vlastní spouštěč agentů může výsledky psát do `~/.claude/hub-agenti/<id>/behy.json`, uvidíš je u agenta i v týmu.
+
 ### Widget na ploše
 Nastavení → Počítač → **Widget na ploše** (Windows, Mac i Linux): malé okénko s polem
 pro nový chat a s posledními chaty ve stejných barvách jako v hlavním okně. Napíšeš

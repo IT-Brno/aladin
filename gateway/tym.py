@@ -382,7 +382,8 @@ SUBS_ACTIONS = ("predplatne-stav", "predplatne-pridat", "predplatne-aktivovat",
                 "predplatne-odebrat", "predplatne-odpojit", "apiklic-odebrat",
                 "predplatne-zdroj", "predplatne-povolit")
 SERVER_ACTIONS = ("server-stav", "server-pridat", "server-aktivovat", "server-prejmenovat",
-                  "server-odebrat", "vsichni-na-server")
+                  "server-odebrat", "server-klic-ulozit", "server-klic-smazat",
+                  "vsichni-na-server")
 
 
 def _guard(accounts, admin, action, form):
@@ -489,6 +490,12 @@ def _server(accounts, admin, action, form, hubs=None):
     elif action == "server-odebrat":
         if not sid or not workspace.remove_predplatne(workspace.SERVER, sid):
             raise ValueError("Takové předplatné server nemá — obnov stránku.")
+    elif action in ("server-klic-ulozit", "server-klic-smazat"):
+        from . import admin as prikazy
+        if action == "server-klic-ulozit":
+            prikazy.save_server_key(form.get("klic"))
+        else:
+            prikazy.remove_server_key()
     elif action == "vsichni-na-server":
         if predplatna.serverovy_stav(cekat=2.5)["stav"] not in ("ok", "api"):
             raise ValueError("Server teď nemá fungující předplatné ani klíč API — nejdřív ho nastav.")

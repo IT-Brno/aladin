@@ -5760,6 +5760,12 @@ function postavyIO() {
     firma: () => { const f = prostorFirma(); return f ? f.nazev : ''; },
     // Po smazání agenta zmizí jeho ikona ze seznamu chatů hned.
     poZmene: () => renderChatsSoon(),
+    // První agent ukáže sekci v levém panelu hned, ne až po obnovení stránky.
+    sekce: (zap) => {
+      if (!STATE || !STATE.config || STATE.config.agenti_sekce === zap) return;
+      STATE.config.agenti_sekce = zap;
+      if (window.HubVlakno) HubVlakno.refresh();
+    },
   };
 }
 function showAgenti(pohled) {
@@ -5775,10 +5781,33 @@ window.hubAgenti = showAgenti;
 
 /* The Agents section and agent threads (agent-vlakno.js). Personal space only:
    in a company space agent chats stay ordinary chats. */
+function sekceAgentu() {
+  const c = STATE && STATE.config;
+  if (!c || STATE.guest || prostorFirma()) return false;
+  // Nobody chose: a team a colleague shared with me is a reason to show the section too.
+  return !!c.agenti_sekce || (c.agenti_sekce_volba == null && !!(window.HubTymy && HubTymy.semnou().length));
+}
+/* Teams of agents (tymy.js): the page through the hub, people through the gateway. */
+function tymyIO() {
+  return {
+    api, toast, openLink, showMenu, copyText, icon, zapnuto: sekceAgentu, upload: uploadFiles,
+    ukaz: (pohled) => showAgenti(pohled),
+    server: () => onServer() && !STATE.guest,
+    gw: async (path, body) => {
+      const r = await fetch(path, body ? {method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'}, body: JSON.stringify(body)} : {credentials: 'same-origin'});
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || 'Server teď neodpovídá, zkus to za chvíli.');
+      return data;
+    },
+    moznosti: () => api('sdileni-moznosti', {slozka: STATE.home || ''}),
+    otevritChat: (id) => { const c = CHATS.find((x) => x.id === id); if (c) openChat(c); else toast('Ten chat se ještě načítá, zkus to za chvíli.'); },
+  };
+}
 function vlaknoIO() {
   return {
     api, toast, openLink,
-    zapnuto: () => !!(STATE && STATE.config && STATE.config.agenti_sekce && !STATE.guest && !prostorFirma()),
+    zapnuto: sekceAgentu,
     taby: () => TABS, aktivni: () => ACTIVE, chaty: () => CHATS,
     cizi: (cwd) => !!prostorCesty(cwd),
     aktivuj: (t) => activate(t), otevritChat: (c) => openChat(c),
@@ -7463,7 +7492,7 @@ async function main() {
   $('nav-agenti').onclick = () => showAgenti();
   if (window.HubPostavy) {
     // Po načtení agentů se seznam chatů překreslí s jejich ikonami.
-    HubPostavy.init(postavyIO()).then(() => { if (window.HubVlakno) HubVlakno.init(vlaknoIO()); renderChatsSoon(); });
+    HubPostavy.init(postavyIO()).then(() => { if (window.HubTymy) HubTymy.init(tymyIO()); if (window.HubVlakno) HubVlakno.init(vlaknoIO()); renderChatsSoon(); });
     HubPostavy.pripojNapovedu($('welcome-prompt-input'));
   }
   $('nav-terminal').onclick = () => openTab({kind: 'shell', path: '', title: 'Terminál'});

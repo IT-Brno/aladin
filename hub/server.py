@@ -37,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (account, automodel, chats, hledani, clockify, connect, core, cteni, jev, motivy, pocitac, predplatne,
                fronta, pozadi, prenos, prenos_hub, prohlizec, pty_backend, qr, remote, restart, setup, stats, stazene,
                stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto, zaloha)
-from . import baterie, synchronizace
+from . import baterie, synchronizace, tymy, vlakno
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 mimetypes.add_type("image/webp", ".webp")       # Python < 3.11 a Windows ho neznají
@@ -2165,7 +2165,9 @@ class Handler(BaseHTTPRequestHandler):
                            "dev_mode": bool(core.CONFIG.get("dev_mode")),
                            # Co je v panelu vlevo (hub.js, syncPanelNav).
                            "panel": core.CONFIG.get("panel") or {},
-                           "agenti_sekce": bool(core.CONFIG.get("agenti_sekce")),
+                           "agenti_sekce": vlakno.enabled(),
+                           # Nobody chose yet: a team shared with me shows the section too (tymy.js).
+                           "agenti_sekce_volba": core.CONFIG.get("agenti_sekce"),
                            # Agent pro nový chat: "" = zeptat se (když jich je víc), jinak vždy tenhle (hub.js, newChatHere).
                            "novy_chat_agent": core.CONFIG.get("novy_chat_agent") or "",
                            "muj_jmeno": core.CONFIG.get("muj_jmeno") or "",
@@ -3448,14 +3450,38 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"text": postavy.zminka(aid, str(payload.get("text") or "")[:20000],
                                                           prenosny=bool(payload.get("prenosny")))})
             if akce == "vlakno":
-                from . import vlakno
                 if payload.get("zapsat"):
                     vlakno.write_md(aid)
                 limit = payload.get("limit")
-                return self._json(vlakno.thread(aid, limit if isinstance(limit, int) else 100, HUB))
+                return self._json(tymy.pro_vlakno(vlakno.thread(aid, limit if isinstance(limit, int) else 100, HUB)))
             if akce == "vlakno-stav":
-                from . import vlakno
-                return self._json(vlakno.status(HUB))
+                return self._json({**vlakno.status(HUB), "ukoly": tymy.prehled(HUB)})
+            if akce == "tymy":
+                return self._json(tymy.seznam())
+            if akce == "tymy-prevzit":
+                return self._json(tymy.prevezmi())
+            if akce == "tym-uloz":
+                return self._json({"tym": tymy.uloz(payload.get("tym"))})
+            if akce == "tym-smaz":
+                return self._json(tymy.smaz(str(payload.get("tym") or "")))
+            if akce == "tym-presun":
+                return self._json(tymy.presun(aid, str(payload.get("tym") or "")))
+            if akce == "tym-vazba":
+                return self._json(tymy.vazba(str(payload.get("od") or ""), str(payload.get("komu") or ""), payload.get("co")))
+            if akce == "tym-cteni":
+                return self._json(tymy.cteni(str(payload.get("tym") or ""), hub=HUB))
+            if akce == "tym-poslat":
+                komu = payload.get("komu")
+                return self._json(tymy.posli(str(payload.get("tym") or ""), payload.get("text"),
+                                             komu if isinstance(komu, list) else None, hub=HUB))
+            if akce == "tym-rozhodnout":
+                r = payload.get("rozhodnuti")
+                return self._json(tymy.rozhodni_v_tymu(str(payload.get("tym") or ""), r if isinstance(r, list) else [], hub=HUB))
+            if akce == "ukoly":
+                return self._json(tymy.ukoly(HUB))
+            if akce == "ukoly-poslat":
+                r = payload.get("rozhodnuti")
+                return self._json(tymy.rozhodni(r if isinstance(r, list) else [], HUB))
             if akce == "pamet":
                 return self._json({"text": postavy.pamet(aid)})
             if akce == "pamet-uloz":
@@ -3476,10 +3502,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"uloha": naplanovane.prepni(aid, payload.get("zapnuto"))})
             if akce == "plan-spust":
                 return self._json(naplanovane.spust(aid))
-        except (postavy.Chyba, naplanovane.Chyba) as exc:
+        except (postavy.Chyba, naplanovane.Chyba, tymy.Chyba) as exc:
             return self._json({"error": str(exc)}, 400)
         agenti = postavy.seznam()
-        return self._json({"agenti": agenti, "ulohy": naplanovane.seznam(), "domov": core.HOME,
+        return self._json({"agenti": agenti, "ulohy": naplanovane.seznam(), "domov": core.HOME, **tymy.seznam(),
+                           "sekce": vlakno.enabled(), "tymy_plugin": tymy.plugin_bezi(),
                            "pocitace": naplanovane.pocitace(), "chaty": postavy.vsechny_chaty(),
                            "sablony": postavy.SABLONY, "styly": list(postavy.STYLY),
                            "napojeni": sorted((core._claude_json().get("mcpServers") or {}).keys())})
@@ -3988,6 +4015,7 @@ def start():
     # Naplánované úlohy: v nastavený čas nový tab s Claudem a zadáním (hub/naplanovane.py).
     from . import naplanovane
     naplanovane.start(HUB)
+    tymy.spust(HUB)             # answers of agents a restart interrupted
     # Napojení se spouštějí až při použití (hub/mcp_lina.py, tools/mcp_lazy.py).
     from . import mcp_lina
     mcp_lina.start()

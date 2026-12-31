@@ -239,6 +239,11 @@
       akce.appendChild(b);
       if (o.acted_at) akce.appendChild(el('span', 'ozn-stitek', 'chat s Claudem už máš otevřený'));
     }
+    if (o.tym && o.tym.id && global.HubTymy) {
+      const b = el('button', 'btn primary', 'Otevřít tým');
+      b.onclick = () => { zavritPanel(); gw({akce: 'zavrit', ids: [o.id]}).then(nacti).catch(() => {}); global.HubTymy.otevri(o.tym); };
+      akce.appendChild(b);
+    }
     const z = el('button', 'btn ghost', 'Zavřít');
     z.onclick = async () => {
       try { await gw({akce: 'zavrit', ids: [o.id]}); } catch (e) { if (io) io.toast(e.message); return; }

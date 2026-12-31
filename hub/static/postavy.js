@@ -104,7 +104,8 @@
     const dalsi = plany.filter((u) => u.zapnuto !== false && u.dalsi).sort((x, y) => x.dalsi - y.dalsi)[0];
     if (dalsi) return {druh: 'plan', text: 'Další práce ' + kdyText(dalsi.dalsi)};
     if (plany.length) return {druh: 'stoji', text: 'Pozastavený'};
-    return {druh: 'klid', text: 'Připravený, napiš mu'};
+    // Práce mimo plány Aladina (vlastní spouštěč) a body k rozhodnutí zná stránka týmů.
+    return (global.HubTymy && global.HubTymy.zapnuto() && global.HubTymy.stavKarty(a.id)) || {druh: 'klid', text: 'Připravený, napiš mu'};
   }
   function stavRadek(a) {
     const r = el('span', 'ps-stav');
@@ -132,6 +133,7 @@
   async function nacti() {
     try {
       DATA = await IO.api('agenti');
+      if (IO.sekce) IO.sekce(DATA.sekce);
       nacteno = true;
     } catch (e) {
       chyba(e);
@@ -179,27 +181,52 @@
   function kresli() {
     if (!PAGE || PAGE.hidden) return;
     const a = POHLED.id ? agent(POHLED.id) : null;
+    const tymy = global.HubTymy && global.HubTymy.zapnuto() ? global.HubTymy : null;
+    PAGE.classList.toggle('tymy', !!tymy && ['tym', 'sdileny', 'ukoly'].includes(POHLED.co));
     const vlakno = POHLED.co === 'vlakno' && !!a && !!global.HubVlakno && global.HubVlakno.zapnuto();
     PAGE.classList.toggle('vlakno', vlakno);
     if (vlakno) return global.HubVlakno.show(vnitrek(), a, {list: () => jdi('seznam'), detail: () => jdi('detail', a.id)});
     if (POHLED.co === 'detail' && a) return kresliDetail(a);
     if (POHLED.co === 'editor') return kresliEditor(a || POHLED.navrh || null);
+    if (tymy) {
+      const box = el('div');
+      if (tymy.stranka(box, POHLED, {hlava, karta})) return vnitrek().replaceChildren(...box.childNodes);
+    }
     return kresliSeznam();
   }
 
   /* ── seznam ───────────────────────────────────────────────────────────── */
 
   let hledat = '';
-  function kresliSeznam() {
-    const box = vnitrek();
-    box.replaceChildren();
+  /* Nadpis stránky; s týmy (tymy.js) i přepínač Agenti | Úkoly. */
+  function hlava(co) {
     const hlava = el('div', 'pp-head');
     hlava.appendChild(el('h1', null, 'Agenti'));
+    if (global.HubTymy && global.HubTymy.zapnuto()) hlava.appendChild(global.HubTymy.prepinac(co));
     hlava.appendChild(el('span', 'spacer'));
     const imp = tl('Importovat', 'ghost', () => importovat());
     imp.title = 'Přidat agenta ze souboru .aladin-agent.json, který ti někdo poslal';
     hlava.append(imp, tl('+ Nový agent', 'primary', () => jdi('editor')));
-    box.appendChild(hlava);
+    return hlava;
+  }
+  /* Týmy a úkoly dřív kreslil plugin; dvojmo by se pletly, tak se jen nabídne výměna. */
+  function pluginTymu() {
+    const r = el('div', 'ps-ceka');
+    const t = el('div', 'ps-ceka-text');
+    t.append(el('b', null, 'Týmy a úkoly už umí Aladin sám'),
+      el('span', null, 'Týmy i s šipkami se převezmou z pluginu Agenti a ten se vypne. Co agenti dělají na pozadí, uvidíš dál.'));
+    const b = tl('Přepnout', 'primary', async () => {
+      b.disabled = true;
+      try { await IO.api('agenti', {akce: 'tymy-prevzit'}); location.reload(); } catch (e) { chyba(e); b.disabled = false; }
+    });
+    r.append(t, b);
+    return r;
+  }
+  function kresliSeznam() {
+    const box = vnitrek();
+    box.replaceChildren(hlava('agenti'));
+    if (DATA.tymy_plugin && !(IO.firma && IO.firma())) box.appendChild(pluginTymu());
+    if (global.HubTymy && global.HubTymy.zapnuto()) box.append(global.HubTymy.zalozky(''), global.HubTymy.prehled());
     box.appendChild(el('p', 'ps-lead',
       'Pomocník se jménem a jedním úkolem. Napíšeš mu, když něco potřebuješ, nebo pracuje sám v čas, který určíš. ' +
       'Do kteréhokoli chatu ho přivoláš napsáním @jméno.'));
@@ -325,6 +352,7 @@
       {icon: 'i-gear', label: 'Upravit', run: () => jdi('editor', a.id)},
       {icon: 'i-copy', label: 'Duplikovat', run: () => duplikovat(a)},
       {icon: 'i-download', label: 'Exportovat (sdílet souborem)', run: () => exportovat(a)},
+      ...(global.HubTymy ? global.HubTymy.presunout(a) : []),
       {icon: 'i-trash', label: 'Smazat', color: 'var(--red)', run: () => smazat(a)},
     ], {title: a.nazev});
   }
@@ -1133,7 +1161,9 @@
   global.HubPostavy = {
     ukaz, skryj, videt, nacti, najdiZminku, zminka, pripojNapovedu, avatar, tvar,
     seznam: () => DATA.agenti,
-    agent, stavAgenta,
+    agent, stavAgenta, data: () => DATA, pohled: () => POHLED,
+    /* Kdy agent podle plánu začne příště (0 = plán nemá). */
+    dalsi: (id) => Math.min(...planyAgenta(id).filter((u) => u.zapnuto !== false && u.dalsi).map((u) => u.dalsi), Infinity),
     /* Agent chatu (seznam chatů v hub.js ukáže jeho ikonu místo běžné). */
     proChat: (chat) => (chat && DATA.chaty[chat] ? agent(DATA.chaty[chat]) : null),
     /* Nový chat agenta známý dřív, než se seznam znovu načte ze serveru. */
