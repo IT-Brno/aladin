@@ -108,14 +108,14 @@ def _cisti(text):
 
 
 def pridej(chat, text, id_, baterie=False):
-    """Uloží zprávu do fronty konverzace. Stejné `id` podruhé nic nepřidá.
+    """Uloží zprávu do fronty konverzace. Stejné `id` v témže chatu podruhé nic nepřidá.
     `baterie` = zpráva hlídače baterie, projde i při zastavené práci."""
     _nacti()
     text = _cisti(text)
     id_ = re.sub(r"[^A-Za-z0-9_-]", "", str(id_ or ""))[:40] or f"z{int(time.time() * 1000)}"
     with _lock:
         for p in _polozky:
-            if p["id"] == id_:
+            if p["id"] == id_ and p["chat"] == chat:
                 return _verejne(p)
         if sum(1 for p in _polozky if p["chat"] == chat) >= MAX_VE_FRONTE:
             raise ValueError("Ve frontě je moc zpráv — počkej, až je Claude převezme.")

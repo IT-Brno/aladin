@@ -246,7 +246,7 @@
       for (let i = 0; !tab.id && i < 50; i++) await new Promise((r) => setTimeout(r, 100));
       if (!tab.id) throw new Error('Chat se ještě otevírá, zkus to znovu.');
       IO.probudit(tab);
-      const r = await IO.api('fronta', {tab: tab.id, id: 'vl' + Date.now().toString(36), text});
+      const r = await IO.api('fronta', {tab: tab.id, id: 'vl' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), text});
       if (r && r.ok === false) throw new Error((r.stopka && r.stopka.text) || r.error || 'Neodesláno.');
     } else {
       TAB[aid] = IO.otevriTab(a, chat, text);

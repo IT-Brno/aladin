@@ -78,6 +78,12 @@ class Zaklad(unittest.TestCase):
 
 
 class Uprava(Zaklad):
+    def test_stejne_id_v_jinem_chatu_se_neztrati(self):
+        fronta.pridej("chat1", "rozhodnuti", "vl1")
+        fronta.pridej("chat2", "rozhodnuti", "vl1")
+        fronta.pridej("chat2", "rozhodnuti", "vl1")                    # a retry adds nothing
+        self.assertEqual([len(fronta.seznam(c)) for c in ("chat1", "chat2")], [1, 1])
+
     def test_uprav_ceka(self):
         fronta.pridej("chat1", "ahoj", "a1")
         r = fronta.uprav("chat1", "a1", "nový text")
