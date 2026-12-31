@@ -693,6 +693,13 @@
     sheetRender();
   }
 
+  /* Tatáž stránka s jiným obsahem (přepínač uvnitř nabídky). */
+  function sheetReplace(title, items) {
+    if (!sheetIsOpen()) return;
+    sheet.stack[sheet.stack.length - 1] = {title, items};
+    sheetRender();
+  }
+
   function sheetClose() {
     if (!sheet.el || sheet.el.hidden) return;
     sheet.stack = [];
@@ -725,7 +732,48 @@
         }
         continue;
       }
-      const b = el('button', 'plus-row' + (item.on ? ' on' : ''));
+      if (item.pozn) {
+        list.appendChild(el('div', 'plus-sheet-pozn', item.pozn));
+        continue;
+      }
+      if (item.prepinac) {
+        const seg = el('div', 'plus-seg');
+        seg.setAttribute('role', 'tablist');
+        for (const v of item.prepinac) {
+          const s1 = el('button', v.on ? 'on' : '');
+          s1.setAttribute('role', 'tab');
+          s1.setAttribute('aria-selected', v.on ? 'true' : 'false');
+          s1.innerHTML = icon(v.icon) + '<span></span>';
+          s1.lastElementChild.textContent = v.label;
+          s1.onclick = (ev) => { ev.stopPropagation(); if (!v.on) v.run(ev); };
+          seg.appendChild(s1);
+        }
+        list.appendChild(seg);
+        continue;
+      }
+      if (item.karta) {
+        const k = item.karta;
+        const box = el('div', 'plus-karta');
+        box.innerHTML = icon(k.icon) + '<span class="plus-row-t"><span class="plus-row-d"></span><b></b></span>';
+        if (k.barva) box.firstElementChild.style.color = k.barva;
+        box.querySelector('.plus-row-d').textContent = k.nad;
+        box.querySelector('b').textContent = k.text;
+        if (k.pod) box.querySelector('.plus-row-t').appendChild(el('span', 'plus-row-d', k.pod));
+        if (k.akce) {
+          const a = el('button', 'plus-karta-akce', k.akce.label);
+          a.title = k.akce.title || '';
+          a.onclick = (ev) => {
+            if (Date.now() - sheet.openedAt < 250) return;
+            ev.stopPropagation();
+            sheetClose();
+            k.akce.run(ev);
+          };
+          box.appendChild(a);
+        }
+        list.appendChild(box);
+        continue;
+      }
+      const b = el('button', 'plus-row' + (item.on ? ' on' : '') + (item.tlumene ? ' tlumene' : ''));
       b.innerHTML = icon(item.icon || 'i-dot') +
         '<span class="plus-row-t"><span class="plus-row-l"></span><span class="plus-row-d"></span></span>' +
         '<span class="plus-row-v"></span>' +
@@ -739,6 +787,8 @@
       const v = b.querySelector('.plus-row-v');
       if (item.value) v.textContent = item.value; else v.remove();
       if (item.color) b.style.color = item.color;
+      if (item.barva) b.firstElementChild.style.color = item.barva;       // jen ikona, text zůstává čitelný
+      if (item.on) b.setAttribute('aria-current', 'true');
       b.onclick = (ev) => {
         // Doznívající ťuknutí, které panel otevřelo, nesmí rovnou vybrat první řádek.
         if (Date.now() - sheet.openedAt < 250) return;
@@ -758,7 +808,7 @@
   }
 
   // Pro hub.js: showMenu se při otevřeném panelu vykreslí do něj (úvod, místo).
-  global.HubSheet = {open: sheetOpen, push: sheetPush, close: sheetClose, isOpen: sheetIsOpen};
+  global.HubSheet = {open: sheetOpen, push: sheetPush, replace: sheetReplace, close: sheetClose, isOpen: sheetIsOpen};
 
   function install(tab, io) {
     const term = tab.term;

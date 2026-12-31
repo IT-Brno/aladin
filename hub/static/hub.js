@@ -3986,63 +3986,79 @@ async function novyChatJinde(prepni) {
   newChatHere();
 }
 
+/* Prostory kolegů jsou v nabídce pod jedním řádkem: bývá jich nejvíc a otevírají se nejmíň.
+   Vybraný zůstává vidět rovnou, dva a méně se nesbalují. */
+const KOLEGU_PRIMO = 2;
+function mistoKolegove(radky, titulek) {
+  const kolik = radky.length;
+  if (kolik <= KOLEGU_PRIMO) return radky;
+  return [...radky.filter((r) => r.on),
+          {icon: 'i-users', barva: 'var(--green)', label: 'Prostory kolegů', value: String(kolik), more: true,
+           run: () => HubSheet.push(titulek || 'Prostory kolegů', radky)}];
+}
+
 async function mistoMenu(ev) {
   ev.preventDefault();
   ev.stopPropagation();
   const btn = ev.currentTarget;
   const cfg = STATE.config || {};
-  const items = [];
+  const nahore = [];
   // Začatý chat zůstává, kde je. Řekne se to hned nahoře a volby pod tím platí pro nový.
   const zacaty = !!(ACTIVE && ACTIVE.kind !== 'shell' &&
     (onServer() ? (ACTIVE.chat || ACTIVE.resume) : ACTIVE.misto && ACTIVE.mistoPevne));
   if (zacaty) {
-    items.push({info: [{k: 'Tenhle chat', v: mistoText().text}]});
+    const m = mistoText();
     const chat = ACTIVE.chat || ACTIVE.resume;
     const p = chat && !STATE.guest && (!onServer() || HubPocitac.jePocitac()) ? prenosMoznost() : null;
-    if (p) {
-      const na = p.smer === 'na-server';
-      const tab = ACTIVE;
-      items.push({icon: na ? 'i-hub' : 'i-laptop', label: p.pokracovat, color: na ? 'var(--cloud)' : 'var(--pc)',
-                  desc: 'Tenhle chat se přesune ' + (na ? 'na server' : 'na počítač') + ' a tady se zavře.',
-                  run: () => prenosPoslat(chat, tab.title)});
-    }
-    items.push({heading: (p ? 'Jinam začatý chat přesunout nejde.' : 'Začatý chat přesunout nejde.') + ' Nový chat:'});
+    const tab = ACTIVE;
+    nahore.push({karta: {icon: m.ico, barva: m.tecka, nad: 'Tenhle chat běží', text: m.text,
+      pod: p ? '' : 'Začatý chat přesunout nejde.',
+      akce: p ? {icon: p.smer === 'na-server' ? 'i-hub' : 'i-laptop', label: p.pokracovat,
+                 title: 'Chat se přesune ' + (p.smer === 'na-server' ? 'na server' : 'na počítač') + ' a tady se zavře.',
+                 run: () => prenosPoslat(chat, tab.title)} : null}});
+    nahore.push({heading: 'Nový chat jinde'});
   }
+  const titulek = zacaty ? '' : 'Kde chat poběží';
+  /* Dvě strany, vidět je vždy jen jedna. Každý prostor je tak v nabídce jednou. */
+  const strany = {pc: null, server: null};
+  let strana = onServer() ? 'server' : 'pc';
+  const kresli = () => {
+    const maObe = strany.pc && strany.server;
+    return [...nahore,
+      ...(maObe ? [{prepinac: [['pc', 'Na počítači', 'i-laptop'], ['server', 'Na serveru', 'i-hub']].map(([k, label, ico]) => ({
+        label, icon: ico, on: strana === k, run: () => { strana = k; HubSheet.replace(titulek, kresli()); }}))}] : []),
+      ...strany[strana]];
+  };
   if (onServer()) {
     await vcas(loadProstory(10000), 2500, null);
     const now = prostor();
     const g = STATE.guest;
-    const f = prostorFirma();
-    const kdo = g ? (g.owner_name || '?') + (f ? ' · ' + f.nazev : '') : f ? f.nazev : 'Osobní';
     // Vybrané místo u začatého chatu = nový chat tady; jiné = okno přejde tam.
     const jdi = (slug) => () => { if (slug !== now) setProstor(slug); if (zacaty) newChatHere(); };
-    if (HubServer.localBack()) items.push({heading: 'Na serveru – běží i s vypnutým počítačem'});
-    items.push({icon: 'i-user', label: g ? 'Osobní · ' + (g.owner_name || '?') : 'Osobní',
-                on: !now, color: 'var(--cloud)', run: jdi('')});
+    const tady = [{pozn: 'Běží dál i s vypnutým počítačem.'}];
+    if (g) tady.push({heading: 'Prostor: ' + (g.owner_name || '?')});
+    tady.push({icon: 'i-user', label: 'Osobní', on: !now, barva: 'var(--cloud)', run: jdi('')});
     for (const fi of firmyList()) {
-      items.push({icon: 'i-folder', label: fi.nazev + ' · ' + ROLE_FIRMY[fi.role], on: now === fi.zkratka,
-                  color: 'var(--firma)', run: jdi(fi.zkratka)});
+      tady.push({icon: 'i-folder', label: fi.nazev, value: ROLE_FIRMY[fi.role], on: now === fi.zkratka,
+                 barva: 'var(--firma)', run: jdi(fi.zkratka)});
     }
-    if (g || PROSTORY.kam.length) {
-      items.push({heading: 'Prostory, kam máš přístup'});
-      if (g) items.push({icon: 'i-hub', label: 'Zpět do svého prostoru', run: () => prostorJdi(0)});
-      for (const k of PROSTORY.kam) {
-        const tady = !!(g && g.owner === k.id);
-        items.push({icon: 'i-lock', on: tady, color: 'var(--green)',
-                    label: prostorKdo(k) + ' · ' + k.label + (k.pres === 'vsem' ? ' (všem)' : ''),
-                    run: () => { if (!tady) prostorJdi(k.id); }});
-      }
-    }
+    if (g) tady.push({icon: 'i-back', label: 'Zpět do svého prostoru', run: () => prostorJdi(0)});
+    tady.push(...mistoKolegove(PROSTORY.kam.map((k) => {
+      const zde = !!(g && g.owner === k.id);
+      return {icon: 'i-lock', on: zde, barva: 'var(--green)', label: prostorKdo(k),
+              value: k.label + (k.pres === 'vsem' ? ' (všem)' : ''),
+              run: () => { if (!zde) prostorJdi(k.id); }};
+    })));
+    strany.server = tady;
     if (window.HubServer && HubServer.localBack()) {
-      items.push({heading: 'Na počítači'});
-      items.push({icon: 'i-laptop', label: 'Počítač', color: 'var(--pc)',
-                  desc: 'Chaty na serveru běží dál.', run: () => HubServer.backTo('local')});
+      strany.pc = [{icon: 'i-laptop', label: 'Zpátky na počítač', barva: 'var(--pc)',
+                    desc: 'Chaty na serveru běží dál.', run: () => HubServer.backTo('local')}];
     }
   } else {
-    /* Dvě skupiny podle toho, co chat počítá:
-         Na tomhle počítači → jen počítač, nebo s poznámkami a napojením z prostoru na serveru
-                              (podle toho i kam se ukládají chaty),
-         Na serveru         → okno se otevře rovnou v tom prostoru (naServer). */
+    /* Podle toho, co chat počítá:
+         Na počítači → jen počítač, nebo s poznámkami a napojením z prostoru na serveru
+                       (podle toho i kam se ukládají chaty),
+         Na serveru  → okno se otevře rovnou v tom prostoru (naServer). */
     const servers = cfg.gw_servers || [];
     const kde = pcProstor();
     const t = ACTIVE && ACTIVE.misto ? ACTIVE : null;
@@ -4051,60 +4067,69 @@ async function mistoMenu(ev) {
                                        firma: cfg.gw_space ? '' : (cfg.gw_firma || '')} : {kde: 'pc'});
     const vyberMisto = (prepni) => () => (zacaty ? novyChatJinde(prepni) : prepni());
     const vic = servers.length > 1;
-    items.push({heading: 'Na tomhle počítači' + (servers.length ? ' – poznámky z prostoru' : '')});
-    items.push({icon: 'i-laptop', label: 'Jen počítač', on: ted.kde !== 'server', color: 'var(--pc)',
-                run: vyberMisto(async () => {
-                  if (kde && !(await napojeniZeServeru(false))) return false;
-                  renderMistoChips();
-                  await mistoTabu({kde: 'pc'});
-                })});
-    const tam = [];                                  // skupina Na serveru
+    const doma = [{icon: 'i-laptop', label: 'Jen počítač', on: ted.kde !== 'server', barva: 'var(--pc)',
+      desc: servers.length ? 'Bez poznámek a napojení ze serveru' : '',
+      run: vyberMisto(async () => {
+        if (kde && !(await napojeniZeServeru(false))) return false;
+        renderMistoChips();
+        await mistoTabu({kde: 'pc'});
+      })}];
+    const tam = [];                                  // strana Na serveru
+    if (servers.length) {
+      doma.unshift({pozn: 'Poznámky a napojení vezme z místa, které vybereš.'});
+      tam.push({pozn: 'Běží dál i s vypnutým počítačem.'});
+    }
     const prostory = await Promise.all(servers.map((sv) => sv.logged_in
       ? vcas(api('account', {action: 'spaces', server: sv.server}).catch((e) => ({error: e.message})), 3000, {error: 'pomalé'})
       : Promise.resolve({error: 'nepřihlášený'})));
     servers.forEach((sv, i) => {
-      const jmeno = zkratkaServeru(sv.server);
-      if (!sv.logged_in) {
-        tam.push({icon: 'i-user', label: jmeno + ' · Přihlásit se…', color: 'var(--cloud)',
-                    run: () => { prihlasitZnovu(sv.server); }});
-        return;
-      }
+      // Jméno serveru jednou jako nadpis, ne před každým prostorem.
+      const jmeno = hostOfServer(sv.server).replace(/^(www|aladin)\./, '');
       const res = prostory[i] || {};
-      // Přihlášení vypršelo (třeba po změně hesla): server prostory nedá a v nabídce by zbylo
-      // jen holé „Osobní“ bez firem a cizích prostorů — místo toho rovnou nabídka přihlášení.
-      if (res.error && /přihl|vypršel|401/i.test(String(res.error))) {
-        tam.push({icon: 'i-user', label: jmeno + ' · Přihlásit se znovu…', color: 'var(--cloud)',
-                    run: () => { prihlasitZnovu(sv.server); }});
+      // Přihlášení chybí nebo vypršelo (třeba po změně hesla): server prostory nedá a v nabídce by
+      // zbylo jen holé „Osobní“ bez firem a cizích prostorů — místo toho rovnou nabídka přihlášení.
+      const vyprselo = sv.logged_in && res.error && /přihl|vypršel|401/i.test(String(res.error));
+      if (!sv.logged_in || vyprselo) {
+        if (vic) tam.push({heading: jmeno});
+        tam.push({icon: 'i-user', label: vyprselo ? 'Přihlásit se znovu…' : 'Přihlásit se…', value: vic ? '' : jmeno,
+                  barva: 'var(--cloud)', run: () => { prihlasitZnovu(sv.server); }});
         return;
       }
       const seznam = (res.spaces && res.spaces.length) ? res.spaces : [{id: 0, name: '', label: ''}];
+      const moje = {doma: [], tam: []};
+      const cizi = {doma: [], tam: []};
       for (const sp of seznam) {
         const zde = ted.kde === 'server' && hostOfServer(ted.server) === hostOfServer(sv.server) &&
                     Number(ted.prostor || 0) === Number(sp.id || 0) && (ted.firma || '') === (sp.id ? '' : (sp.firma || ''));
         const vyber = {kde: 'server', server: sv.server, prostor: Number(sp.id || 0), firma: sp.id ? '' : (sp.firma || ''),
                        nazev: sp.firma || sp.id ? sp.name : ''};
         const vzhled = {icon: sp.firma ? 'i-folder' : sp.id ? 'i-lock' : 'i-user',
-                        color: sp.firma ? 'var(--firma)' : 'var(--cloud)',
-                        label: (vic ? jmeno + ' · ' : '') + (sp.firma || sp.id ? sp.name : 'Osobní')};
-        tam.push({...vzhled, run: () => { setTimeout(() => naServer(sv, sp), 0); }});
+                        barva: sp.firma ? 'var(--firma)' : sp.id ? 'var(--green)' : 'var(--cloud)',
+                        label: sp.firma || sp.id ? sp.name : 'Osobní'};
+        const kam = sp.id && !sp.firma ? cizi : moje;
+        kam.tam.push({...vzhled, run: () => { setTimeout(() => naServer(sv, sp), 0); }});
         // Správa předplatného: v tom prostoru Claude z počítače pracovat nesmí, jen na serveru.
         if (sp.pracovat === false) continue;
-        items.push({...vzhled, on: zde,
-                    run: vyberMisto(async () => {
-                      if (zde && !zacaty) return;
-                      if (!(await vyberPcProstor(sv, sp))) return false;   // výchozí místo + mosty pro tenhle server
-                      await mistoTabu(vyber);
-                      renderMistoChips();
-                    })});
+        kam.doma.push({...vzhled, on: zde,
+                       run: vyberMisto(async () => {
+                         if (zde && !zacaty) return;
+                         if (!(await vyberPcProstor(sv, sp))) return false;   // výchozí místo + mosty pro tenhle server
+                         await mistoTabu(vyber);
+                         renderMistoChips();
+                       })});
+      }
+      for (const [kam, k] of [[doma, 'doma'], [tam, 'tam']]) {
+        if (vic && moje[k].length + cizi[k].length) kam.push({heading: jmeno});
+        kam.push(...moje[k], ...mistoKolegove(cizi[k], 'Prostory kolegů' + (vic ? ' · ' + jmeno : '')));
       }
     });
-    if (tam.length) items.push({heading: 'Na serveru – běží i s vypnutým počítačem'}, ...tam);
-    items.push({icon: 'i-plus', label: 'Přidat další server…', run: () => { prihlasitZnovu(''); }});
+    tam.push({icon: 'i-plus', label: servers.length ? 'Přidat další server…' : 'Přihlásit se k serveru…', tlumene: true,
+              run: () => { prihlasitZnovu(''); }});
+    strany.pc = doma;
+    strany.server = tam;
   }
   // Stejná nabídka na počítači (u čipu) i na telefonu (panel zespodu).
-  if (window.HubSheet) return HubSheet.open(zacaty ? '' : 'Kde chat poběží', items, btn);
-  const b = btn.getBoundingClientRect();
-  showMenu(b.left, b.top - 4, items, {above: true});
+  HubSheet.open(titulek, kresli(), btn);
 }
 
 /* Uvítání. Není to jen ozdoba — je to jediná obrazovka, kterou člověk vidí,

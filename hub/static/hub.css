@@ -6773,6 +6773,34 @@ html body .composer-chip.composer-moznosti .lbl { font-size: 13px; }
 .plus-row > .ico.plus-row-chk { color: var(--cloud); font-size: 18px; }
 .plus-row > .ico.plus-row-chev { font-size: 16px; margin-left: -4px; }
 .plus-row.on .plus-row-l { font-weight: 600; }
+.plus-row.tlumene { color: var(--dim); }
+.plus-sheet-pozn { padding: 2px 12px 8px; font-size: 13px; line-height: 1.4; color: var(--dim); }
+/* Přepínač uvnitř nabídky (Na počítači / Na serveru). */
+.plus-seg {
+  display: flex; gap: 4px; margin: 4px 4px 8px; padding: 4px;
+  border-radius: 14px; background: var(--bg);
+}
+.plus-seg button {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 42px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--dim); font: inherit; font-size: 14.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.plus-seg button:hover { color: var(--fg-bright); }
+.plus-seg button.on { background: var(--card-hover); color: var(--fg-bright); }
+.plus-seg .ico { flex: none; font-size: 17px; }
+/* Kde běží otevřený chat, s tlačítkem na přesun. */
+.plus-karta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 13px; margin: 4px; padding: 10px 12px;
+  border-radius: 12px; background: var(--bg);
+}
+.plus-karta > .ico { flex: none; font-size: 20px; }
+.plus-karta b { font-size: 14.5px; font-weight: 600; color: var(--fg-bright); overflow-wrap: anywhere; }
+.plus-karta-akce {
+  flex: 1 1 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: transparent; color: var(--fg-bright); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.plus-karta-akce:hover { background: var(--card-hover); }
+.plus-karta + .plus-sheet-h { border-top: 0; }
 
 /* Na počítači: panel „+“ jako nabídka nad polem, bez ztmavení okna. */
 .plus-sheet.pop .plus-sheet-bg { background: transparent; }
@@ -6790,6 +6818,14 @@ html body .composer-chip.composer-moznosti .lbl { font-size: 13px; }
 .plus-sheet.pop .plus-row-d { font-size: 11.5px; }
 .plus-sheet.pop .plus-row-v { font-size: 12.5px; }
 .plus-sheet.pop .plus-sheet-h { padding: 8px 10px 3px; font-size: 11.5px; }
+.plus-sheet.pop .plus-sheet-pozn { padding: 0 10px 6px; font-size: 12px; }
+.plus-sheet.pop .plus-seg { margin: 2px 2px 8px; border-radius: 11px; }
+.plus-sheet.pop .plus-seg button { min-height: 32px; font-size: 13px; border-radius: 8px; }
+.plus-sheet.pop .plus-seg .ico { font-size: 15px; }
+.plus-sheet.pop .plus-karta { margin: 2px; gap: 9px 11px; padding: 9px 10px; border-radius: 11px; }
+.plus-sheet.pop .plus-karta > .ico { font-size: 17px; }
+.plus-sheet.pop .plus-karta b { font-size: 13.5px; }
+.plus-sheet.pop .plus-karta-akce { min-height: 32px; font-size: 13px; border-radius: 8px; }
 
 /* ── Statistiky správce: celý tým na jedné stránce (stats.js, prehledSpravce) ──
    Interní fialově, externí z registrace šedě; klik na řádek rozbalí kartu člověka. */

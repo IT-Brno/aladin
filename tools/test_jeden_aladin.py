@@ -72,8 +72,9 @@ class Misto(unittest.TestCase):
 
     def test_nabidka_ma_dve_skupiny(self):
         menu = funkce(HUB, "mistoMenu")
-        for skupina in ("Na tomhle počítači", "Na serveru – běží i s vypnutým počítačem"):
+        for skupina in ("'Na počítači'", "'Na serveru'", "Běží dál i s vypnutým počítačem", "HubSheet.replace("):
             self.assertIn(skupina, menu)
+        self.assertIn("'Prostory kolegů'", HUB)                    # kolegové pod jedním řádkem
         for zbytek in ("Celé okno", "Otevřít server", "Počítá počítač"):
             self.assertNotIn(zbytek, HUB)
 

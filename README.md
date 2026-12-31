@@ -561,9 +561,9 @@ Co se nesmí stát:
   i chaty otevřené před zavřením appky.
 - V prostoru na serveru se nic dalšího nezamyká, přihlášení tam hlídá brána.
 
-Čip dole u pole na psaní má dvě skupiny. **Na tomhle počítači** chat počítá počítač, buď
+Čip dole u pole na psaní má nahoře přepínač. **Na počítači** chat počítá počítač, buď
 sám, nebo s poznámkami a napojením z vybraného prostoru. **Na serveru** běží i s vypnutým
-počítačem: okno se otevře rovnou ve vybraném prostoru a vezme s sebou rozepsaný text. Zpátky
+počítačem (prostory kolegů jsou pod jedním řádkem): okno se otevře rovnou ve vybraném prostoru a vezme s sebou rozepsaný text. Zpátky
 vede *Počítač* v tomtéž čipu. Příště se appka otevře tam, kde skončila.
 
 Jak to drží pohromadě:
