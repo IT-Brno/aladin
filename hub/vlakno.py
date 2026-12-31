@@ -163,9 +163,9 @@ def working(hub):
     return out
 
 
-def status(hub):
+def status(hub, busy=None):
     """Light poll for the left panel: who works, when each thread last changed."""
-    chats, busy = postavy.vsechny_chaty(), working(hub)
+    chats, busy = postavy.vsechny_chaty(), working(hub) if busy is None else busy
     out = {}
     for chat, aid in chats.items():
         path = cteni.path_for(chat)
@@ -180,7 +180,9 @@ def status(hub):
     return {"agenti": out, "chaty": chats}
 
 
-def thread(aid, limit=100, hub=None):
+def thread(aid, limit=100, hub=None, busy=None):
+    """`busy` = result of working(). It goes through every open tab and its processes,
+    so whoever asks for more agents at once finds out once and passes it on."""
     if not postavy.najdi(aid):
         raise postavy.Chyba("Takový agent není.")
     found = []
@@ -193,7 +195,7 @@ def thread(aid, limit=100, hub=None):
                 pass
     found.sort(reverse=True)
     from . import tymy
-    runs, busy, tymove = _runs(aid), working(hub), tymy.chaty_tymu()
+    runs, busy, tymove = _runs(aid), working(hub) if busy is None else busy, tymy.chaty_tymu()
     vnejsi = _vnejsi(aid)
     messages, chats = vnejsi[0], []
     for mtime, chat, path in found[:MAX_CHATS]:

@@ -629,8 +629,20 @@
   const SLOUPCE = [['ty', 'Čeká na tebe'], ['dela', 'Dělá agent'], ['jini', 'Čeká na někoho jiného'], ['hotovo', 'Hotovo dnes']];
   const PRAZDNE = {ty: 'Nic na tebe nečeká.', dela: 'Teď nikdo nepracuje.', jini: 'Na nikoho se nečeká.', hotovo: 'Dnes zatím nic.'};
   const agentiBodu = (u) => [u.aid, ...(u.take || []).map((x) => x[0])].map(agent).filter(Boolean);
+  /* One question at a time: a slow answer must not pile up the next ones behind it.
+     Whoever asked meanwhile (a decision just sent) gets a fresh answer right after. */
+  let ukolyBezi = false, ukolyZnovu = false;
   async function nactiUkoly() {
-    try { UKOLY = await IO.api('agenti', {akce: 'ukoly'}); } catch (e) { if (!UKOLY) chyba(e); return; }
+    if (ukolyBezi) { ukolyZnovu = true; return; }
+    ukolyBezi = true;
+    try { await dotazUkoly(); } finally { ukolyBezi = false; }
+    if (ukolyZnovu) { ukolyZnovu = false; nactiUkoly(); }
+  }
+  async function dotazUkoly() {
+    try { UKOLY = await IO.api('agenti', {akce: 'ukoly'}); } catch (e) {
+      if (!UKOLY && DESKA) DESKA.box.replaceChildren(el('div', 'pp-empty', 'Úkoly se nepodařilo načíst, zkouším to znovu…'));
+      return;
+    }
     STAV = UKOLY.stav || STAV;
     const jsou = new Set(UKOLY.ty.map((u) => u.klic));
     if (!DETAIL) for (const k of VYBER.keys()) if (!jsou.has(k)) VYBER.delete(k);
@@ -889,13 +901,14 @@
   function init(io) {
     IO = io;
     nactiLidi();
+    let cte = false;
     setInterval(() => {
-      if (document.hidden || !zapnuto() || !P().videt()) return;
-      if (ROZHOVOR && ROZHOVOR.box.isConnected) nactiRozhovor();
+      if (document.hidden || !zapnuto() || !P().videt() || cte) return;
+      if (ROZHOVOR && ROZHOVOR.box.isConnected) { cte = true; nactiRozhovor().finally(() => { cte = false; }); }
     }, 2500);
     setInterval(() => {
       if (document.hidden || !zapnuto() || !P().videt()) return;
-      if (DESKA && DESKA.box.isConnected && !DETAIL) nactiUkoly();
+      if (DESKA && DESKA.box.isConnected && !DETAIL && !ukolyBezi) nactiUkoly();
     }, 8000);
     setInterval(() => { if (!document.hidden) nactiLidi(); }, 60000);
   }

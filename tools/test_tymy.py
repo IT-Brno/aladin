@@ -4,6 +4,7 @@ Run: python3 tools/test_tymy.py"""
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -102,6 +103,34 @@ class Tymy(Zaklad):
     def rozhovor(self, **kw):
         return [(z["jmeno"] if z["kdo"] != "clovek" else z.get("jmeno") or "já", z["text"])
                 for z in T.cteni(self.t, **kw)["zpravy"]]
+
+    def test_kdo_pracuje_se_zjistuje_jednou(self):
+        """It looks into every open tab, so once per load and not once per agent."""
+        with mock.patch.object(V, "working", return_value=set()) as w:
+            T.ukoly(self.hub)
+            self.assertEqual(w.call_count, 1)
+            T._PREHLED.update(ts=0.0)
+            busy = V.working(self.hub)
+            V.status(self.hub, busy)
+            T.prehled(self.hub, busy)
+            self.assertEqual(w.call_count, 2)
+
+    def test_vic_oken_najednou_pocita_jednou(self):
+        T._PREHLED.update(ts=0.0)
+        bezi, naraz, volani = [0], [0], []
+
+        def pomalu(hub, busy):
+            bezi[0] += 1
+            naraz[0] = max(naraz[0], bezi[0])
+            volani.append(1)
+            time.sleep(0.05)
+            bezi[0] -= 1
+            return {"stav": {}}
+        with mock.patch.object(T, "_ukoly", pomalu):
+            vlakna = [threading.Thread(target=T.prehled, args=(self.hub, set())) for _ in range(6)]
+            [v.start() for v in vlakna]
+            [v.join() for v in vlakna]
+        self.assertEqual((naraz[0], len(volani)), (1, 1))
 
 
 class Rozdeleni(Tymy):

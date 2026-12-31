@@ -34,6 +34,7 @@ MAX_PREDANI = 2                 # agent -> agent hops caused by one message
 BEHY_DNI, UKOLY_DNI = 3, 3
 _ID = re.compile(r"[a-f0-9]{12}")
 _LOCK = threading.RLock()
+_UKOLY_ZAMEK = threading.RLock()
 _PRACE = {}                     # (team, message, agent) -> job of the running hub
 _VLAKNO = {"bezi": False}
 
@@ -907,21 +908,28 @@ def _vysledek(nazev, texty):
     return None
 
 
-def ukoly(hub=None):
+def ukoly(hub=None, busy=None):
     """Board of the Agents page: what waits for you, what agents do, who else is
     waited for and what got done today."""
+    with _UKOLY_ZAMEK:                  # more windows asking at once wait in a line, not over each other
+        return _ukoly(hub, busy)
+
+
+def _ukoly(hub, busy):
     from . import postavy, vlakno
+    if busy is None:
+        busy = vlakno.working(hub)
     ted = time.time()
     dnes = time.mktime(time.localtime(ted)[:3] + (0, 0, 0, 0, 0, -1))
     od = ted - UKOLY_DNI * 86400
     out = {"ty": [], "dela": [], "jini": [], "hotovo": [], "stav": {}}
     ulozene = [u for u in _nacti()["ukoly"] if (u.get("ts") or 0) > ted - 14 * 86400]
     rozhodnute = _rozhodnute()
-    stavy, stejne = vlakno.status(hub)["agenti"] if hub else {}, {}
+    stavy, stejne = vlakno.status(hub, busy)["agenti"] if hub else {}, {}
     for a in postavy._nacti():
         aid = a["id"]
         try:
-            data = vlakno.thread(aid, 400, hub)
+            data = vlakno.thread(aid, 400, hub, busy)
         except Exception as exc:
             core.log_error("úkoly agenta", exc)
             continue
@@ -988,12 +996,13 @@ def ukoly(hub=None):
 _PREHLED = {"ts": 0.0, "stav": {}}
 
 
-def prehled(hub=None):
+def prehled(hub=None, busy=None):
     """Who works, how many points wait and when each agent last finished (left panel,
     figures of the teams). Asked every few seconds by every window, so kept a while."""
-    if time.time() - _PREHLED["ts"] > 5:
-        _PREHLED.update(ts=time.time(), stav=ukoly(hub)["stav"])
-    return _PREHLED["stav"]
+    with _UKOLY_ZAMEK:                  # whoever waited finds the answer of the one before
+        if time.time() - _PREHLED["ts"] > 5:
+            _PREHLED.update(stav=ukoly(hub, busy)["stav"], ts=time.time())
+        return _PREHLED["stav"]
 
 
 def pro_vlakno(data):

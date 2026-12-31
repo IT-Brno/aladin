@@ -125,14 +125,16 @@
     if (!list.length) list.push(btn('+ Nový agent', 'ag-radek ag-novy', () => IO.ukazAgenty({co: 'editor'})));
     SECTION.lastChild.replaceChildren(...list);
   }
+  let ptaSe = false;
   async function poll() {
-    if (!on() || document.hidden) return;
+    if (!on() || document.hidden || ptaSe) return;
+    ptaSe = true;                       // a slow answer must not pile up the next questions
     try {
       const r = await IO.api('agenti', {akce: 'vlakno-stav'});
       STATUS = r.agenti || {};
       if (global.HubTymy) global.HubTymy.stav(r.ukoly);
       for (const [chat, aid] of Object.entries(r.chaty || {})) P().znamyChat(chat, aid);
-    } catch (_) { return; }
+    } catch (_) { return; } finally { ptaSe = false; }
     tabs();
     panel();
   }
@@ -307,10 +309,12 @@
 
   function init(io) {
     IO = io;
+    let cte = false;
     setInterval(() => {
-      if (!on() || document.hidden || !OPEN || !OPEN.box.isConnected || !P().videt()) return;
+      if (!on() || document.hidden || cte || !OPEN || !OPEN.box.isConnected || !P().videt()) return;
       const aid = OPEN.a.id;
-      load(aid).then(() => draw()).catch(() => { /* next round */ });
+      cte = true;
+      load(aid).then(() => draw()).catch(() => { /* next round */ }).finally(() => { cte = false; });
     }, 3000);
     setInterval(poll, 10000);
     refresh();

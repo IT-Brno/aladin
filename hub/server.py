@@ -3455,7 +3455,8 @@ class Handler(BaseHTTPRequestHandler):
                 limit = payload.get("limit")
                 return self._json(tymy.pro_vlakno(vlakno.thread(aid, limit if isinstance(limit, int) else 100, HUB)))
             if akce == "vlakno-stav":
-                return self._json({**vlakno.status(HUB), "ukoly": tymy.prehled(HUB)})
+                busy = vlakno.working(HUB)
+                return self._json({**vlakno.status(HUB, busy), "ukoly": tymy.prehled(HUB, busy)})
             if akce == "tymy":
                 return self._json(tymy.seznam())
             if akce == "tymy-prevzit":
