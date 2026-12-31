@@ -2023,6 +2023,7 @@ function renderChatsFiltr() {
     filtrProstoryPristi = Date.now() + 60000;
     nactiFiltrProstory().catch(() => {}).finally(() => { filtrProstoryNacitam = false; renderChatsFiltr(); });
   }
+  if (typeof kresliPruh === 'function') kresliPruh();
   const f = chatsFiltr();
   const volby = chatsFiltrVolby();
   const ted = volby.find((x) => x.f === f) || {f, label: f.startsWith('misto:') ? f.slice(6).split('|')[0] : 'Vše'};
@@ -3805,6 +3806,108 @@ function renderPlace() {
   renderMistoChips();
 }
 
+/* ── Places in the strip on the left (prostory.js) ─────────────────────────── */
+let pruhPlanovano = false;
+function kresliPruh() {
+  if (pruhPlanovano || !window.HubProstory) return;
+  pruhPlanovano = true;
+  requestAnimationFrame(() => { pruhPlanovano = false; if (STATE && STATE.config) HubProstory.set(pruhMista()); });
+}
+
+/* What runs and what waits for the person in the tabs of one place. */
+function pruhStav(patri) {
+  const tabs = TABS.filter((t) => !t.exited && t.el && patri(t));
+  return {ceka: tabs.filter((t) => t.ceka).length, dot: tabs.some((t) => t.pracuje)};
+}
+function pruhFiltr(f) {
+  lsSet('hub.chats-filtr', f);
+  archivRezim = false;
+  chatsSig = '';
+  renderChats();
+}
+
+function pruhMista() {
+  const cfg = STATE.config || {};
+  const out = [];
+  if (onServer()) {
+    const g = STATE.guest;
+    const now = prostor();
+    const filtr = chatsFiltr();
+    const vse = !filtr && chatsVse() && hasFirma();
+    const zvolit = (slug) => () => {
+      pruhFiltr('');
+      setChatsVse(false);
+      setProstor(slug);
+    };
+    if (hasFirma()) {
+      out.push({key: 'vse', kind: 'vse', name: 'Vše', sub: 'Chaty ze všech tvých prostorů tady na serveru', on: vse,
+                ...pruhStav(() => true), run: () => { pruhFiltr(''); setChatsVse(true); }});
+    }
+    if (window.HubServer && HubServer.localBack()) {
+      out.push({key: 'pc', name: 'Tento počítač', sub: 'Zpátky na počítač, chaty na serveru běží dál.', ico: 'i-laptop',
+                color: 'var(--pc)', run: () => HubServer.backTo('local')});
+    }
+    out.push({key: 'me', name: g ? 'Můj prostor' : 'Osobní', sub: 'Můj prostor na serveru', ico: 'i-user', color: 'var(--cloud)',
+              on: !g && !now && !vse, ...(g ? {} : pruhStav((t) => !tabProstor(t))),
+              run: g ? () => prostorJdi(0) : zvolit('')});
+    for (const fi of firmyList()) {
+      out.push({key: 'firma:' + fi.zkratka, name: fi.nazev, sub: 'Firemní prostor', on: now === fi.zkratka && !vse,
+                ...pruhStav((t) => tabProstor(t) === fi.zkratka), run: zvolit(fi.zkratka)});
+    }
+    for (const k of PROSTORY.kam) {
+      const zde = !!(g && g.owner === k.id);
+      out.push({key: 'kolega:' + k.id, kind: 'kolega', name: prostorKdo(k), sub: 'Prostor kolegy · ' + k.label,
+                on: zde && !now && !vse, run: () => { if (!zde) prostorJdi(k.id); else zvolit('')(); }});
+    }
+    return out;
+  }
+
+  const filtr = chatsFiltr();
+  const bezMista = (t) => !t.misto || t.misto.kde !== 'server';
+  /* A chat started elsewhere leaves the screen, the same way another window of a chat app would. */
+  const odejit = (klic) => {
+    const m = ACTIVE && ACTIVE.misto;
+    if (ACTIVE && m && ACTIVE.mistoPevne && klic !== (m.kde === 'server' ? mistoKlic(m.server, m.prostor, m.firma) : 'osobni')) activate(null);
+  };
+  out.push({key: 'vse', kind: 'vse', name: 'Vše', sub: 'Chaty z počítače i ze všech prostorů', on: !filtr,
+            ...pruhStav(() => true), run: () => pruhFiltr('')});
+  out.push({key: 'pc', name: 'Jen počítač', sub: 'Bez poznámek a napojení ze serveru', ico: 'i-laptop', color: 'var(--pc)',
+            on: filtr === 'osobni', ...pruhStav(bezMista), run: async () => {
+              pruhFiltr('osobni');
+              odejit('osobni');
+              if (pcProstor() && !(await napojeniZeServeru(false))) return;
+              renderMistoChips();
+              await mistoTabu({kde: 'pc'});
+            }});
+  const servers = (cfg.gw_servers || []).filter((sv) => sv.logged_in);
+  for (const sv of servers) {
+    const nacteno = (FILTR_PROSTORY || []).find((x) => x.server === sv.server);
+    for (const sp of (nacteno ? nacteno.spaces : [{id: 0, name: ''}])) {
+      const firma = sp.id ? '' : (sp.firma || '');
+      const klic = mistoKlic(sv.server, sp.id, firma);
+      const host = hostOfServer(sv.server).replace(/^(www|aladin)\./, '');
+      out.push({key: klic, kind: sp.id && !sp.firma ? 'kolega' : '', name: sp.firma || sp.id ? sp.name : 'Osobní',
+                sub: host, ico: sp.firma || sp.id ? '' : 'i-user', color: sp.firma || sp.id ? '' : 'var(--cloud)',
+                on: filtr === klic,
+                ...pruhStav((t) => !bezMista(t) && mistoKlic(t.misto.server, t.misto.prostor, t.misto.firma) === klic),
+                run: async () => {
+                  pruhFiltr(klic);
+                  odejit(klic);
+                  // A space where the computer's Claude may not work only opens on the server.
+                  if (sp.pracovat === false) return naServer(sv, sp);
+                  if (!(await vyberPcProstor(sv, sp))) return;
+                  await mistoTabu({kde: 'server', server: sv.server, prostor: Number(sp.id || 0), firma,
+                                   nazev: sp.firma || sp.id ? sp.name : ''});
+                  renderMistoChips();
+                }});
+    }
+  }
+  if (servers.length) {
+    out.push({key: 'add', kind: 'add', name: 'Přidat další server', ico: 'i-plus', run: () => prihlasitZnovu('')});
+  }
+  return out;
+}
+
 /* ── Kde chat běží: čip dole u pole na psaní ─────────────────────────────────
    Jediné místo, kde se vybírá počítač, můj prostor na serveru, cizí prostor nebo
    firma. Je v poli v chatu i na úvodu, na počítači i na telefonu; motivy bez pole
@@ -3915,6 +4018,7 @@ async function nabidniNovyStart() {
 
 function renderMistoChips() {
   if (!STATE || !STATE.config) return;
+  kresliPruh();
   const m = mistoText();
   for (const btn of document.querySelectorAll('.composer-chip[data-act=misto]')) {
     // Jen čip na obrazovce (úvod, otevřený tab) — ostatních 40 tabů ho
@@ -5743,6 +5847,7 @@ function kresliVisici() {
 
 function titulekOkna(title) {
   const base = String(title || '').replace(/^\(\d+\) /, '');
+  kresliPruh();
   const n = TABS.filter(t => t.ceka).length;
   return n ? `(${n}) ${base}` : base;
 }

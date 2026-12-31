@@ -8,16 +8,19 @@ Vrací (kód, typ, tělo). Nic se neukládá.
 """
 import datetime
 import html
+import io
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 from . import connect, core
 
 TIMEOUT = 25
 MAX_BYTES = 25 * 1024 * 1024
+MAX_STRANKA = 12 * 1024 * 1024      # a sheet page bigger than this would freeze the chat
 
 
 def _ucty():
@@ -77,6 +80,54 @@ def _stranka(telo, nadpis=""):
             + (f"<h3>{html.escape(nadpis)}</h3>" if nadpis else "") + telo)
 
 
+def _listy_z_exportu(data):
+    """Google's own HTML export of a spreadsheet → one page that looks like the sheet in Google:
+    its colours, column widths, merged cells, and the sheet tabs at the bottom (no scripts)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        jmena = z.namelist()
+        styl = z.read("resources/sheet.css").decode("utf-8", "replace") if "resources/sheet.css" in jmena else ""
+        listy, zbyva, vynechano = [], MAX_STRANKA, 0
+        for jmeno in (n for n in jmena if n.endswith(".html") and "/" not in n):
+            velikost = z.getinfo(jmeno).file_size
+            if velikost > zbyva:
+                vynechano += 1
+                continue
+            zbyva -= velikost
+            telo = z.read(jmeno).decode("utf-8", "replace")
+            listy.append((jmeno[:-5], telo.replace('<link type="text/css" rel="stylesheet" href="resources/sheet.css" >', "")))
+    if not listy:
+        return None
+    prepinace, panely, zalozky, pravidla = [], [], [], []
+    for i, (nazev, telo) in enumerate(listy):
+        prepinace.append(f"<input type=radio name=l id=l{i}{' checked' if not i else ''}>")
+        # Every sheet numbers its cell styles from s0 again, so each one's rules stay inside its own panel.
+        panely.append(f"<div class=list id=p{i}>{telo.replace('.ritz .waffle', f'#p{i} .ritz .waffle')}</div>")
+        zalozky.append(f"<label for=l{i}>{html.escape(nazev)}</label>")
+        pravidla.append(f"#l{i}:checked~.plochy #p{i}{{display:block}}"
+                        f"#l{i}:checked~.zalozky label[for=l{i}]{{background:#e1e9f7;color:#0b57d0;font-weight:600}}")
+    if vynechano:
+        zalozky.append(f"<span>další listy ({vynechano}) otevři v Google</span>")
+    return ("<!doctype html><meta charset=utf-8><style>" + styl +
+            "html,body{margin:0!important;padding:0;height:100%;background:#fff;color:#000}body{display:flex;flex-direction:column}"
+            "body>input{position:absolute;opacity:0;pointer-events:none}"
+            ".plochy{flex:1;min-height:0;position:relative}.list{display:none;position:absolute;inset:0;overflow:auto}"
+            # Google freezes the header row and column; without its scripts the same is done here.
+            ".list thead th{position:sticky;top:0;z-index:2}.list tbody th{position:sticky;left:0;z-index:1}"
+            ".list thead th:first-child{left:0;z-index:3}"
+            ".zalozky{order:2;flex:none;display:flex;overflow-x:auto;background:#f8f9fa;border-top:1px solid #dadce0;"
+            "font:13px system-ui,sans-serif;white-space:nowrap}"
+            ".zalozky label,.zalozky span{padding:8px 14px;cursor:pointer;color:#444746}.zalozky span{cursor:default}"
+            + "".join(pravidla) + "</style>" + "".join(prepinace) +
+            "<div class=zalozky>" + "".join(zalozky) + "</div><div class=plochy>" + "".join(panely) + "</div>")
+
+
+# A document on screen in Google Docs: a white page on a grey desk.
+_PAPIR = ("<style>html{background:#f8f9fa;padding:16px 0}body{margin:0 auto!important;box-sizing:content-box;"
+          "box-shadow:0 0 0 1px #c7c7c7}img{max-width:100%}"
+          "@media (max-width:700px){html{padding:0}body{max-width:none!important;padding:20px!important;box-shadow:none;"
+          "box-sizing:border-box}}</style>")
+
+
 def _tabulka(token, fid):
     meta, _ = _get("https://sheets.googleapis.com/v4/spreadsheets/" + fid +
                    "?fields=sheets.properties.title", token)
@@ -111,8 +162,19 @@ def nahled(fid, druh):
             if druh == "document":
                 telo, _ = _get("https://www.googleapis.com/drive/v3/files/" + fid +
                                "/export?mimeType=text%2Fhtml", token)
-                return 200, "text/html; charset=utf-8", telo.encode("utf-8")
+                return 200, "text/html; charset=utf-8", (telo + _PAPIR).encode("utf-8")
             if druh == "spreadsheets":
+                try:
+                    data, _ = _get("https://www.googleapis.com/drive/v3/files/" + fid +
+                                   "/export?mimeType=application%2Fzip", token, binarne=True)
+                    stranka = _listy_z_exportu(data)
+                    if stranka:
+                        return 200, "text/html; charset=utf-8", stranka.encode("utf-8")
+                except urllib.error.HTTPError as exc:
+                    if exc.code != 403:     # over the export limit: the plain table below
+                        raise
+                except (ValueError, KeyError, zipfile.BadZipFile) as exc:
+                    core.log(f"google náhled: export tabulky: {exc}")
                 stranka = _tabulka(token, fid)
                 if stranka:
                     return 200, "text/html; charset=utf-8", stranka.encode("utf-8")

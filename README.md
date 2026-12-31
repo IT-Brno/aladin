@@ -883,6 +883,16 @@ AI modely, Napojení a pluginy, Tento počítač, O Aladinovi*. V prostoru plat�
 Každá volba je na jednom místě. **Hledat v nastavení** najde i jednotlivou volbu a skočí přímo na ni. Oranžová
 tečka u stránky znamená, že na ní něco čeká. Staré názvy stránek v odkazech fungují dál (`STARE` v `settings.js`).
 
+### Lišta prostorů
+
+Vlevo v panelu s chaty je pruh koleček: **Vše** (chaty odevšad), tvůj počítač, tvůj prostor na serveru,
+firmy, prostory kolegů a **+** pro další server. Klik přepne seznam chatů i místo nových chatů, číslo říká,
+kolik otevřených chatů čeká na tebe, zelená tečka, že tam něco pracuje. Pořadí si upravíš přetažením
+(na telefonu kolečko nejdřív podrž) nebo pravým tlačítkem; pamatuje si ho každé zařízení zvlášť.
+
+Náhled Google souborů v chatu ukazuje tabulku se vzhledem z Googlu (barvy, šířky, sloučené buňky,
+záložky listů) a dokument jako stránku.
+
 ### Tabule
 
 Dole je pole na zprávu: píše se rovnou z klávesnice, mikrofon diktuje a vedle něj jde Aladinovi zavolat. Diktovat
