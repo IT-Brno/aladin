@@ -146,12 +146,19 @@
     const chat = ((DATA[aid] || {}).chaty || []).find((c) => !c.tym && !IO.cizi(c.cwd));
     return chat && chat.tokeny < MAX_TOKENS && Date.now() / 1000 - chat.ts < MAX_AGE_S ? chat.id : '';
   }
+  // The server takes paths of attached pictures out of the text and sends them as m.images.
+  function sedi(m, sent) {
+    let text = sent;
+    for (const path of m.images || []) text = text.split(path).join(' ');
+    const flat = (s) => s.replace(/['"]/g, '').replace(/\s+/g, ' ').trim();
+    return flat(m.text).includes(flat(text));
+  }
   async function load(aid, write) {
     const r = await IO.api('agenti', {akce: 'vlakno', id: aid, limit: LIMIT[aid] || 100, zapsat: !!write});
     DATA[aid] = r;
     // A sent message showed up in a transcript: drop the temporary bubble.
     WAIT[aid] = (WAIT[aid] || []).filter((w) => !r.zpravy.some((m) =>
-      m.kdo === 'ja' && m.ts >= w.ts - 30 && m.text.includes(w.text)));
+      m.kdo === 'ja' && m.ts >= w.ts - 30 && sedi(m, w.text)));
   }
   const day = (ts) => {
     const d = new Date(ts * 1000).toDateString();

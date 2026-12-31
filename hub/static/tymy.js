@@ -70,7 +70,9 @@
     if (s.ceka) return {druh: 'ceka', text: 'Čeká na tebe', n: s.ceka};
     if (own.druh === 'ceka') return {druh: 'ceka', text: 'Čeká na tebe', n: 1};
     if (s.pracuje || own.druh === 'pracuje') return {druh: 'pracuje', text: 'Pracuje'};
-    if (s.naposled && den(s.naposled) === 'dnes') return {druh: 'hotovo', text: 'Hotovo ' + hod(s.naposled)};
+    if (s.naposled && den(s.naposled) === 'dnes') {
+      return s.spadl ? {druh: 'spadl', text: 'Běh spadl ' + hod(s.naposled)} : {druh: 'hotovo', text: 'Hotovo ' + hod(s.naposled)};
+    }
     const dalsi = Math.min(...[P().dalsi(a.id), s.dalsi].filter((x) => x > Date.now() / 1000));
     if (Number.isFinite(dalsi)) return {druh: '', text: 'Začne ' + kdy(dalsi)};
     return {druh: '', text: s.naposled ? 'Naposled ' + den(s.naposled) : 'Připravený'};
@@ -81,6 +83,7 @@
     if (s.ceka) return {druh: 'cekabod', text: 'Čeká na tebe: ' + pocet(s.ceka, 'bod', 'body', 'bodů')};
     if (s.pracuje) return {druh: 'pracuje', text: 'Pracuje na pozadí'};
     if (s.dalsi > Date.now() / 1000) return {druh: 'plan', text: 'Další práce ' + kdy(s.dalsi)};
+    if (s.spadl) return {druh: 'spadl', text: 'Běh spadl ' + kdy(s.naposled)};
     return s.naposled ? {druh: 'klid', text: 'Naposled ' + kdy(s.naposled)} : null;
   }
   function figurka(a, t, velka) {
@@ -90,6 +93,7 @@
     tvar.appendChild(P().avatar(a));
     if (z.druh === 'ceka') tvar.appendChild(odznak(z.n));
     if (z.druh === 'hotovo') { const f = el('span', 'tm-fajfka'); f.innerHTML = ikona('i-check'); tvar.appendChild(f); }
+    if (z.druh === 'spadl') tvar.appendChild(el('span', 'tm-fajfka spadl', '!'));
     const text = el('span', 'tm-fig-text');
     text.append(el('b', null, a.nazev), el('span', null, z.text));
     b.append(tvar, text);

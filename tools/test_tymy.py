@@ -104,6 +104,18 @@ class Tymy(Zaklad):
         return [(z["jmeno"] if z["kdo"] != "clovek" else z.get("jmeno") or "já", z["text"])
                 for z in T.cteni(self.t, **kw)["zpravy"]]
 
+    def test_bod_z_drivejsiho_behu_tehoz_dne_nezmizi(self):
+        slozka = P.slozka_agenta(self.a)
+        os.makedirs(slozka, exist_ok=True)
+        ted = time.time()
+        with open(os.path.join(slozka, "behy.json"), "w", encoding="utf-8") as fh:
+            json.dump({"zpravy": [
+                {"ts": ted - 7200, "kdo": "beh", "stav": "ok", "text": "```otazka\nco: Ranní bod\nnavrh: ano\n```"},
+                {"ts": ted - 5, "kdo": "beh", "stav": "chyba", "text": "```otazka\nco: Nový bod\nnavrh: ne\n```"}]}, fh)
+        u = T.ukoly()
+        self.assertEqual(sorted(x["nazev"] for x in u["ty"] if x.get("nazev")), ["Nový bod", "Ranní bod"])
+        self.assertTrue(u["stav"][self.a]["spadl"])
+
     def test_kdo_pracuje_se_zjistuje_jednou(self):
         """It looks into every open tab, so once per load and not once per agent."""
         with mock.patch.object(V, "working", return_value=set()) as w:
@@ -480,7 +492,7 @@ class Ukoly(Tymy):
         os.makedirs(slozka, exist_ok=True)
         with open(os.path.join(slozka, "behy.json"), "w", encoding="utf-8") as fh:
             json.dump({"bezi": True, "zpravy": [
-                {"ts": time.time() - 5000, "kdo": "beh", "stav": "ok", "text": "Starý\n```otazka\nco: Starý bod\nnavrh: ano\n```"},
+                {"ts": time.time() - 90000, "kdo": "beh", "stav": "ok", "text": "Starý\n```otazka\nco: Starý bod\nnavrh: ano\n```"},
                 {"ts": time.time() - 5, "kdo": "beh", "stav": "ok", "text": "Uklizeno 630 MB."}]}, fh)
         u = T.ukoly()
         self.assertEqual([x["vzkaz"] for x in u["ty"]], ["potvrď objednávku"])      # the newer run replaced the old point

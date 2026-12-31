@@ -32,6 +32,7 @@ MLCI_S = 45                     # the turn ended this long ago without a word
 MAX_TOKENS, MAX_AGE_S = 150_000, 3 * 86400      # then the agent gets a fresh team chat
 MAX_PREDANI = 2                 # agent -> agent hops caused by one message
 BEHY_DNI, UKOLY_DNI = 3, 3
+DENNI_BEH_S = 20 * 3600     # a run this much later is the next day's one and replaces the older points
 _ID = re.compile(r"[a-f0-9]{12}")
 _LOCK = threading.RLock()
 _UKOLY_ZAMEK = threading.RLock()
@@ -938,7 +939,8 @@ def _ukoly(hub, busy):
         zive = {c["id"] for c in data["chaty"] if c.get("pracuje")}
         vse = [z for z in data["zpravy"] if z["ts"] >= od]
         agentovy = [z for z in vse if z["kdo"] == "agent" or (z["kdo"] == "beh" and z.get("vnejsi"))]
-        # A run lists again what is still open, so only the newest run of a task counts.
+        # The next day's run lists again what is still open, so it replaces the older one. Runs of
+        # a task that goes more often only add to each other: what one asked, the next may not repeat.
         posledni = {}
         for z in agentovy:
             if z.get("vnejsi") or z.get("chat") in behy:
@@ -946,7 +948,9 @@ def _ukoly(hub, busy):
         platne, cekaji = {}, []
         for i, z in enumerate(agentovy):
             beh = z.get("vnejsi") or z.get("chat") in behy
-            if beh and z not in posledni.values():
+            nejnovejsi = posledni.get("vnejsi" if z.get("vnejsi") else z.get("beh_nazev") or "beh") if beh else None
+            starsi = beh and z is not nejnovejsi
+            if starsi and nejnovejsi["ts"] - z["ts"] >= DENNI_BEH_S:
                 continue
             r = rozeber(z["text"])
             potom = [x["text"] for x in vse if x["kdo"] == "ja" and x["ts"] >= z["ts"] and x["text"].startswith("Moje rozhodnutí k bodům")]
@@ -954,6 +958,8 @@ def _ukoly(hub, busy):
                 k = klic_bodu(aid, b)
                 if not _je_rozhodnuto(rozhodnute, k, z["ts"], beh) and not any(") " + _hlavicka(b) in t for t in potom):
                     platne[k] = {**b, "klic": k, "aid": aid, "ts": z["ts"], "chat": z.get("chat") or ""}
+            if starsi:
+                continue
             cekaji = r["cekani"] or (cekaji if not beh else [])
             konec = not any(x["ts"] > z["ts"] and x.get("chat") == z.get("chat") for x in vse)
             if not r["body"] and konec and _CEKA.match(r["text"]) and z.get("chat") not in zive:
@@ -970,7 +976,8 @@ def _ukoly(hub, busy):
                 out["ty"].append(stejne[klic])
         out["jini"] += [{"aid": aid, **c} for c in cekaji]
         out["stav"][aid] = {"pracuje": bool(pracuje), "dalsi": data.get("dalsi") or 0,
-                            "naposled": max([z["ts"] for z in agentovy], default=0)}
+                            "naposled": max([z["ts"] for z in agentovy], default=0),
+                            "spadl": bool(agentovy) and max(agentovy, key=lambda z: z["ts"]).get("stav") == "chyba"}
         if pracuje:
             nazev = next((z["text"] for z in reversed(vse) if z["kdo"] in ("ja", "beh") and not z.get("vnejsi")), "")
             out["dela"].append({"aid": aid, "nazev": _prvni_veta(nazev) or "Práce na pozadí", "ts": 0})

@@ -7030,6 +7030,9 @@ button.tm-jmeno:hover { text-decoration: underline; text-underline-offset: 3px; 
 .tm-tvar .tm-odznak, .tm-fajfka { position: absolute; top: 0; right: -3px; }
 .tm-fajfka { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--green); color: var(--bg-card); }
 .tm-fajfka .ico { width: 13px; height: 13px; }
+.tm-fajfka.spadl { background: var(--red); font-weight: 700; font-size: 12px; line-height: 1; }
+.tm-fig.spadl .tm-fig-text > span, .ps-stav.spadl { color: var(--red); font-weight: 600; }
+.ps-stav.spadl > i { background: var(--red); }
 .tm-spojka { flex: 0 1 34px; min-width: 10px; height: 2px; margin-top: 33px; border-radius: 1px; background: var(--border); }
 .tm-spojka.hotovo { background: var(--green); }
 .tm-spojka.tecky { height: 4px; margin-top: 32px; border-radius: 0; background: radial-gradient(circle, var(--green) 1.8px, transparent 2.2px) 0 0 / 11px 4px; }
