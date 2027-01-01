@@ -34,6 +34,7 @@ class Limity:
         self._bezi = {}             # otisk → vlákno, které se na něj právě ptá
 
     def _zjisti(self, token, klic):
+        org = ""
         try:
             fetch = self._fetch
             if fetch is None:
@@ -41,12 +42,19 @@ class Limity:
                 fetch = usage.fetch
             raw = fetch(token) or {}
             data = {k: raw.get(k) for k in POLE if k in raw}
+            org = str(raw.get("org") or "")[:64]
         except Exception:
             data = {"ok": False, "druh": "chyba", "chyba": "Limit se teď nepodařilo zjistit."}
         data["cas"] = int(time.time())
         with self._lock:
-            self._pamet[klic] = {"t": time.time(), "data": data}
+            org = org or (self._pamet.get(klic) or {}).get("org") or ""
+            self._pamet[klic] = {"t": time.time(), "data": data, "org": org}
             self._bezi.pop(klic, None)
+
+    def org(self, token):
+        """Organizace, které token patří (z poslední odpovědi), nebo ""."""
+        with self._lock:
+            return (self._pamet.get(otisk(token)) or {}).get("org") or ""
 
     def zjisti(self, tokeny, cekat=0.0, obnovit=False):
         """`tokeny` = {id: token}. Vrací ({id: limit}, jestli se ještě počítá).

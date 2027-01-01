@@ -2341,7 +2341,7 @@
           await fetch('/gw/pristup', {method: 'POST', credentials: 'same-origin',
             headers: {'Content-Type': 'application/json', 'X-Hub-Account': '1'},
             body: JSON.stringify({akce: 'odejit'})}).catch(() => {});
-          location.href = '/';
+          HubServer.prejdi('/');
         };
         body.appendChild(back);
         return;

@@ -40,12 +40,15 @@ def uprav(user, form, bearer=False, ua=""):
         if not sid:
             # Starší appka posílá „Odpojit“ bez čísla.
             raise ValueError("Tahle aplikace neví, které předplatné odebrat. Odeber ho v Nastavení → "
-                             "Účet v prostoru, nebo aplikaci aktualizuj.")
+                             "Předplatné v prostoru, nebo aplikaci aktualizuj.")
         return workspace.odeber_predplatne(user, sid, form.get("dalsi")), ""
     if form.get("activate"):
         return workspace.set_active_predplatne(user, str(form.get("activate"))), ""
     if form.get("rename"):
-        workspace.rename_predplatne(user, str(form.get("rename")), form.get("label"))
+        sid = str(form.get("rename"))
+        if "email" in form:                       # špatný e-mail nesmí změnit ani název
+            workspace.udaje_predplatne(user, sid, email=form.get("email"), tarif=form.get("tarif"))
+        workspace.rename_predplatne(user, sid, form.get("label"))
         return False, ""
     if "source" in form:
         sid = workspace.save_predplatne(user, form.get("token"), str(form.get("source") or ""),
@@ -66,6 +69,26 @@ def limity(user, cekat=0.0, obnovit=False):
     out, pocita = LIMITY.zjisti({it["id"]: it["token"] for it in items},
                                 cekat=cekat, obnovit=obnovit)
     return {"limity": out, "limity_pocita": pocita}
+
+
+def dopln_emaily(user, dalsi=()):
+    """E-mail a tarif k předplatným bez nich, když totéž předplatné (stejná
+    organizace) e-mail u toho člověka už jednou má. `dalsi` = další jeho seznamy."""
+    items, _active = workspace.predplatna(user)
+    zname = {}
+    for kdo in (user, *dalsi):
+        for it in workspace.predplatna(kdo)[0]:
+            # Team a Enterprise sdílí víc lidí, číslo organizace tam člověka neurčí.
+            if it["email"] and it["tarif"] not in ("team", "enterprise"):
+                zname.setdefault(LIMITY.org(it["token"]), it)
+    zname.pop("", None)
+    for it in items:
+        vzor = None if it["email"] else zname.get(LIMITY.org(it["token"]))
+        if vzor:
+            try:
+                workspace.udaje_predplatne(user, it["id"], email=vzor["email"], tarif=it["tarif"] or vzor["tarif"])
+            except ValueError:
+                return                     # poškozený soubor: hlásí se jinde
 
 
 def serverovy_stav(cekat=0.0):
@@ -91,7 +114,7 @@ def serverovy_stav(cekat=0.0):
     return out
 
 
-def serverove(cekat=0.0, obnovit=False):
+def serverove(cekat=0.0, obnovit=False, admin=None):
     """Seznam předplatných serveru pro administrátora — bez tokenů."""
     items, active, zalozeny = workspace.server_predplatne()
     klic = bool(workspace.api_key())
@@ -99,6 +122,9 @@ def serverove(cekat=0.0, obnovit=False):
         active = workspace.API
     limity_, pocita = LIMITY.zjisti({it["id"]: it["token"] for it in items},
                                     cekat=cekat, obnovit=obnovit)
+    if admin:
+        dopln_emaily(workspace.SERVER, (admin,))
+        items = workspace.server_predplatne()[0]
     return {"items": [workspace.predplatne_verejne(it, active) for it in items], "aktivni": active,
             "chyba": (workspace.CHYBA_SERVER + workspace.CHYBA_DAL
                       if workspace._nacti_predplatne(workspace.SERVER)[1] else ""),
@@ -131,7 +157,7 @@ def stopka(user):
     proc = STOPKY[stav]
     return {"predplatne": True, "do": 0,
             "text": f"Předplatné serveru teď není k dispozici: {proc}. Nová zpráva neodejde. "
-                    "Požádej administrátora, nebo se v Nastavení → Účet přepni na Moje osobní."}
+                    "Požádej administrátora, nebo se v Nastavení → Předplatné přepni na svoje."}
 
 
 def _cekajici_path():

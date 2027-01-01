@@ -1122,7 +1122,7 @@
                                   odpovez = null, stahovani = null, znovu = null, jeOnline = null,
                                   pozastaveno = null, pozastavit = null, serverZnovu = null, serverIhned = null,
                                   serverSeznam = null, serverUprav = null, serverSmaz = null,
-                                  odpovedet = null, rozvetvit = null, odchozi = null, zahod = null, naZivo = null, reakce = null} = {}) {
+                                  odpovedet = null, rozvetvit = null, odchozi = null, odpovedStopky = null, posliZnovu = null, zahod = null, naZivo = null, reakce = null} = {}) {
     const st = stahovani || vychoziStahovani();
     let posledniOdp = null;
     /* Odkaz v Markdownu je <a> bez href (vault.js) — sám nikam nevede,
@@ -2106,7 +2106,8 @@
       if (!odchozi) return;
       try {
         odchozi.uloz(mistni.filter((m) => !m.server && ODCHOZI_STAVY.has(m.stav) && m.text)
-          .map((m) => ({text: m.plny || m.text})));
+          .map((m) => ({text: m.plny || m.text}))
+          .concat(zastavene.map((z) => ({text: z.plny, stopka: z.stop, ts: z.ts}))));
       } catch (_) { /* úložiště nedostupné */ }
     }
     function nastavMistni(m, stav) {
@@ -2443,6 +2444,7 @@
       for (const z of ulozene) {
         const text = String((z && z.text) || '').trim();
         if (!text || mistni.some((m) => (m.plny || m.text) === text)) continue;
+        if (z.stopka && z.stopka.text) { zastaveno({text, plny: text, ts: z.ts}, z.stopka); continue; }
         const r = global.HubCitace ? global.HubCitace.rozeber(text) : {text, citace: null};
         const m = {norm: norm(r.text), text: r.text, row: bublina(r, '', ' '), fid: '', server: false,
                    citace: r.citace, plny: r.citace ? text : ''};
@@ -2451,7 +2453,52 @@
         nastavMistni(m, 'nedoslo');
       }
     }
+    /* Zpráva, na kterou Claude teď nemůže odpovědět (limit, prázdný kredit…): stojí
+       v konverzaci jako každá jiná a pod ní je odpověď s důvodem. Claude ji nemá, po
+       načtení stránky se proto ukáže znovu z prohlížeče, dokud neodejde další zpráva. */
+    const zastavene = [];
+    function zastaveno(z, stop) {
+      z = Object.assign({ts: new Date().toISOString()}, z);
+      const ceka = z.fid && mistni.find((x) => x.fid === z.fid);
+      if (ceka) potvrdMistni(ceka);
+      const row = bublina(z, '', '');
+      const box = el('div', 'cteni-say cteni-stopka');
+      const p = el('p');
+      if (odpovedStopky) odpovedStopky(p, stop); else p.textContent = stop.text;
+      const akce = el('div', 'cteni-volby');
+      const tlac = (text, klik) => {
+        const b = el('button', 'cteni-volba', text);
+        b.type = 'button';
+        b.onclick = klik;
+        akce.appendChild(b);
+      };
+      const zaznam = {row, box, plny: z.plny || z.text, stop, ts: z.ts};
+      if (posliZnovu) {
+        tlac('Poslat znovu', () => {
+          zapomenZastavenou(zaznam, true);
+          if (!posliZnovu(zaznam.plny)) zastaveno(z, stop);
+        });
+      }
+      if (stop.predplatne || stop.kredit || stop.pripojit) {
+        tlac('Otevřít předplatné', () => document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne')));
+      }
+      box.append(p, akce);
+      mount.append(row, box);
+      zastavene.push(zaznam);
+      ulozOdchozi();
+      naKonec();
+      if (global.HubHlas && zive && zive()) global.HubHlas.speak(stop.text, null, notice);
+      return true;
+    }
+    function zapomenZastavenou(zaznam, pryc) {
+      const i = zastavene.indexOf(zaznam);
+      if (i >= 0) zastavene.splice(i, 1);
+      if (pryc) { zaznam.row.remove(); zaznam.box.remove(); }
+      ulozOdchozi();
+    }
     function odeslano(z, stav) {
+      // Další zpráva už odešla: zastavené zůstanou stát, kde jsou, po načtení se nevrátí.
+      if (z && zastavene.length) for (const x of zastavene.slice()) { x.box.querySelector('.cteni-volby').remove(); zapomenZastavenou(x); }
       if (!z) {
         if (stav === 'spojeni') {                // spojení spadlo — neodeslané čekají
           for (const m of mistni) if (m.stav === 'odesila' || m.stav === 'nedoslo') nastavMistni(m, 'spojeni');
@@ -3387,6 +3434,7 @@
       },
       stav,
       odeslano,
+      zastaveno,
       prubeh,
       prehled,
       // Všechny soubory z chatu ke stažení (seznam ve sdíleném chatu), nejnovější první.
@@ -3507,6 +3555,7 @@
       serverSeznam: io.serverSeznam || null, serverUprav: io.serverUprav || null, serverSmaz: io.serverSmaz || null,
       pozastaveno: io.pozastaveno || null, pozastavit: io.pozastavit || null,
       odchozi: io.odchozi || null,
+      odpovedStopky: io.odpovedStopky, posliZnovu: io.posliZnovu,
       rozvetvit: io.rozvetvit ? (uuid) => io.rozvetvit({id: tab.id}, uuid) : null,
       zive: () => nacteno && !!global.HubHlas && global.HubHlas.auto.get() &&
                   (!io.aktivni || io.aktivni()),
@@ -3743,6 +3792,17 @@
           requestAnimationFrame(dolu);
           setTimeout(dolu, 250);
         }
+      },
+      // Claude teď neodpoví: zpráva a pod ní odpověď s důvodem (proud, zastaveno).
+      zastaveno(z, stop) {
+        if (!zivy) return false;
+        proud.zastaveno(z, stop);
+        prazdno.hidden = true;
+        prazdnych = 0;
+        root.classList.add('nacteno');
+        scroll.scrollTop = scroll.scrollHeight;
+        uDna = true;
+        return true;
       },
       /* Zpráva odešla z bubliny (composer.js). Ve čtení je vidět hned, ještě
          než ji Claude Code zapíše — a pod ní, jestli už ji Claude vidí.

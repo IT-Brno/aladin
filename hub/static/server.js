@@ -156,14 +156,39 @@
     return box;
   }
 
+  /* Odchod okna na jinou adresu (počítač ↔ server, jiný prostor). Appka mezitím drží
+     obrázek okna (desktop/main.js, nasadKryt), ať nic neproblikne; jinde se prostě přejde. */
+  async function prejdi(url) {
+    global.HUB_LEAVING = true;
+    const app = global.hubApp;
+    if (app && app.prechod) {
+      await Promise.race([Promise.resolve(app.prechod()).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+    }
+    location.href = url;
+  }
+
+  /* Nová stránka je vykreslená → appka obrázek sundá, nejdéle po PRECHOD_MS. */
+  const PRECHOD_MS = 5000;
+  function poNacteni(hotovo) {
+    const app = global.hubApp;
+    if (!app || !app.hotovo) return;
+    const od = Date.now();
+    const zkus = () => {
+      let je = false;
+      try { je = hotovo(); } catch (_) { /* ještě se načítá */ }
+      if (!je && Date.now() - od < PRECHOD_MS) { setTimeout(zkus, 40); return; }
+      requestAnimationFrame(() => requestAnimationFrame(() => app.hotovo()));
+    };
+    zkus();
+  }
+
   /* `mode`: 'local' = zůstat na počítači, 'logout' = odhlásit appku. */
   function backTo(mode) {
     const base = localBack();
     if (!base) return false;
     const u = new URL(base);
     if (mode) u.searchParams.set('mode', mode);
-    global.HUB_LEAVING = true;
-    location.href = u.toString();
+    prejdi(u.toString());
     return true;
   }
 
@@ -187,12 +212,11 @@
     here.searchParams.delete('mode');
     // Odchod je záměr, ne zavírání okna: taby na počítači běží dál a nemá se
     // ptát „opravdu odejít?" ani ukládat postup (viz hub.js, beforeunload).
-    global.HUB_LEAVING = true;
     const version = (io.state && io.state.version && io.state.version.version) || '';
-    location.href = res.url + '#local=' + encodeURIComponent(here.toString()) +
+    await prejdi(res.url + '#local=' + encodeURIComponent(here.toString()) +
       '&app=' + encodeURIComponent(version) +
       (opts && opts.vstoupit !== undefined ? '&vstoupit=' + Number(opts.vstoupit) +
-        '&firma=' + encodeURIComponent(opts.firma || '') + '&text=' + encodeURIComponent((opts.text || '').slice(0, 8000)) : '');
+        '&firma=' + encodeURIComponent(opts.firma || '') + '&text=' + encodeURIComponent((opts.text || '').slice(0, 8000)) : ''));
     return {ok: true};
   }
 
@@ -524,7 +548,7 @@
     return root;
   }
 
-  global.HubServer = {takeCil, nechCil, captureLocal, localBack, backTo, go, panel, okno, gate, prihlaseni, odemkni,
+  global.HubServer = {takeCil, nechCil, captureLocal, localBack, backTo, go, prejdi, poNacteni, panel, okno, gate, prihlaseni, odemkni,
                       isAppWindow, hostOf, appAtLeast, oldAppNote, friendly};
 
 })(window);

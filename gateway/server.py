@@ -4554,6 +4554,17 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
                 cekat = 0.0
             state.update(predplatna.limity(user, cekat=cekat,
                                            obnovit=(query.get("obnovit") or [""])[0] == "1"))
+            predplatna.dopln_emaily(user)
+            udaje = {it["id"]: it for it in workspace.predplatna(user)[0]}
+            for it in state["predplatna"]:
+                moje = udaje.get(it["id"])
+                if not moje:
+                    continue
+                it.update(email=moje["email"], tarif=moje["tarif"],
+                          tarif_nazev=workspace.TARIFY.get(moje["tarif"], ""))
+                if bearer and not moje["email"]:
+                    # Jeho počítač možná ví, čí to je (hub/ucet_claude.py).
+                    it["org"] = predplatna.LIMITY.org(moje["token"])
         return self._json(state)
 
     def _predplatne_pridat(self, user, form):

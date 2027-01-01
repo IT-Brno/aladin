@@ -112,6 +112,10 @@ def _z_hlavicek(headers):
     return out
 
 
+# Čí předplatné to je (hub/ucet_claude.py) — ze samotného tokenu to nejde poznat.
+ORG = "anthropic-organization-id"
+
+
 def _req(path, token, body=None):
     headers = {"Authorization": "Bearer " + token, "anthropic-beta": BETA,
                "anthropic-version": "2023-06-01", "User-Agent": "claude-hub-usage"}
@@ -130,6 +134,7 @@ def fetch(token):
     try:
         with urllib.request.urlopen(_req("/api/oauth/usage", token), timeout=TIMEOUT) as r:
             out = _z_usage(json.loads(r.read().decode("utf-8")))
+            out["org"] = r.headers.get(ORG) or ""
             if out["session"] or out["week"]:
                 out["ok"] = True
                 return out
@@ -146,9 +151,11 @@ def fetch(token):
                 "messages": [{"role": "user", "content": "hi"}]}
         with urllib.request.urlopen(_req("/v1/messages", token, body), timeout=TIMEOUT) as r:
             out = _z_hlavicek(dict(r.headers.items()))
+            out["org"] = r.headers.get(ORG) or ""
     except urllib.error.HTTPError as exc:
         if exc.code == 429 and exc.headers:
             out = _z_hlavicek(dict(exc.headers.items()))     # vyčerpáno: hlavičky přijdou i tak
+            out["org"] = exc.headers.get(ORG) or ""
         elif exc.code in (401, 403):
             return {"ok": False, "druh": "vyprselo", "chyba": "Přihlášení Clauda je neplatné nebo vypršelo."}
         else:

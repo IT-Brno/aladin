@@ -24,7 +24,7 @@ import os
 import secrets
 import time
 
-from . import archiv, brzda, config, firmy, posta, poznamky, pristup, workspace
+from . import archiv, brzda, config, firmy, posta, poznamky, pristup, shared, workspace
 
 ROLES = ("user", "spravce", "admin")
 
@@ -383,7 +383,7 @@ SUBS_ACTIONS = ("predplatne-stav", "predplatne-pridat", "predplatne-aktivovat",
                 "predplatne-zdroj", "predplatne-povolit")
 SERVER_ACTIONS = ("server-stav", "server-pridat", "server-aktivovat", "server-prejmenovat",
                   "server-odebrat", "server-klic-ulozit", "server-klic-smazat",
-                  "vsichni-na-server")
+                  "server-udaje", "vsichni-na-server")
 
 
 def _guard(accounts, admin, action, form):
@@ -470,6 +470,32 @@ def _jede_na(user):
     return "vlastni" if p["predplatne"] else "klic" if p["klic"] else "nic"
 
 
+def _bez_serveru(user):
+    """Na čem by účet jel, kdyby nejel na předplatném serveru."""
+    if workspace.predplatna(user)[0]:
+        return "vlastni"
+    if workspace.has_own_api_key(user):
+        return "klic"
+    # Externí dostává klíč API serveru (viz workspace.pristup_claude).
+    if shared.verejny(user) and workspace.claude_auth(user) == "central" and workspace.api_key(user):
+        return "klic"
+    return "prihlaseni" if workspace.vlastni_jine(user) else "nic"
+
+
+def _clovek(r, limity):
+    """Řádek přehledu „Kdo na čem jede“. Bez názvů cizích předplatných."""
+    from . import kredit
+    lim = limity.get(r["email"].lower()) or {}
+    jede = _jede_na(r)
+    if jede == "nic" and workspace.vlastni_jine(r):
+        jede = "prihlaseni"
+    return {"id": r["id"], "name": r["name"] or "", "email": r["email"], "externi": bool(r["verejny"]),
+            "role": r["role"], "majitel": bool(r["owner"]), "jede": jede, "bez": _bez_serveru(r),
+            "povoleno": workspace.server_povolen(r),
+            "limit": {k: lim.get(k) or 0 for k in ("usd", "tokeny", "pct")},
+            "stoji": bool(jede == "klic" and kredit.stopka(r))}
+
+
 def na_server(accounts, admin):
     """Účty, které by „Přepnout všechny na předplatné serveru“ přepnulo. Účet
     hlavního administrátora za něj nikdo jiný nepřepíná."""
@@ -494,6 +520,9 @@ def _server(accounts, admin, action, form, hubs=None):
         workspace.set_active_predplatne(workspace.SERVER, sid)
     elif action == "server-prejmenovat":
         workspace.rename_predplatne(workspace.SERVER, sid, form.get("nazev"))
+    elif action == "server-udaje":
+        workspace.udaje_predplatne(workspace.SERVER, sid, email=form.get("email"))
+        workspace.rename_predplatne(workspace.SERVER, sid, form.get("nazev"))
     elif action == "server-odebrat":
         if not sid or not workspace.remove_predplatne(workspace.SERVER, sid):
             raise ValueError("Takové předplatné server nemá — obnov stránku.")
@@ -517,15 +546,13 @@ def _server(accounts, admin, action, form, hubs=None):
         _log(admin, "", action, **({"pocet": count} if count is not None else {}))
         if hubs:
             hubs.preved_zmenene()
-    from . import kredit
-    ucty = accounts.list()
-    # Externí účty po jednom: administrátor tu na předplatné serveru pouští svoje
-    # další účty. Hromadné přepnutí bere jen ty, které už mají povoleno.
-    out = {"ok": True, **predplatna.serverove(cekat=2.0), "zmeni": len(na_server(accounts, admin)),
+    from . import kredit, spotreba
+    ucty, limity = accounts.list(), spotreba.limity()
+    # Každý účet zvlášť, i externí: administrátor tu na předplatné serveru pouští
+    # svoje další účty. Hromadné přepnutí bere jen ty, které už mají povoleno.
+    out = {"ok": True, **predplatna.serverove(cekat=2.0, admin=dict(admin)), "zmeni": len(na_server(accounts, admin)),
            "kredit": kredit.prehled(ucty, cekat=2.0),
-           "externi": [{"id": r["id"], "name": r["name"] or "", "email": r["email"],
-                        "povoleno": workspace.server_povolen(r), "jede": _jede_na(r)}
-                       for r in ucty if r["verejny"] and not r["disabled"]]}
+           "lide": [_clovek(r, limity) for r in ucty if not r["disabled"]]}
     if count is not None:
         out["prepnuto"] = count
     return out

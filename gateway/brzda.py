@@ -185,4 +185,4 @@ def stopka(user):
                     f"z {v['okno']} limitu je vyčerpáno "
                     f"{math.floor(v['pct'])} %, teď se smí nejvýš {math.floor(v['povoleno'])} %. "
                     f"Další zpráva půjde za {za}. Rozdělaná práce doběhne. "
-                    "V Nastavení → Účet se můžeš přepnout na Moje osobní."}
+                    "V Nastavení → Předplatné se můžeš přepnout na svoje."}

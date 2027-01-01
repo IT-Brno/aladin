@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('hubApp', {
   // Cizí prostor v panelu vedle lišty prostorů (bez url jen ukáže načtený).
   panel: (klic, url, odsazeni) => ipcRenderer.invoke('appka:panel', klic, url, odsazeni),
   schovatPanel: () => ipcRenderer.send('appka:panel-schovat'),
+  // Přechod na jinou adresu bez probliknutí: obrázek okna vydrží, dokud nová stránka neřekne hotovo.
+  prechod: () => ipcRenderer.invoke('appka:prechod'),
+  hotovo: () => ipcRenderer.send('appka:hotovo'),
   // Widget na ploše: držet nad ostatními okny (bez hodnoty jen zjistí stav).
   widgetPripnout: (ano) => ipcRenderer.invoke('appka:widget-pripnout', ano),
 });

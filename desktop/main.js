@@ -311,6 +311,8 @@ function noveOkno(url) {
   win.webContents.setWindowOpenHandler(({ url: u }) => { ven(u); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, u) => { if (!duveryhodne(u)) { e.preventDefault(); ven(u); } });
   win.webContents.on('render-process-gone', () => { try { win.reload(); } catch (_) { /* okno už není */ } });
+  // Server neodpověděl: chybová stránka má být vidět hned, ne až po KRYT_MS.
+  win.webContents.on('did-fail-load', (_e, kod, _p, _u, hlavni) => { if (hlavni && kod !== -3) sundejKryt(win); });
   // Hub se před zavřením ptá (beforeunload), když by se utnula rozdělaná práce.
   // Chrome na to ukáže dialog, Electron zavření bez ptaní zablokuje — okno by
   // nešlo zavřít a Cmd+Q by nic neudělalo. Zeptáme se tedy sami.
@@ -595,6 +597,68 @@ function otevriPanel(win, klic, url, odsazeni) {
   return p.ukaz(klic);
 }
 
+/* Přechod na jinou adresu (počítač ↔ server, jiný prostor) bez probliknutí: okno
+   dostane přes celou plochu obrázek toho, co v něm zrovna je, a ten zmizí, až se
+   nová stránka vykreslí celá (řekne si `appka:hotovo`). Kdyby se neozvala, za
+   KRYT_MS zmizí sám, ať pod ním nezůstane třeba chybová stránka. */
+const KRYT_MS = 8000;
+
+function sundejKryt(win, hned) {
+  const k = win.__kryt;
+  if (!k) return;
+  win.__kryt = null;
+  clearTimeout(k.cas);
+  if (!win.isDestroyed()) win.removeListener('resize', k.rozmer);
+  const pryc = () => {
+    if (!win.isDestroyed()) win.contentView.removeChildView(k.pohled);
+    if (!k.pohled.webContents.isDestroyed()) k.pohled.webContents.close();
+  };
+  if (hned || win.isDestroyed()) { pryc(); return; }
+  k.pohled.webContents.executeJavaScript("document.body.style.opacity = '0'").catch(() => {});
+  setTimeout(pryc, 200);
+}
+
+async function nasadKryt(win) {
+  sundejKryt(win, true);
+  const html = ['<!doctype html><meta charset=utf-8><style>html,body{margin:0;overflow:hidden;cursor:progress}' +
+    'body{transition:opacity .18s}img{position:absolute;display:block}</style>'];
+  const vrstva = async (wc, x, y, width, height) => {
+    const s = await wc.capturePage();
+    if (s.isEmpty()) return false;
+    html.push(`<img src="${s.toDataURL()}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px">`);
+    return true;
+  };
+  const [sirka, vyska] = win.getContentSize();
+  if (!await vrstva(win.webContents, 0, 0, sirka, vyska) || win.isDestroyed()) return false;
+  // Panel s cizím prostorem má vlastní obsah, ve snímku okna není.
+  const panel = win.__panely && win.__panely.videt && win.__panely.pohledy.get(win.__panely.videt);
+  if (panel) {
+    const b = panel.getBounds();
+    await vrstva(panel.webContents, b.x, b.y, b.width, b.height).catch(() => {});
+    if (win.isDestroyed()) return false;
+  }
+  const pohled = new WebContentsView({ webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  pohled.setBackgroundColor('#00000000');               // dokud obrázek není, je vidět okno pod ním
+  const soubor = path.join(app.getPath('temp'), `aladin-prechod-${process.pid}-${win.id}.html`);
+  try {
+    fs.writeFileSync(soubor, html.join(''), { mode: 0o600 });     // na adresu data: je obrázek okna moc dlouhý
+    await pohled.webContents.loadFile(soubor);
+  } catch (_) {
+    pohled.webContents.close();
+    return false;
+  } finally {
+    fs.rm(soubor, { force: true }, () => {});
+  }
+  if (win.isDestroyed()) { pohled.webContents.close(); return false; }
+  const rozmer = () => { const [width, height] = win.getContentSize(); pohled.setBounds({ x: 0, y: 0, width, height }); };
+  rozmer();
+  win.on('resize', rozmer);
+  win.contentView.addChildView(pohled);
+  win.__kryt = { pohled, rozmer, cas: setTimeout(() => sundejKryt(win), KRYT_MS) };
+  await new Promise((r) => setTimeout(r, 60));          // obrázek se vykreslí, teprve pak smí stránka odejít
+  return true;
+}
+
 function mostMenu() {
   const zDuveryhodne = (e) => duveryhodne((e.senderFrame && e.senderFrame.url) || e.sender.getURL());
   ipcMain.handle('appka:menu', (e) => (zDuveryhodne(e) ? menuProStranku() : []));
@@ -621,6 +685,15 @@ function mostMenu() {
   ipcMain.on('appka:panel-schovat', (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (zDuveryhodne(e) && win && win.__panely) win.__panely.ukaz('');
+  });
+  ipcMain.handle('appka:prechod', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!zDuveryhodne(e) || !win || win.__widget || win.webContents !== e.sender) return false;
+    return nasadKryt(win).catch(() => false);
+  });
+  ipcMain.on('appka:hotovo', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && win.webContents === e.sender) sundejKryt(win);
   });
   ipcMain.handle('appka:widget-pripnout', (e, ano) => {
     const win = BrowserWindow.fromWebContents(e.sender);

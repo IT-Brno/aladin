@@ -5215,15 +5215,6 @@ button.st-tym-limit.prazdny { color: var(--dim); }
 .st-tym-pop .set-status[hidden] { display: none; }
 .st-tym-stopka-txt { color: var(--red); }
 .spotreba-pruh.stopka { border-width: 2px; }
-/* Prázdný kredit píše přímo chat (kreditVChatu); pruh nahoře jen bez otevřeného chatu. */
-.composer-kredit { display: none; }
-.composer.on .composer-kredit:not([hidden]) {
-  display: block; width: 100%; max-width: 860px; margin: 0 auto 8px; padding: 10px 14px; box-sizing: border-box;
-  border: 2px solid var(--red); border-radius: 12px; background: var(--bg-card); color: var(--fg);
-  font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere;
-}
-.composer-kredit a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
-body:has(.pane.active .composer.on .composer-kredit:not([hidden])) .spotreba-pruh.v-chatu { display: none; }
 .spotreba-pruh a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 /* Tým: skupiny Interní / Externí a karta člověka (stats.js, osobaPanel). */
 .st-tym-skupina { margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
@@ -7271,3 +7262,6 @@ body.bez-leveho .pr-anchor { display: none; }
   .ma-prostory .sidebar { width: min(94vw, 396px); }
   .ma-prostory .drawer-head .drawer-brand strong { display: none; }
 }
+
+/* Odpověď, proč Claude teď neodpoví (cteni.js, zastaveno): stojí v konverzaci jako každá jiná. */
+.cteni-stopka p { margin: 0; overflow-wrap: anywhere; }

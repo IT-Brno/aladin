@@ -822,8 +822,6 @@
       <button class="composer-peek" title="Psát v bublině">
         ${icon('i-up')}<span>Psát v bublině</span>
       </button>
-      <!-- Na klíči API došel kredit: proč Claude neodpoví a komu napsat (hub.js, kreditVChatu). -->
-      <div class="composer-kredit" role="status" hidden></div>
       <div class="composer-box">
         <div class="composer-atts" hidden></div>
         <textarea class="composer-input" rows="1" spellcheck="false" name="hub-zprava-search"
@@ -1157,6 +1155,16 @@
                    images: (opts.atts || []).filter((p) => IMG_EXT.test(p))}, stav);
     }
 
+    /* Claude teď neodpoví (limit, prázdný kredit, chybějící předplatné): zpráva se ukáže
+       v konverzaci a pod ní odpověď s důvodem (cteni.js, zastaveno). */
+    function zastavena(body, opts, stop) {
+      if (io.zastaveno && io.zastaveno({text: opts.text !== undefined ? opts.text : body, plny: body, fid: opts.fid || '',
+                                        citace: opts.citace || null,
+                                        images: (opts.atts || []).filter((p) => IMG_EXT.test(p))}, stop)) return;
+      if (io.notice) io.notice(stop.text);                       // tab bez čtení konverzace (terminál)
+      if (!input.value.trim()) { input.value = opts.text !== undefined ? opts.text : body; autogrow(); }
+    }
+
     /* ── doručení zprávy do Claude Code ────────────────────────────────────
        Zpráva z bubliny nesmí cestou zmizet. Proto jde přes frontu, která:
 
@@ -1447,10 +1455,9 @@
           ? dokud(() => konec() || (!pumpuje && !fronta.length)).then(() => !konec() && io.naServer(body, fid))
           : io.naServer(body, fid);
         naServer.then((ok) => {
-          if (ok === 'stopka') {
-            // Server zprávu nevzal kvůli stopce (hub/stopka.py) — jinou cestou
-            // se neposílá; text se vrátí do pole, ať se neztratí.
-            if (!input.value.trim()) { input.value = opts.text !== undefined ? opts.text : body; autogrow(); }
+          if (ok && ok.stopka) {
+            // Server zprávu nevzal kvůli stopce (hub/stopka.py) — jinou cestou se neposílá.
+            zastavena(body, Object.assign({}, opts, {fid}), ok.stopka);
             return;
           }
           if (ok) { ohlas(body, Object.assign({}, opts, {fid}), 'server'); return; }
@@ -1498,7 +1505,7 @@
         return;
       }
       /* Stopka od správce (týdenní limit, hub/stopka.py): zpráva Claudovi
-         neodejde a zůstane v poli. Příkazy (/…, !…) a odpovědi na otázku
+         neodejde, důvod přijde jako odpověď v konverzaci. Příkazy (/…, !…) a odpovědi na otázku
          Clauda jdou dál — rozdělaná práce má doběhnout. */
       let stop = io.stopka && io.stopka();
       // Brzda, chybějící předplatné serveru i prázdný kredit se týkají jen Claude Code.
@@ -1506,10 +1513,17 @@
       // Brzda sdíleného předplatného: zpráva smí na server, tam počká ve frontě.
       const doFronty = !!(stop && stop.brzda && io.naServer && tab.id && tab.cteni);
       if (stop && !doFronty && !codePrompt && !tab.ceka && !askingNow && !/^\s*[\/!]/.test(body) && !dialogDole()) {
-        if (io.notice) io.notice(stop.kredit ? 'Zpráva neodešla, zůstala v poli. Důvod je nad ním.' : stop.text);
-        if (stop.kredit && io.stopkaZnovu) io.stopkaZnovu();      // mezitím ho někdo mohl dobít
-        // Zkušební limit z registrace: rovnou nabídnout vlastní předplatné.
-        if (stop.pripojit) document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne'));
+        const opts = {text: input.value.trim(), atts: atts.slice(), citace: citace ? citace.get() : null};
+        const plny = body + (opts.citace ? global.HubCitace.blok(opts.citace) : '');
+        if (opts.citace) citace.nastav(null);
+        input.value = '';
+        atts.length = 0;
+        renderAtts();
+        zastavena(plny, opts, stop);
+        autogrow();
+        konceptAktivni = true;
+        ulozKoncept(true);
+        if (io.stopkaZnovu) io.stopkaZnovu();      // mezitím už zase platit nemusí
         return;
       }
       /* Soubory v kontextu (kontext.js): co běžící Claude ještě nezná, jde s touhle
@@ -3320,6 +3334,12 @@
       },
       /* Rychlé akce z pravého panelu. Příkaz bez koncového \r se má jen
          napsat — třeba /screenshot čeká, až doplníš adresu. */
+      // „Poslat znovu“ u zprávy, na kterou Claude nemohl odpovědět: jestli už může, rozhodne server.
+      posli: (text) => {
+        if (konec() || tab.ceka || askingNow || !String(text || '').trim()) return false;
+        submit(text);
+        return true;
+      },
       run: (cmd) => {
         if (!shown) return false;
         if (cmd.endsWith('\r')) submit(cmd.slice(0, -1));

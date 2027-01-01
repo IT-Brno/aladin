@@ -12,7 +12,7 @@ Veřejná registrace: kdokoli si na /registrace založí účet sám.
   předplatném serveru (to jim může povolit jen administrátor, účet po účtu).
   Klíč API se platí po tokenech, proto má každý účet zkušební týdenní limit se stopkou
   (gateway/spotreba.py). Kdo chce víc, připojí si vlastní předplatné
-  (průvodce, Nastavení → Účet → Claude) — pak jede na něm a stopka pro něj
+  (průvodce, Nastavení → Předplatné) — pak jede na něm a stopka pro něj
   neplatí (`stopka`),
 * prostor má stejné stropy paměti jako ostatní (gateway/isolation.py).
 
@@ -137,7 +137,7 @@ def stopka(out, user):
     Zkušební limit hlídá jen klíč API brány: kdo si připojil vlastní
     předplatné Claude, jede na něm a stopka pro něj neplatí. Kdo limit
     vyčerpal, dostane místo „počkej“ nabídku předplatné připojit
-    (`pripojit` — hub otevře Nastavení → Účet → Claude)."""
+    (`pripojit` — hub otevře Nastavení → Předplatné)."""
     from . import shared, workspace
     if not isinstance(out, dict):
         return out
@@ -152,7 +152,7 @@ def stopka(out, user):
         kdy = st.get("kdy") or ""
         st = {**st, "pripojit": True,
               "text": "Zkušební týdenní limit Aladina je vyčerpaný. Připoj si svoje předplatné Claude "
-                      "(Pro nebo Max) v Nastavení → Účet → Claude a pokračuj hned, bez limitu"
+                      "(Pro nebo Max) v Nastavení → Předplatné a pokračuj hned, bez limitu"
                       + (f" — nebo počkej, limit se uvolní {kdy}." if kdy else ".")}
         out = {**out, "stopka": st}
     return _s_technikem(out)

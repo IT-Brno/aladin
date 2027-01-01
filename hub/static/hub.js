@@ -2971,9 +2971,8 @@ async function otevriSdilenyPc(x) {
     const here = new URL(location.href);
     here.hash = '';
     here.searchParams.delete('mode');
-    window.HUB_LEAVING = true;
-    location.href = res.url + '#local=' + encodeURIComponent(here.toString()) +
-      '&app=' + encodeURIComponent((STATE.version && STATE.version.version) || '');
+    await HubServer.prejdi(res.url + '#local=' + encodeURIComponent(here.toString()) +
+      '&app=' + encodeURIComponent((STATE.version && STATE.version.version) || ''));
   } catch (e) { toast(e.message); }
 }
 
@@ -3755,7 +3754,7 @@ async function pristupGw(payload) {
 async function prostorJdi(ownerId) {
   try {
     await pristupGw(ownerId ? {akce: 'vstoupit', vlastnik: ownerId} : {akce: 'odejit'});
-    location.href = '/';
+    await HubServer.prejdi('/');
   } catch (e) { toast(e.message); }
 }
 
@@ -5346,6 +5345,9 @@ function zapniCteni(tab) {
     tab.cteni = HubCteni.install(tab, {api, notice: toast, imageUrl, openLink, copy: copyText,
                                        // Neodeslané zprávy z okna (ne z fronty na serveru) — přežijí reload.
                                        odchozi: {nacti: () => nactiOdchozi(tab), uloz: (list) => ulozOdchozi(tab, list)},
+                                       // Odpověď, proč Claude zprávu nedostal (stopka): text s odkazy a co s tím.
+                                       odpovedStopky: (kam, st) => textSOdkazy(kam, st.text, true, st.odkaz),
+                                       posliZnovu: (text) => !!(tab.composer && tab.composer.posli && tab.composer.posli(text)),
                                        rozvetvit: rozvetvitChat,
                                        aktivni: () => ACTIVE === tab,
                                        // Nepřevzatá zpráva se po restartu pošle sama znovu; odesílání jde pozastavit.
@@ -5485,9 +5487,9 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
         try {
           const r = await api('fronta', {tab: tab.id, id, text});
           // Stopka od správce (hub/stopka.py): zpráva neodejde ani jinou cestou.
-          if (r && r.stopka) { ukazStopku(r.stopka); return 'stopka'; }
+          if (r && r.stopka) { ukazStopku(r.stopka); return {stopka: r.stopka}; }
           // Brzda: zpráva je uložená ve frontě a odejde sama, jen říct proč čeká.
-          if (r && r.brzda) { stopkaSkryta = null; ukazStopku(r.brzda); }
+          if (r && r.brzda) ukazStopku(r.brzda);
           return !!(r && r.ok);
         } catch (_) { return false; }
       },
@@ -5539,6 +5541,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
       },
       // Odeslaná zpráva — čtení ji ukáže hned, i s tím, jestli ji Claude už vidí.
       odeslano: (zprava, stav) => { if (tab.cteni) tab.cteni.odeslano(zprava, stav); },
+      zastaveno: (zprava, stop) => !!(tab.cteni && tab.cteni.zastaveno(zprava, stop)),
       // Claude se ptá (karta s volbami) — tab svítí, dokud se neodpoví.
       ceka: (on, dotaz) => {
         const novy = !!on && !tab.ceka;
@@ -5595,7 +5598,6 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
     });
     // Rozepsaná zpráva z minula (restart serveru, reload, zavřené okno).
     obnovKoncept(tab);
-    setTimeout(kreditVChatu, 0);       // the tab joins TABS only after this
   } else {
     // Bublina se v holém shellu neinstaluje, ale řádek kláves ano — na
     // telefonu je Tab i Ctrl+C jinak nedosažitelný. Na počítači ho CSS skryje.
@@ -7297,13 +7299,12 @@ async function memorySaved({files, projects}) {
 
 /* Týdenní limit od správce (gateway/spotreba.py, hub/stopka.py): když je člověk
    u svého limitu nebo nad ním, hub mu to řekne pruhem nahoře. Pruh jde zavřít
-   a stejný stav se ten den neukáže znovu. Se stopkou je pruh červený, ukáže
-   se pokaždé znovu a bublina zprávy Claudovi neposílá (STOPKA). Na serveru
+   a stejný stav se ten den neukáže znovu. Se stopkou pruh není: bublina zprávy
+   Claudovi neposílá (STOPKA) a důvod přijde jako odpověď v chatu. Na serveru
    i na počítači přihlášeném k serveru — tam stopka platí, jen když počítač
    jede na stejném předplatném jako prostor. */
 let spotrebaTimer = null;
 let STOPKA = null;
-let stopkaSkryta = null;      // stopka, jejíž pruh člověk zavřel (do dalšího načtení stránky)
 
 const tokenyText = (n) => {
   n = Number(n) || 0;
@@ -7355,21 +7356,6 @@ function textSOdkazy(kam, text, kontakty, dobit) {
   }
 }
 
-/* Na klíči API došel kredit: věta přímo v každém chatu s Claudem, nad polem. */
-function kreditVChatu() {
-  const st = STOPKA && STOPKA.kredit ? STOPKA : null;
-  for (const t of TABS) {
-    const box = t.pane && t.pane.querySelector('.composer-kredit');
-    if (!box) continue;
-    const text = st && (t.agent || 'claude') === 'claude' ? st.text : '';
-    box.hidden = !text;
-    if (box.dataset.text === text) continue;
-    box.dataset.text = text;
-    box.textContent = '';
-    if (text) textSOdkazy(box, text, st.technik, st.odkaz);
-  }
-}
-
 let limitKolo = 0;            // jen poslední dotaz plánuje další (žádné dvojí smyčky)
 
 async function hlidejLimit() {
@@ -7392,7 +7378,6 @@ async function hlidejLimit() {
   }
   if (kolo !== limitKolo) return;
   STOPKA = data && data.stopka && data.stopka.text ? data.stopka : null;
-  kreditVChatu();
   // Se stopkou častěji — ať je hned vidět, že ji správce zrušil.
   clearTimeout(spotrebaTimer);
   spotrebaTimer = setTimeout(hlidejLimit, STOPKA ? 120000 : 600000);
@@ -7403,15 +7388,11 @@ async function hlidejLimit() {
   const kredit = data && data.kredit && data.kredit.dosel ? data.kredit : null;
   if (!STOPKA && kredit) stav = 'kredit';
   if (!stav && data && data.stopka_na_serveru) stav = 'jinde';
-  if (!stav || (stav === 'stopka' && stopkaSkryta === STOPKA.text)) { if (bar) bar.remove(); return; }
+  if (!stav || stav === 'stopka') { if (bar) bar.remove(); return; }
   const klic = 'hub-spotreba-' + stav + (stav === 'kredit' ? '-' + kredit.od : '') + '-' + new Date().toISOString().slice(0, 10);
-  if (stav !== 'stopka') {
-    try { if (localStorage.getItem(klic)) { if (bar) bar.remove(); return; } } catch (_) {}
-  }
+  try { if (localStorage.getItem(klic)) { if (bar) bar.remove(); return; } } catch (_) {}
   let text;
-  if (stav === 'stopka') {
-    text = STOPKA.text;
-  } else if (stav === 'kredit') {
+  if (stav === 'kredit') {
     text = 'Na klíči API serveru došel kredit. Claude teď neodpovídá: ' + kredit.lide.slice(0, 6).join(', ') +
       (kredit.lide.length > 6 ? ' a další (' + (kredit.lide.length - 6) + ')' : '') + '.';
   } else if (stav === 'jinde') {
@@ -7431,17 +7412,15 @@ async function hlidejLimit() {
     bar.id = 'spotreba-pruh';
     document.body.appendChild(bar);
   }
-  bar.className = 'spotreba-pruh ' + (stav === 'stopka' || stav === 'kredit' ? 'nad stopka' + (STOPKA && STOPKA.kredit ? ' v-chatu' : '') : stav === 'jinde' ? 'blizko' : stav);
+  bar.className = 'spotreba-pruh ' + (stav === 'kredit' ? 'nad stopka' : stav === 'jinde' ? 'blizko' : stav);
   bar.textContent = '';
   const t = document.createElement('span');
-  const dobit = stav === 'kredit' ? kredit.odkaz : stav === 'stopka' ? STOPKA.odkaz : '';
-  textSOdkazy(t, text, stav === 'stopka' && STOPKA.technik, dobit);
+  textSOdkazy(t, text, false, stav === 'kredit' ? kredit.odkaz : '');
   const x = document.createElement('button');
   x.textContent = '×';
-  x.title = stav === 'stopka' ? 'Skrýt (zprávy Claudovi se stejně nepošlou, dokud stopka platí)'
-    : 'Zavřít (dnes se to nebude opakovat)';
+  x.title = 'Zavřít (dnes se to nebude opakovat)';
   x.onclick = () => {
-    if (stav !== 'stopka') { try { localStorage.setItem(klic, '1'); } catch (_) {} } else stopkaSkryta = STOPKA.text;
+    try { localStorage.setItem(klic, '1'); } catch (_) {}
     bar.remove();
   };
   bar.append(t, x);
@@ -7696,6 +7675,9 @@ async function main() {
   DARK = saved ? saved === 'dark'
                : !window.matchMedia('(prefers-color-scheme: light)').matches;
 
+  // Přišlo-li okno odjinud (počítač ↔ server), appka drží jeho obrázek, dokud tu není vše na místě.
+  HubServer.poNacteni(() => placeReady && online() &&
+    (!ACTIVE || !ACTIVE.cteni || !!ACTIVE.pane.querySelector('.nacteno')));
   await reload();
   themeFromState();
   // Bez přihlášení k serveru jen přihlašovací obrazovka; zbytek se spustí po něm.

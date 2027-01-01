@@ -18,7 +18,7 @@ u něj na počítači.
   by se i s tokenem v prostředí ptal na motiv a způsob přihlášení.
 
 Vedle vlastních předplatných má server svoje (přidávají je administrátoři);
-účet si v Nastavení → Účet vybere „Předplatné serveru“, nebo „Moje osobní“.
+účet si v Nastavení → Předplatné vybere „Předplatné serveru“, nebo „Moje osobní“.
 Token pro server vzniká tady stejně, brána si ho z prostoru vyzvedne.
 
 **Víc předplatných jednoho člověka** (Max v práci, Pro doma) jde: když
@@ -38,10 +38,11 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 
-from . import account, core, pty_backend
+from . import account, core, pty_backend, ucet_claude
 
 TOKEN_RE = re.compile(r"sk-ant-oat01-[A-Za-z0-9_-]{40,400}")
 # Odkaz pro ruční přihlášení (přesměruje na stránku s kódem). Druhý, s návratem
@@ -71,6 +72,8 @@ def server_state(timeout=10, limity=False, obnovit=False):
     if limity:
         path += "?limity=1&cekat=6" + ("&obnovit=1" if obnovit else "")
     data, err, kind = account._call(path, token=token, timeout=max(timeout, 20) if limity else timeout)
+    if data is not None and limity:
+        _server_dopln(token, data)
     if data is None:
         if kind == account.AUTH:
             # Starší brána /gw/claude nezná a odpoví jako na cizí token.
@@ -79,6 +82,19 @@ def server_state(timeout=10, limity=False, obnovit=False):
                 return {"error": "Server tohle ještě neumí.", "kind": "unsupported"}
         return {"error": err, "kind": kind}
     return data
+
+
+def _server_dopln(token, data):
+    """Předplatné v prostoru bez e-mailu: poznat ho podle přihlášení, které zná
+    tenhle počítač, a zapsat ho k němu i na serveru. `org` ven nepustí."""
+    for it in data.get("predplatna") or []:
+        kdo = ucet_claude.zname().get(it.pop("org", "") or "-") if isinstance(it, dict) else None
+        if kdo and not it.get("email"):
+            out, _err, _kind = account._call("/gw/claude", token=token, timeout=10, payload={
+                "rename": it.get("id"), "label": it.get("label"), "email": kdo["email"], "tarif": kdo["tarif"]})
+            if out is not None and not out.get("error"):
+                it.update(email=kdo["email"], tarif=kdo["tarif"],
+                          tarif_nazev=ucet_claude.TARIFY.get(kdo["tarif"], ""))
 
 
 def status(timeout=10, limity=False, obnovit=False):
@@ -321,7 +337,9 @@ def _lokal_nacti():
         if (isinstance(it, dict) and re.fullmatch(r"[a-z0-9]{1,16}", str(it.get("id") or ""))
                 and TOKEN_RE.fullmatch(str(it.get("token") or ""))):
             items.append({"id": it["id"], "token": it["token"], "created": int(it.get("created") or 0),
-                          "label": str(it.get("label") or "")[:80]})
+                          "label": str(it.get("label") or "")[:80],
+                          "email": str(it.get("email") or "")[:120],
+                          "tarif": it.get("tarif") if it.get("tarif") in ucet_claude.TARIFY else ""})
     active = str(data.get("active") or "")
     return items, (active if active in {it["id"] for it in items} else "")
 
@@ -387,19 +405,42 @@ def lokal_stav(limity=False, cekat=0.0, obnovit=False):
     """Předplatná pro Claude Code na počítači bez tokenů (do stránky).
     Limity: "" = běžné přihlášení, jinak podle id."""
     items, active = _lokal_nacti()
-    out = {"ucet": core.claude_account(), "aktivni": active,
-           "predplatna": [{"id": it["id"], "label": it["label"] or "Předplatné", "since": it["created"],
-                           "expires": it["created"] + 365 * 86400 if it["created"] else 0,
-                           "expiring": bool(it["created"]) and it["created"] + 335 * 86400 < time.time(),
-                           "active": it["id"] == active} for it in items]}
-    if limity and items:
+    lim = {}
+    if limity:
         from . import usage
         tokeny = {it["id"]: it["token"] for it in items}
         own = usage.own_token()
         if own:
             tokeny[""] = own
-        out["limity"], out["limity_pocita"] = _limity().zjisti(tokeny, cekat=cekat, obnovit=obnovit)
+        lim["limity"], lim["limity_pocita"] = _limity().zjisti(tokeny, cekat=cekat, obnovit=obnovit)
+        items, active = _lokal_dopln()
+    out = {"ucet": core.claude_account(), "aktivni": active,
+           "predplatna": [{"id": it["id"], "label": it["label"] or "Předplatné", "since": it["created"],
+                           "email": it["email"], "tarif": it["tarif"],
+                           "tarif_nazev": ucet_claude.TARIFY.get(it["tarif"], ""),
+                           "expires": it["created"] + 365 * 86400 if it["created"] else 0,
+                           "expiring": bool(it["created"]) and it["created"] + 335 * 86400 < time.time(),
+                           "active": it["id"] == active} for it in items]}
+    out.update(lim)
     return out
+
+
+def _lokal_dopln():
+    """E-mail a tarif k předplatným, u kterých chybí a jde je poznat podle
+    přihlášení, které tu kdy bylo (hub/ucet_claude.py). Vrací (položky, aktivní)."""
+    zname = ucet_claude.zname()
+
+    def zmen(items, active):
+        nove = False
+        for it in items:
+            kdo = zname.get(_limity().org(it["token"])) if not it["email"] else None
+            if kdo:
+                it.update(email=kdo["email"], tarif=it["tarif"] or kdo["tarif"])
+                nove = True
+        if nove:
+            _lokal_uloz(items, active)
+        return items, active
+    return _lokal_zmen(zmen)
 
 
 def lokal_limit_aktivni(refresh=False):
@@ -434,16 +475,26 @@ def lokal_aktivni(sid):
     return _lokal_zmen(zmen)
 
 
-def lokal_prejmenuj(sid, label):
+EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+")
+
+
+def lokal_prejmenuj(sid, label, email=None):
+    """Název a (když přijde) e-mail účtu Claude."""
     label = _nazev(label)
     if not label:
         raise ValueError("Napiš název, třeba „Max — práce“.")
+    if email is not None:
+        email = str(email).strip()[:120]
+        if email and not EMAIL_RE.fullmatch(email):
+            raise ValueError("Tohle nevypadá jako e-mail.")
 
     def zmen(items, active):
         item = next((it for it in items if it["id"] == sid), None)
         if not item:
             raise ValueError("Tohle předplatné už neexistuje — otevři nastavení znovu.")
         item["label"] = label
+        if email is not None:
+            item["email"] = email
         _lokal_uloz(items, active)
     return _lokal_zmen(zmen)
 
@@ -460,8 +511,47 @@ def lokal_odeber(sid):
     return _lokal_zmen(zmen)
 
 
+def lokal_odhlas(dalsi=""):
+    """Odhlásí běžné přihlášení Claude Code (`claude auth logout`). Jelo-li se na
+    něm, pojede se na `dalsi` (nebo prvním přidaném předplatném). Vrací, jestli
+    se změnilo, na čem jedou taby."""
+    exe = claude_bin()
+    if not exe:
+        raise ValueError("Na tomhle počítači není Claude Code (příkaz claude).")
+    path = os.path.join(core.CLAUDE_DIR, ".credentials.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            zbytek = {k: v for k, v in json.load(fh).items() if k != "claudeAiOauth"}
+    except (OSError, ValueError, AttributeError):
+        zbytek = {}
+    argv = [exe, "auth", "logout"]
+    if core.IS_WINDOWS and exe.lower().endswith((".cmd", ".bat")):
+        argv = [os.environ.get("COMSPEC") or "cmd.exe", "/c", *argv]
+    env = core.child_env()
+    for k in AUTH_KLICE:
+        env.pop(k, None)
+    try:
+        subprocess.run(argv, env=env, cwd=core.HOME, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        core.log_error("předplatné: odhlášení Claude Code", exc)
+    if core.claude_account():
+        raise ValueError("Claude Code se odhlásit nepodařilo. Zkus to za chvíli znovu.")
+    # Odhlášení smaže celý soubor, i přihlášení napojení (mcpOAuth) — ta zůstávají.
+    if zbytek and not os.path.exists(path):
+        _zapsat(path, zbytek)
+
+    def zmen(items, active):
+        if active or not items:
+            return not items
+        znama = {it["id"] for it in items}
+        _lokal_uloz(items, dalsi if dalsi in znama else items[0]["id"])
+        return True
+    core.log("předplatné: běžné přihlášení Claude Code odhlášené")
+    return _lokal_zmen(zmen)
+
+
 def akce(action, payload, query, prenacti=None):
-    """Víc předplatných z Nastavení → Účet (/api/predplatne). Vrací odpověď,
+    """Víc předplatných z Nastavení → Předplatné (/api/predplatne). Vrací odpověď,
     nebo None, když akci řeší server.py po staru."""
     def q(k):
         return (query.get(k) or [""])[0]
@@ -472,7 +562,10 @@ def akce(action, payload, query, prenacti=None):
         if action == "server-aktivni":
             return _server_post({"activate": sid})
         if action == "server-prejmenovat":
-            return _server_post({"rename": sid, "label": str(payload.get("label") or "")})
+            return _server_post({"rename": sid, "label": str(payload.get("label") or ""),
+                                 **({"email": str(payload["email"] or "")} if "email" in payload else {})})
+        if action == "server-odpojit":            # klíč API nebo přihlášení v prostoru
+            return _server_post({"odpojit_klic" if payload.get("co") == "klic" else "odhlasit_ucet": True})
         if action == "server-zdroj":
             return _server_post({"zdroj": str(payload.get("zdroj") or "")})
         if action == "server-odebrat":
@@ -485,7 +578,11 @@ def akce(action, payload, query, prenacti=None):
                     prenacti()
             return lokal_stav()
         if action == "lokal-prejmenovat":
-            lokal_prejmenuj(sid, payload.get("label"))
+            lokal_prejmenuj(sid, payload.get("label"), payload.get("email"))
+            return lokal_stav()
+        if action == "lokal-odhlasit":
+            if lokal_odhlas(str(payload.get("dalsi") or "")) and prenacti:
+                prenacti()
             return lokal_stav()
         if action == "lokal-odebrat":
             if lokal_odeber(sid) and prenacti:

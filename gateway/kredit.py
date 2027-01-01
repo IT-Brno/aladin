@@ -84,14 +84,14 @@ def stopka(user):
     if user.get("role") == "admin":
         return {**out, "odkaz": DOBIT,
                 "text": "Na klíči API, na kterém jede tvůj účet, došel kredit. Claude teď neodpoví, "
-                        "dokud ho nedobiješ, nebo se v Nastavení → Účet nepřepneš na předplatné."}
+                        "dokud ho nedobiješ, nebo se v Nastavení → Předplatné nepřepneš na předplatné."}
     s = spravce()
     komu = " · ".join(x for x in ((s or {}).get("name"), (s or {}).get("email")) if x)
     return {**out, "technik": (s or {}).get("email") or "",
             "text": "Claude ti teď neodpoví: na klíči API, na kterém jede tvůj účet, došel kredit. "
                     "Chyba není u tebe. "
                     + (f"Napiš správci serveru, ať ho dobije: {komu}." if komu else "Napiš správci serveru, ať ho dobije.")
-                    + " Nebo si v Nastavení → Účet připoj vlastní předplatné Claude."}
+                    + " Nebo si v Nastavení → Předplatné připoj vlastní předplatné Claude."}
 
 
 def _na_klicich(users):
