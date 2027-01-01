@@ -2055,6 +2055,18 @@ def _nacti_soubor_config():
         return {}
 
 
+def nahrad(tmp, cil, pokusy=20):
+    """os.replace, který na Windows počká: dokud cíl někdo čte (jiné vlákno,
+    antivirus), končí WinError 5 a stav by se neuložil."""
+    for i in range(pokusy):
+        try:
+            return os.replace(tmp, cil)
+        except PermissionError:
+            if i == pokusy - 1:
+                raise
+            time.sleep(0.1)
+
+
 def save_config(updates):
     """Zapíše změny do hub-config.json (jen předané klíče) a zavolá refresh()."""
     with _CONFIG_LOCK:
@@ -2076,7 +2088,7 @@ def save_config(updates):
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(cfg, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
-        os.replace(tmp, CONFIG_PATH)
+        nahrad(tmp, CONFIG_PATH)
         refresh()
     return {**load_config(), **cfg}
 

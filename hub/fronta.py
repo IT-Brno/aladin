@@ -75,7 +75,7 @@ def _uloz():
         try:
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump({"zpravy": _polozky, "pauza": sorted(_pauza)}, fh, ensure_ascii=False)
-            os.replace(tmp, SOUBOR)
+            core.nahrad(tmp, SOUBOR)
             os.chmod(SOUBOR, 0o600)
             return True
         except OSError as exc:

@@ -99,7 +99,7 @@ def _uloz(data):
     tmp = STAV + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh)
-    os.replace(tmp, STAV)
+    core.nahrad(tmp, STAV)
 
 
 # ── čtení přepisů ────────────────────────────────────────────────────────────

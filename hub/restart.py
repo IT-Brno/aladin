@@ -314,7 +314,7 @@ def snapshot(hub, reason="restart", quiet=False):
         tmp = STATE_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, STATE_PATH)
+        core.nahrad(tmp, STATE_PATH)
     except OSError as exc:
         core.log(f"restart: stav tabů se nepodařilo uložit: {exc}", "warn")
         return 0

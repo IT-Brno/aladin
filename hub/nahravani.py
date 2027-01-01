@@ -113,14 +113,19 @@ def start():
     cil = os.path.join(slozka(), time.strftime("obrazovka-%Y%m%d-%H%M%S.mp4"))
     chyba = ""
     for zvuk in (True, False):                   # bez mikrofonu se nahraje aspoň obraz
-        with open(cil + ".log", "wb") as log:
+        with open(cil + ".log", "wb") as log:       # ffmpeg si drží vlastní kopii
             proc = subprocess.Popen(prikaz(cil, zvuk), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=log, start_new_session=True,
                                     creationflags=0x08000000 if core.IS_WINDOWS else 0)
         try:
             proc.wait(timeout=1.5)
         except subprocess.TimeoutExpired:
-            os.remove(cil + ".log")
+            # Na Windows nejde smazat log, do kterého běžící ffmpeg píše. Stav se
+            # proto uloží vždy, jinak zůstane nahrávání, které nejde zastavit.
+            try:
+                os.remove(cil + ".log")
+            except OSError:
+                pass
             with open(_soubor_stavu(), "w", encoding="utf-8") as fh:
                 json.dump({"pid": proc.pid, "soubor": cil, "od": time.time(),
                            "zvuk": zvuk and not core.IS_WINDOWS}, fh)
@@ -144,10 +149,11 @@ def stop():
             time.sleep(0.1)
         else:
             os.kill(d["pid"], signal.SIGTERM if core.IS_WINDOWS else signal.SIGKILL)
-    try:
-        os.remove(_soubor_stavu())
-    except OSError:
-        pass
+    for cesta in (_soubor_stavu(), d["soubor"] + ".log"):
+        try:
+            os.remove(cesta)
+        except OSError:
+            pass
     if not os.path.isfile(d["soubor"]) or not os.path.getsize(d["soubor"]):
         return {"ok": False, "error": "Nahrávka je prázdná."}
     return {**stav(), "soubor": d["soubor"], "velikost": os.path.getsize(d["soubor"])}
