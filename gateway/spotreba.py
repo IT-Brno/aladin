@@ -245,6 +245,8 @@ def uloz_pocitac(user, form, now=None):
     ucet = form.get("ucet") if isinstance(form.get("ucet"), dict) else {}
     uuid = str(ucet.get("uuid") or "")
     uuid = uuid if re.fullmatch(r"[A-Za-z0-9-]{8,64}", uuid) else ""
+    otisk = str(ucet.get("otisk") or "")
+    otisk = otisk if re.fullmatch(r"[a-f0-9]{16}", otisk) else ""
     relace_in = form.get("relace") if isinstance(form.get("relace"), dict) else {}
     if len(relace_in) > POCITAC_RELACI:
         raise ValueError("Moc sezení v jednom souhrnu.")
@@ -270,7 +272,8 @@ def uloz_pocitac(user, form, now=None):
     with _pc_lock:
         data = _load(POCITACE)
         lidi = data.setdefault(email, {})
-        lidi[pid] = {"nazev": nazev, "cas": int(now), "ucet": uuid, "relace": relace}
+        lidi[pid] = {"nazev": nazev, "cas": int(now), "ucet": uuid, "otisk": otisk,
+                     "relace": relace}
         for e in list(data):
             for p in list(data[e]):
                 if now - float(data[e][p].get("cas") or 0) > POCITAC_ZAPOMENOUT:
@@ -641,11 +644,21 @@ def _zneplatni():
     _memo["klic"] = None
 
 
-def _stejne(user, rezim, uuid_pc, ucty):
+def otisk_tokenu(token):
+    """What the computer sends instead of the token (hub/spotreba_pc.py)."""
+    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else ""
+
+
+def _stejne(user, rezim, pc, ucty):
     """Jede počítač na stejném předplatném jako prostor? Jen pak se jeho
     spotřeba počítá do limitů. Předplatné připojené z appky vzniklo na
     počítači toho člověka (`claude setup-token`) — bere se jako stejné.
-    U přihlášení v prostoru rozhodne id účtu Claude."""
+    U přihlášení v prostoru rozhodne id účtu Claude. Kdo si na počítači vybral
+    jedno z víc předplatných (`otisk`), u toho se porovná přímo ono."""
+    uuid_pc, otisk = pc.get("ucet") or "", pc.get("otisk") or ""
+    if otisk:
+        return rezim == "predplatne" and otisk == otisk_tokenu(
+            str((workspace.predplatne(user) or {}).get("token") or ""))
     if rezim == "predplatne":
         return True
     if rezim == "ucet":
@@ -656,9 +669,15 @@ def _stejne(user, rezim, uuid_pc, ucty):
 
 
 def pocitac_stejny(user, pid):
-    """Jede tenhle počítač (id z hubu) na stejném předplatném jako prostor?"""
+    """Jede tenhle počítač (id z hubu) na stejném předplatném jako prostor?
+    Podle toho se na něm zastavují zprávy, proto jen když je to jisté: na
+    předplatném serveru jede prostor, počítač má svoje přihlášení a čí je,
+    brána nepozná — cizí limit ho zastavit nesmí."""
     d = (_pocitace().get(user["email"].lower()) or {}).get(pid) or {}
-    return _stejne(user, _rezim(user), d.get("ucet") or "", {})
+    rezim = _rezim(user)
+    if rezim == "predplatne" and not d.get("otisk") and workspace.zdroj_predplatneho(user) == "server":
+        return False
+    return _stejne(user, rezim, d, {})
 
 
 def _uvolneni(dny, klic, limit, now):
@@ -747,7 +766,7 @@ def _radky(users, now=None):
         srv = lide.get(email) or {}
         stejne_rel, jine_rel, zarizeni = {}, {}, []
         for pid, d in (pcs.get(email) or {}).items():
-            stejne = _stejne(u, rezim, d.get("ucet") or "", ucty)
+            stejne = _stejne(u, rezim, d, ucty)
             zarizeni.append({"nazev": d.get("nazev") or "počítač", "cas": int(d.get("cas") or 0),
                              "stejne": stejne})
             cil = stejne_rel if stejne else jine_rel

@@ -4007,7 +4007,9 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             spotreba.uloz_pocitac(user, form if isinstance(form, dict) else {})
         except ValueError as exc:
             return self._json({"error": str(exc)}, 400)
-        out = spotreba.stopka_pro(self.accounts.list(), user)
+        # Stejně jako v prostoru: kdo má vlastní předplatné, toho zkušební limit
+        # registrace nezastaví.
+        out = registrace.stopka(spotreba.stopka_pro(self.accounts.list(), user), user)
         stejne = spotreba.pocitac_stejny(user, str(form["pocitac"]["id"]))
         return self._json({"ok": True, **out, "plati_zde": bool(out.get("stopka") and stejne),
                            "stejne_predplatne": stejne, **self._kredit_pro(user)})

@@ -17,6 +17,7 @@ podle kterého pozná, že jde o stejné předplatné.
 Odpověď brány řekne, jak je na tom člověk s limitem a jestli tu platí stopka
 (hub/stopka.py). Zkušební hub (`--test`) a hub v prostoru nic neposílají.
 """
+import hashlib
 import os
 import threading
 import time
@@ -90,6 +91,12 @@ def odeslat(token):
 
 
 def _ucet():
+    """Na čem tu Claude jede: id účtu běžného přihlášení, nebo otisk předplatného
+    vybraného v Nastavení → AI modely (token sám neodchází)."""
+    from . import predplatne
+    token = predplatne.lokal_token()
+    if token:
+        return {"otisk": hashlib.sha256(token.encode()).hexdigest()[:16]}
     acc = core._claude_json().get("oauthAccount") or {}
     return {"uuid": str(acc.get("accountUuid") or "")[:64]} if isinstance(acc, dict) else {}
 
