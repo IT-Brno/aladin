@@ -1533,7 +1533,7 @@
     }
     box.appendChild(dily.skupina('Chaty na tomhle počítači',
       [lokalBlock(io, {onData: ukaz('Tady teď jedeš na: ', 'Claude tu není přihlášený')})]));
-    if (cfg.gw_logged_in || cfg.gw_server) {
+    if (cfg.gw_logged_in) {
       box.appendChild(dily.skupina('Chaty v mém prostoru na serveru', [panel(io)]));
     }
     return box;
