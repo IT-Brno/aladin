@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('hubApp', {
   menuVListe: (ano) => ipcRenderer.send('appka:menu-v-liste', !!ano),
   // Klik na oznámení → okno dopředu (i když je schované nebo minimalizované).
   ukaz: () => ipcRenderer.send('appka:ukaz'),
+  // Cizí prostor v panelu vedle lišty prostorů (bez url jen ukáže načtený).
+  panel: (klic, url, odsazeni) => ipcRenderer.invoke('appka:panel', klic, url, odsazeni),
+  schovatPanel: () => ipcRenderer.send('appka:panel-schovat'),
   // Widget na ploše: držet nad ostatními okny (bez hodnoty jen zjistí stav).
   widgetPripnout: (ano) => ipcRenderer.invoke('appka:widget-pripnout', ano),
 });

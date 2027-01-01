@@ -20,7 +20,7 @@
  */
 'use strict';
 
-const { app, BrowserWindow, Menu, shell, session, dialog, nativeTheme, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, shell, session, dialog, nativeTheme, ipcMain, screen, WebContentsView } = require('electron');
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -523,6 +523,78 @@ function menuProStranku() {
       : { id: i.id, label: i.label, zkratka: zkratka(i), povoleno: i.enabled !== false })),
   }));
 }
+/* Cizí prostor v panelu uvnitř okna (lišta prostorů zůstává vlevo): každý má vlastní
+   stránku s vlastním přihlášením (partition), která po schování běží dál, takže se
+   podruhé ukáže hned. Okno hubu se kvůli němu nepřepíná. */
+const PANEL_BEZ_LISTY = '.pr-anchor{display:none!important}html.ma-prostory{--sidebar-w:310px!important}' +
+  '.ma-prostory .sidebar{padding-left:0!important}';
+
+function panely(win) {
+  if (win.__panely) return win.__panely;
+  const p = win.__panely = { pohledy: new Map(), videt: '', odsazeni: { x: 0, y: 0 } };
+  const rozmery = () => {
+    const pohled = p.pohledy.get(p.videt);
+    if (!pohled || win.isDestroyed()) return;
+    const [sirka, vyska] = win.getContentSize();
+    const { x, y } = p.odsazeni;
+    pohled.setBounds({ x, y, width: Math.max(0, sirka - x), height: Math.max(0, vyska - y) });
+  };
+  p.ukaz = (klic, odsazeni) => {
+    if (odsazeni) p.odsazeni = { x: Math.max(0, Math.round(odsazeni.x) || 0), y: Math.max(0, Math.round(odsazeni.y) || 0) };
+    p.videt = p.pohledy.has(klic) ? klic : '';
+    for (const [k, pohled] of p.pohledy) pohled.setVisible(k === p.videt);
+    rozmery();
+    return !!p.videt;
+  };
+  p.zahod = () => {
+    for (const pohled of p.pohledy.values()) {
+      if (!win.isDestroyed()) win.contentView.removeChildView(pohled);
+      pohled.webContents.close();
+    }
+    p.pohledy.clear();
+    p.videt = '';
+  };
+  win.on('resize', rozmery);
+  // Nová stránka okna (Znovu načíst, přechod na server) o panelech neví.
+  win.webContents.on('did-navigate', () => p.zahod());
+  return p;
+}
+
+async function prihlaseniDoPanelu(win, url, partition) {
+  const cil = new URL(url).origin;
+  let odkud = '';
+  try { odkud = new URL(win.webContents.getURL()).origin; } catch (_) { return; }
+  if (odkud !== cil) return;                      // z počítače se hlásí adresou na jedno použití
+  const kam = session.fromPartition(partition).cookies;
+  for (const c of await session.defaultSession.cookies.get({ url: cil })) {
+    if (c.name === 'gw_prostor') continue;
+    await kam.set({ url: cil, name: c.name, value: c.value, path: c.path, secure: c.secure,
+      httpOnly: c.httpOnly, sameSite: c.sameSite }).catch(() => {});
+  }
+}
+
+function otevriPanel(win, klic, url, odsazeni) {
+  const p = panely(win);
+  if (p.ukaz(klic, odsazeni)) return true;
+  if (!url || !duveryhodne(url)) return false;
+  const partition = `panel-${klic.replace(/[^a-z0-9.-]+/gi, '-')}`;
+  povoleni(session.fromPartition(partition));
+  const pohled = new WebContentsView({ webPreferences: { partition, contextIsolation: true,
+    nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: false } });
+  pohled.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#0d0f12' : '#ffffff');
+  const wc = pohled.webContents;
+  wc.setWindowOpenHandler(({ url: u }) => { ven(u); return { action: 'deny' }; });
+  wc.on('will-navigate', (e, u) => { if (!duveryhodne(u)) { e.preventDefault(); ven(u); } });
+  wc.on('dom-ready', () => { wc.insertCSS(PANEL_BEZ_LISTY).catch(() => {}); });
+  wc.on('will-prevent-unload', (e) => e.preventDefault());
+  p.pohledy.set(klic, pohled);
+  win.contentView.addChildView(pohled);
+  // Okno už je na serveru přihlášené: panel si přihlášení vezme s sebou (bez toho,
+  // v čím prostoru okno zrovna je) a nemusí se hlásit znovu.
+  prihlaseniDoPanelu(win, url, partition).finally(() => { if (!wc.isDestroyed()) wc.loadURL(url); });
+  return p.ukaz(klic);
+}
+
 function mostMenu() {
   const zDuveryhodne = (e) => duveryhodne((e.senderFrame && e.senderFrame.url) || e.sender.getURL());
   ipcMain.handle('appka:menu', (e) => (zDuveryhodne(e) ? menuProStranku() : []));
@@ -539,6 +611,16 @@ function mostMenu() {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
+  });
+  // Cizí prostor v panelu: bez adresy jen ukáže už načtený (false = žádný není).
+  ipcMain.handle('appka:panel', (e, klic, url, odsazeni) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!zDuveryhodne(e) || !win || win.__widget) return false;
+    return otevriPanel(win, String(klic), url ? String(url) : '', odsazeni);
+  });
+  ipcMain.on('appka:panel-schovat', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (zDuveryhodne(e) && win && win.__panely) win.__panely.ukaz('');
   });
   ipcMain.handle('appka:widget-pripnout', (e, ano) => {
     const win = BrowserWindow.fromWebContents(e.sender);
@@ -557,11 +639,10 @@ function mostMenu() {
 
 /* ── start ─────────────────────────────────────────────────────────────── */
 
-function povoleni() {
+function povoleni(ses = session.defaultSession) {
   const dovolene = new Set(['media', 'clipboard-read', 'clipboard-sanitized-write',
     'notifications', 'fullscreen']);
   const ok = (permission, url) => dovolene.has(permission) && !!url && duveryhodne(url);
-  const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, permission, cb, d) => cb(ok(permission, d.requestingUrl)));
   ses.setPermissionCheckHandler((wc, permission, origin) => ok(permission, origin));
   // „Přesný snímek“ tlačítka Nahlásit chybu (Verxee Debug) volá getDisplayMedia.

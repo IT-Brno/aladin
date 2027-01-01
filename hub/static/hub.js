@@ -2039,7 +2039,11 @@ function renderChatsFiltr() {
     if (!onServer() && !filtrProstoryUplne) await vcas(nactiFiltrProstory(), 3500, null);
     const items = chatsFiltrVolby().map((x) => ({
       icon: x.icon, label: x.label, color: x.color, on: x.f === chatsFiltr(),
-      run: () => { lsSet('hub.chats-filtr', x.f); archivRezim = false; chatsSig = ''; renderChats(); },
+      run: () => {
+        const misto = window.HubProstory && pruhMista().find((p) => p.key === (x.f === 'osobni' ? 'pc' : x.f));
+        if (misto && !onServer()) return misto.run();
+        lsSet('hub.chats-filtr', x.f); archivRezim = false; chatsSig = ''; renderChats();
+      },
     }));
     const b = btn.getBoundingClientRect();
     showMenu(b.left, b.bottom + 4, items);
@@ -3808,10 +3812,16 @@ function renderPlace() {
 
 /* ── Places in the strip on the left (prostory.js) ─────────────────────────── */
 let pruhPlanovano = false;
+let pruhVolba = '';
 function kresliPruh() {
   if (pruhPlanovano || !window.HubProstory) return;
   pruhPlanovano = true;
-  requestAnimationFrame(() => { pruhPlanovano = false; if (STATE && STATE.config) HubProstory.set(pruhMista()); });
+  requestAnimationFrame(() => {
+    pruhPlanovano = false;
+    if (!STATE || !STATE.config) return;
+    const volba = String(chatsFiltr()) + '|' + chatsVse() + '|' + (onServer() ? prostor() : '');
+    if (volba !== pruhVolba) { pruhVolba = volba; renderMistoChips(); } else HubProstory.set(pruhMista());
+  });
 }
 
 /* What runs and what waits for the person in the tabs of one place. */
@@ -3824,6 +3834,63 @@ function pruhFiltr(f) {
   archivRezim = false;
   chatsSig = '';
   renderChats();
+}
+
+/* A colleague's space opens in a panel beside the strip (desktop app): the window
+   itself stays where it is and the loaded space stays in memory. */
+let panelKlic = '';
+function panelPryc() {
+  if (!panelKlic) return;
+  panelKlic = '';
+  window.hubApp.schovatPanel();
+  kresliPruh();
+}
+async function panelOtevri(sv, sp, klic) {
+  const strip = document.querySelector('.prostory');
+  if (!strip) return;
+  // The panel is a whole app with its own top bar: everything right of the strip.
+  const kam = {x: strip.getBoundingClientRect().right, y: 0};
+  if (!(await window.hubApp.panel(klic, '', kam))) {
+    if (!sv.active) {
+      await vyberServerPc(sv);
+      if (STATE.config.gw_server !== sv.server) return;
+      if (!STATE.config.gw_logged_in) return prihlasitZnovu(sv.server);
+    }
+    toast('Otevírám prostor: ' + sp.name + '…');
+    const res = await api('account', {action: 'connect'}).catch((e) => ({error: e.message}));
+    if (!res.url) return toast(res.error || 'Prostor se nepodařilo otevřít.');
+    const url = res.url + '#app=' + encodeURIComponent((STATE.version && STATE.version.version) || '') +
+      '&vstoupit=' + Number(sp.id) + '&firma=' + encodeURIComponent(sp.firma || '');
+    if (!(await window.hubApp.panel(klic, url, kam))) return toast('Prostor se nepodařilo otevřít.');
+  }
+  panelKlic = klic;
+  kresliPruh();
+}
+// Nabídky a okna appky by zůstaly pod panelem: klik mimo lištu prostorů ho schová.
+for (const udalost of ['pointerdown', 'contextmenu']) {
+  document.addEventListener(udalost, (ev) => {
+    if (udalost === 'contextmenu' || !(ev.target.closest && ev.target.closest('.prostory'))) panelPryc();
+  }, true);
+}
+
+/* The same from a window that is already on the server: the panel takes the sign-in along. */
+async function panelKolega(k) {
+  const strip = document.querySelector('.prostory');
+  if (!strip) return;
+  const klic = 'kolega:' + k.id;
+  const url = location.origin + '/#local=' + encodeURIComponent(HubServer.localBack() || 'http://127.0.0.1/') +
+    '&vstoupit=' + Number(k.id);
+  if (!(await window.hubApp.panel(klic, url, {x: strip.getBoundingClientRect().right, y: 0}))) return prostorJdi(k.id);
+  panelKlic = klic;
+  kresliPruh();
+}
+/* With a panel open its circle is the selected one; any other choice closes it. */
+function sPanelem(mista) {
+  for (const m of mista) {
+    if (panelKlic) m.on = m.key === panelKlic;
+    if (m.kind !== 'kolega') { const run = m.run; m.run = () => { panelPryc(); return run(); }; }
+  }
+  return mista;
 }
 
 function pruhMista() {
@@ -3847,19 +3914,25 @@ function pruhMista() {
       out.push({key: 'pc', name: 'Tento počítač', sub: 'Zpátky na počítač, chaty na serveru běží dál.', ico: 'i-laptop',
                 color: 'var(--pc)', run: () => HubServer.backTo('local')});
     }
-    out.push({key: 'me', name: g ? 'Můj prostor' : 'Osobní', sub: 'Můj prostor na serveru', ico: 'i-user', color: 'var(--cloud)',
+    const folder = {key: 'srv:' + location.host, name: location.host.replace(/^(www|aladin)\./, '')};
+    const naServeru = ' · server ' + folder.name;
+    out.push({key: 'me', folder, popis: (g ? 'Tvůj prostor' : 'Tvůj osobní prostor') + naServeru, name: g ? 'Můj prostor' : 'Osobní', sub: 'Můj prostor na serveru', ico: 'i-user', color: 'var(--cloud)',
               on: !g && !now && !vse, ...(g ? {} : pruhStav((t) => !tabProstor(t))),
               run: g ? () => prostorJdi(0) : zvolit('')});
     for (const fi of firmyList()) {
-      out.push({key: 'firma:' + fi.zkratka, name: fi.nazev, sub: 'Firemní prostor', on: now === fi.zkratka && !vse,
+      out.push({key: 'firma:' + fi.zkratka, folder, popis: 'Firma: ' + fi.nazev + naServeru, name: fi.nazev, sub: 'Firemní prostor', on: now === fi.zkratka && !vse,
                 ...pruhStav((t) => tabProstor(t) === fi.zkratka), run: zvolit(fi.zkratka)});
     }
     for (const k of PROSTORY.kam) {
       const zde = !!(g && g.owner === k.id);
-      out.push({key: 'kolega:' + k.id, kind: 'kolega', name: prostorKdo(k), sub: 'Prostor kolegy · ' + k.label,
-                on: zde && !now && !vse, run: () => { if (!zde) prostorJdi(k.id); else zvolit('')(); }});
+      out.push({key: 'kolega:' + k.id, folder, popis: 'Prostor kolegy: ' + prostorKdo(k) + naServeru, kind: 'kolega', name: prostorKdo(k), sub: 'Prostor kolegy · ' + k.label,
+                on: zde && !now && !vse, run: () => {
+                  if (!zde && window.hubApp && window.hubApp.panel) return panelKolega(k);
+                  panelPryc();
+                  if (!zde) prostorJdi(k.id); else zvolit('')();
+                }});
     }
-    return out;
+    return sPanelem(out);
   }
 
   const filtr = chatsFiltr();
@@ -3886,11 +3959,14 @@ function pruhMista() {
       const firma = sp.id ? '' : (sp.firma || '');
       const klic = mistoKlic(sv.server, sp.id, firma);
       const host = hostOfServer(sv.server).replace(/^(www|aladin)\./, '');
-      out.push({key: klic, kind: sp.id && !sp.firma ? 'kolega' : '', name: sp.firma || sp.id ? sp.name : 'Osobní',
+      out.push({key: klic, folder: {key: 'srv:' + hostOfServer(sv.server), name: host},
+                popis: (sp.id ? 'Prostor kolegy: ' + sp.name : firma ? 'Firma: ' + sp.name : 'Tvůj osobní prostor') + ' · server ' + host, kind: sp.id && !sp.firma ? 'kolega' : '', name: sp.firma || sp.id ? sp.name : 'Osobní',
                 sub: host, ico: sp.firma || sp.id ? '' : 'i-user', color: sp.firma || sp.id ? '' : 'var(--cloud)',
                 on: filtr === klic,
                 ...pruhStav((t) => !bezMista(t) && mistoKlic(t.misto.server, t.misto.prostor, t.misto.firma) === klic),
                 run: async () => {
+                  if (sp.id && !sp.firma && window.hubApp && window.hubApp.panel) return panelOtevri(sv, sp, klic);
+                  panelPryc();
                   pruhFiltr(klic);
                   odejit(klic);
                   // A space where the computer's Claude may not work only opens on the server.
@@ -3902,6 +3978,7 @@ function pruhMista() {
                 }});
     }
   }
+  sPanelem(out);
   if (servers.length) {
     out.push({key: 'add', kind: 'add', name: 'Přidat další server', ico: 'i-plus', run: () => prihlasitZnovu('')});
   }
@@ -4016,9 +4093,24 @@ async function nabidniNovyStart() {
   } finally { novyStartCeka = false; }
 }
 
+/* A place selected in the strip decides where the chat runs, the chip then only says it.
+   When the switch to that place did not happen (server not reachable), the chip stays open. */
+function mistoDaneProstorem() {
+  if (!window.HubProstory) return false;
+  const mista = pruhMista();
+  const vybrane = HubProstory.set(mista) && mista.find((p) => p.on && p.kind !== 'vse');
+  if (!vybrane) return false;
+  if (onServer() || (ACTIVE && ACTIVE.mistoPevne)) return true;
+  const cfg = STATE.config || {};
+  const m = ACTIVE && ACTIVE.misto;
+  const ted = m ? (m.kde === 'server' ? mistoKlic(m.server, m.prostor, m.firma) : 'pc')
+    : pcProstor() ? mistoKlic(cfg.gw_server, cfg.gw_space, cfg.gw_space ? '' : cfg.gw_firma) : 'pc';
+  return ted === vybrane.key;
+}
+
 function renderMistoChips() {
   if (!STATE || !STATE.config) return;
-  kresliPruh();
+  const dane = mistoDaneProstorem();
   const m = mistoText();
   for (const btn of document.querySelectorAll('.composer-chip[data-act=misto]')) {
     // Jen čip na obrazovce (úvod, otevřený tab) — ostatních 40 tabů ho
@@ -4027,18 +4119,20 @@ function renderMistoChips() {
     if (pane && (!ACTIVE || pane !== ACTIVE.pane)) continue;
     btn.hidden = false;
     btn.innerHTML = icon(m.ico) + '<span class="val"></span>' +
-      (m.tecka ? '<span class="misto-tecka"></span>' : '') + '<span class="misto-caret">▾</span>';
+      (m.tecka ? '<span class="misto-tecka"></span>' : '') + (dane ? '' : '<span class="misto-caret">▾</span>');
     // „server · prostor“: na telefonu zbude jen prostor, že jde o server říká ikona a barva.
     const rez = m.text.indexOf(' · ') + 1 && m.text.indexOf(' · ') + 3;
     const val = btn.querySelector('.val');
     if (rez) val.appendChild(Object.assign(document.createElement('span'), {className: 'misto-srv', textContent: m.text.slice(0, rez)}));
     val.append(m.text.slice(rez));
     if (m.tecka) btn.querySelector('.misto-tecka').style.background = m.tecka;
-    btn.title = m.title;
+    btn.title = dane ? m.title.split(' — ')[0] + ' — dané prostorem vybraným v liště vlevo' : m.title;
     btn.setAttribute('aria-label', 'Kde chat běží: ' + m.text);
+    btn.setAttribute('aria-disabled', dane ? 'true' : 'false');
+    btn.classList.toggle('dane', dane);
     btn.dataset.druh = m.druh;
     btn.classList.toggle('pevne', !!m.pevne);
-    btn.onclick = mistoMenu;
+    btn.onclick = dane ? (ev) => { ev.preventDefault(); ev.stopPropagation(); } : mistoMenu;
   }
   // Pole na úvodu je jen v některých motivech; jinde se ukáže čip pod uvítáním.
   // getComputedStyle vynutí přepočet stylů — jednou za snímek stačí.
