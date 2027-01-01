@@ -2654,12 +2654,60 @@
           r.appendChild(main);
           return r;
         }
+        /* Externí účty po jednom: kdo má i svoje další účty vedené jako externí,
+           pustí je na předplatné serveru tady. Hromadně to schválně nejde. */
+        const JEDE = {server: 'předplatné serveru', vlastni: 'vlastní předplatné', klic: 'klíč API', nic: 'nic, musí se přihlásit'};
+        function externiBlok(s) {
+          if (!(s.externi || []).length) return null;
+          const b = el('div', 'clen-externi');
+          b.append(el('div', 'clen-externi-nadpis', 'Externí účty na předplatném serveru'),
+            el('div', 'set-note', 'Zapni ty, které jsou tvoje a používáš je jen ty. Ostatní externí ať jedou ' +
+              'na vlastním předplatném nebo na klíči API.'));
+          for (const c of s.externi) {
+            const kdo = c.name || c.email;
+            const l = el('label', 'clen-volba');
+            const i = el('input');
+            i.type = 'checkbox';
+            i.checked = c.povoleno;
+            i.onchange = async () => {
+              const on = i.checked;
+              if (on && !(await ptej(kdo + ' pojede na předplatném serveru a bude čerpat ze společného limitu. ' +
+                  'Je to tvůj vlastní účet, který nepoužívá nikdo jiný?', 'Pustit na předplatné serveru?', 'Ano, je můj'))) {
+                i.checked = false;
+                return;
+              }
+              i.disabled = true;
+              try {
+                await gw({akce: 'predplatne-povolit', id: c.id, zapnout: on});
+                io.toast(kdo + (on ? ' jede na předplatném serveru.' : ' už na předplatném serveru nejede.'));
+                nacti();
+              } catch (err) { io.toast(err.message); i.checked = !on; i.disabled = false; }
+            };
+            const t = el('span', 'clen-externi-kdo');
+            t.append(el('span', null, kdo),
+              el('span', 'set-note', [c.name ? c.email : '', 'jede na: ' + (JEDE[c.jede] || '—')].filter(Boolean).join(' · ')));
+            l.append(i, t);
+            b.appendChild(l);
+          }
+          return b;
+        }
         function kresli(s) {
           telo.textContent = '';
           if (SERVER_STAV[s.stav]) {
             telo.appendChild(el('div', s.stav === 'zadne' ? 'set-note' : 'set-warn', SERVER_STAV[s.stav]));
           }
           if (s.chyba) telo.appendChild(el('div', 'set-warn', s.chyba));
+          if (s.kredit && s.kredit.dosel) {
+            const k = el('div', 'clen-kredit');
+            k.append(el('b', null, 'Na klíči API došel kredit.'),
+              ' Claude teď neodpovídá: ' + s.kredit.lide.join(', ') + '. ');
+            const a = el('a', null, 'Dobít kredit');
+            a.href = s.kredit.odkaz;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            k.appendChild(a);
+            telo.appendChild(k);
+          }
           const items = (s.items || []).concat(s.klic_api ? [{id: 'api', label: 'Klíč API serveru'}] : []);
           if (items.length) {
             const seznam = el('div', 'pd-list');
@@ -2701,6 +2749,8 @@
             if (!klic.value.trim()) { io.toast('Vlož klíč.'); klic.focus(); return; }
             await volej({akce: 'server-klic-ulozit', klic: klic.value.trim()}, 'Klíč API je uložený.');
           }));
+          const ext = externiBlok(s);
+          if (ext) telo.appendChild(ext);
           telo.append(el('div', 'set-note', 'Přihlášením předplatným'), akce, radek,
             el('div', 'set-note', 'Klíčem API — platí se podle spotřeby (console.anthropic.com → API keys)'),
             radekKlic, vsichni);

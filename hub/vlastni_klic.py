@@ -17,6 +17,12 @@ def _json(path):
     return data if isinstance(data, dict) else {}
 
 
+def prostredi(stop):
+    """The environment to judge `stop` by. With no credit on the gateway's key,
+    the key the gateway itself put there is the empty one, not the person's own."""
+    return {k: v for k, v in os.environ.items() if not (stop.get("kredit") and k == "ANTHROPIC_API_KEY")}
+
+
 def vlastni_klic(cwd="", environ=None, home=None):
     """True when Claude Code would not use the subscription token: an auth token,
     a key helper, a cloud provider, or an API key the person has approved (an

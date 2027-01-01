@@ -4010,7 +4010,7 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
         out = spotreba.stopka_pro(self.accounts.list(), user)
         stejne = spotreba.pocitac_stejny(user, str(form["pocitac"]["id"]))
         return self._json({"ok": True, **out, "plati_zde": bool(out.get("stopka") and stejne),
-                           "stejne_predplatne": stejne})
+                           "stejne_predplatne": stejne, **self._kredit_pro(user)})
 
     def _spotreba_stopka(self):
         """Platí pro tenhle prostor stopka? Ptá se hub v prostoru (hub/stopka.py)
@@ -4031,7 +4031,19 @@ chce být přihlášená jako <b>{html.escape(user["email"])}</b>.</p>
             st = predplatna.stopka(user) or brzda.stopka(user)
             if st:
                 out = {**out, "stopka": st}
-        return self._json(out)
+        return self._json({**out, **self._kredit_pro(user)})
+
+    def _kredit_pro(self, user):
+        """Administrátorovi: na klíči API, na kterém někdo jede, došel kredit."""
+        if user.get("role") != "admin":
+            return {}
+        from . import kredit
+        try:
+            k = kredit.prehled(self.accounts.list())
+        except Exception as exc:              # upozornění navíc, stopka jde dál
+            _errlog("kredit", exc)
+            return {}
+        return {"kredit": k} if k["dosel"] else {}
 
     def _gw_uloziste(self, method, user):
         """Nastavení → Úložiště: kolik kdo zabírá a čím, limity, úklid. Každý
@@ -5325,10 +5337,11 @@ def serve():
     # assume_https zapneme, když je za bránou nginx s TLS (řekne to env).
     assume_https = os.environ.get("HUB_GW_ASSUME_HTTPS", "") == "1"
     gw = Gateway((config.HOST, config.PORT), accounts, hubs, assume_https)
-    from . import budik, spotreba, uloziste
+    from . import budik, kredit, spotreba, uloziste
     # Sleeping spaces wake up for their scheduled tasks.
     budik.start(accounts, hubs)
     spotreba.sledovani(accounts.list)
+    kredit.hlidac(accounts.list)
     # Noční úklid, rozbor místa a oznámení (běží v samostatném procesu).
     uloziste.hlidac()
     # systemctl stop/restart posílá SIGTERM. Bez obsluhy Python skončí hned,

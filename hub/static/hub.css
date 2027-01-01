@@ -5215,6 +5215,15 @@ button.st-tym-limit.prazdny { color: var(--dim); }
 .st-tym-pop .set-status[hidden] { display: none; }
 .st-tym-stopka-txt { color: var(--red); }
 .spotreba-pruh.stopka { border-width: 2px; }
+/* Prázdný kredit píše přímo chat (kreditVChatu); pruh nahoře jen bez otevřeného chatu. */
+.composer-kredit { display: none; }
+.composer.on .composer-kredit:not([hidden]) {
+  display: block; width: 100%; max-width: 860px; margin: 0 auto 8px; padding: 10px 14px; box-sizing: border-box;
+  border: 2px solid var(--red); border-radius: 12px; background: var(--bg-card); color: var(--fg);
+  font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.composer-kredit a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+body:has(.pane.active .composer.on .composer-kredit:not([hidden])) .spotreba-pruh.v-chatu { display: none; }
 .spotreba-pruh a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 /* Tým: skupiny Interní / Externí a karta člověka (stats.js, osobaPanel). */
 .st-tym-skupina { margin-top: 6px; font-size: 11.5px; font-weight: 600; color: var(--dim); }
@@ -6184,6 +6193,13 @@ html .chat-wa.druh-prohlizec { --druh: var(--prohlizec); }
 
 /* Členové → předplatné serveru (settings.js, serverBlok) */
 .clen-server .pd-list { margin-top: 8px; }
+.clen-kredit { margin-top: 8px; padding: 10px 12px; border: 2px solid var(--red); border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.clen-kredit a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.clen-externi { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
+.clen-externi-nadpis { font-weight: 600; }
+.clen-externi .clen-volba { flex: none; }
+.clen-externi .clen-volba .clen-externi-kdo { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.clen-externi .clen-externi-kdo .set-note { margin: 0; font-weight: 400; }
 .clen-server .pd-name { gap: 8px; }
 .clen-server-tl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .clen-server-token { display: flex; gap: 8px; margin-top: 8px; }

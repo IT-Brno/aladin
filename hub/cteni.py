@@ -825,6 +825,9 @@ def _bloky_zpravy(entry):
         return out
 
     if druh == "assistant":
+        if entry.get("isApiErrorMessage") and "credit balance is too low" in str(obsah).lower():
+            from . import stopka
+            return [{"kind": "say", "text": stopka.kredit_veta(), "ts": str(entry.get("timestamp") or "")}]
         if isinstance(obsah, str):
             if obsah.strip():
                 out.append({"kind": "say", "text": _zkrat(obsah, MAX_TEXT),

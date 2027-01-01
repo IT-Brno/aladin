@@ -822,6 +822,8 @@
       <button class="composer-peek" title="Psát v bublině">
         ${icon('i-up')}<span>Psát v bublině</span>
       </button>
+      <!-- Na klíči API došel kredit: proč Claude neodpoví a komu napsat (hub.js, kreditVChatu). -->
+      <div class="composer-kredit" role="status" hidden></div>
       <div class="composer-box">
         <div class="composer-atts" hidden></div>
         <textarea class="composer-input" rows="1" spellcheck="false" name="hub-zprava-search"
@@ -1499,12 +1501,13 @@
          neodejde a zůstane v poli. Příkazy (/…, !…) a odpovědi na otázku
          Clauda jdou dál — rozdělaná práce má doběhnout. */
       let stop = io.stopka && io.stopka();
-      // Brzda i chybějící předplatné serveru se týkají jen Claude Code.
-      if (stop && (stop.brzda || stop.predplatne) && tab.agent && tab.agent !== 'claude') stop = null;
+      // Brzda, chybějící předplatné serveru i prázdný kredit se týkají jen Claude Code.
+      if (stop && (stop.brzda || stop.predplatne || stop.kredit) && tab.agent && tab.agent !== 'claude') stop = null;
       // Brzda sdíleného předplatného: zpráva smí na server, tam počká ve frontě.
       const doFronty = !!(stop && stop.brzda && io.naServer && tab.id && tab.cteni);
       if (stop && !doFronty && !codePrompt && !tab.ceka && !askingNow && !/^\s*[\/!]/.test(body) && !dialogDole()) {
-        if (io.notice) io.notice(stop.text);
+        if (io.notice) io.notice(stop.kredit ? 'Zpráva neodešla, zůstala v poli. Důvod je nad ním.' : stop.text);
+        if (stop.kredit && io.stopkaZnovu) io.stopkaZnovu();      // mezitím ho někdo mohl dobít
         // Zkušební limit z registrace: rovnou nabídnout vlastní předplatné.
         if (stop.pripojit) document.dispatchEvent(new CustomEvent('hub-pripojit-predplatne'));
         return;

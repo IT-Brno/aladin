@@ -463,6 +463,13 @@ def _subscriptions(accounts, admin, action, form, hubs=None):
             "vlastni_jine": "" if items else workspace.vlastni_jine(user)}
 
 
+def _jede_na(user):
+    p = workspace.pristup_claude(user)
+    if p["zdroj"] == "server":
+        return "server"
+    return "vlastni" if p["predplatne"] else "klic" if p["klic"] else "nic"
+
+
 def na_server(accounts, admin):
     """Účty, které by „Přepnout všechny na předplatné serveru“ přepnulo. Účet
     hlavního administrátora za něj nikdo jiný nepřepíná."""
@@ -510,7 +517,15 @@ def _server(accounts, admin, action, form, hubs=None):
         _log(admin, "", action, **({"pocet": count} if count is not None else {}))
         if hubs:
             hubs.preved_zmenene()
-    out = {"ok": True, **predplatna.serverove(cekat=2.0), "zmeni": len(na_server(accounts, admin))}
+    from . import kredit
+    ucty = accounts.list()
+    # Externí účty po jednom: administrátor tu na předplatné serveru pouští svoje
+    # další účty. Hromadné přepnutí bere jen ty, které už mají povoleno.
+    out = {"ok": True, **predplatna.serverove(cekat=2.0), "zmeni": len(na_server(accounts, admin)),
+           "kredit": kredit.prehled(ucty, cekat=2.0),
+           "externi": [{"id": r["id"], "name": r["name"] or "", "email": r["email"],
+                        "povoleno": workspace.server_povolen(r), "jede": _jede_na(r)}
+                       for r in ucty if r["verejny"] and not r["disabled"]]}
     if count is not None:
         out["prepnuto"] = count
     return out

@@ -74,14 +74,15 @@ def stav(cerstve=False):
                 # Brána teď neodpovídá: platí, co řekla naposledy (prázdno = nic).
                 data = _cache["data"] if _cache["data"] is not None else {}
             else:
-                data = {"radek": data.get("radek"), "stopka": data.get("stopka"), "kde": "server"}
+                data = {"radek": data.get("radek"), "stopka": data.get("stopka"),
+                        "kredit": data.get("kredit"), "kde": "server"}
             _cache.update(t=time.time(), data=data)
         return data
     from . import spotreba_pc
     st = spotreba_pc.STAV
     if not st.get("cas"):
         return {}
-    return {"radek": st.get("radek"), "kde": "pocitac",
+    return {"radek": st.get("radek"), "kde": "pocitac", "kredit": st.get("kredit"),
             "stopka": st.get("stopka") if st.get("plati_zde") else None,
             # Na serveru stopka je, ale tenhle počítač jede na jiném předplatném.
             "stopka_na_serveru": bool(st.get("stopka") and not st.get("plati_zde")),
@@ -105,16 +106,27 @@ def zablokovano(cerstve=False):
     return st
 
 
+def kredit_veta():
+    """What the chat says instead of Claude Code's "Credit balance is too low"."""
+    st = (_cache["data"] or {}).get("stopka") or {}
+    if st.get("kredit") and st.get("text"):
+        return st["text"]
+    return ("Claude neodpověděl: na klíči API, na kterém tenhle chat jede, došel kredit. "
+            + ("Napiš správci serveru, ať ho dobije." if core.on_gateway()
+               else "Dobiješ ho na console.anthropic.com → Billing."))
+
+
 def plati_pro(st, agent="", cwd=""):
     """Does this stop hold a tab of `agent` working in `cwd`? The administrator's
     weekly stop holds everything. The brake and a missing server subscription
     (`predplatne`) only what runs on that subscription: Claude Code without a
-    key of its own."""
-    if not st or not (st.get("brzda") or st.get("predplatne")):
+    key of its own. No credit on the gateway's API key (`kredit`): Claude Code
+    without a key other than that one."""
+    if not st or not (st.get("brzda") or st.get("predplatne") or st.get("kredit")):
         return bool(st)
     if (agent or core.default_agent()) != "claude":
         return False
-    return not vlastni_klic.vlastni_klic(cwd, home=core.HOME)
+    return not vlastni_klic.vlastni_klic(cwd, vlastni_klic.prostredi(st), home=core.HOME)
 
 
 def pri_startu():

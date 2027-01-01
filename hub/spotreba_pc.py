@@ -26,7 +26,7 @@ from . import account, core, stats
 INTERVAL = 600
 STARE = 8 * 86400
 MAX_RELACI = 2900       # brána bere nejvýš 3000 sezení v jednom souhrnu
-STAV = {"radek": None, "stopka": None, "plati_zde": False, "stejne": False, "cas": 0, "chyba": ""}
+STAV = {"radek": None, "stopka": None, "kredit": None, "plati_zde": False, "stejne": False, "cas": 0, "chyba": ""}
 _WAKE = threading.Event()
 _precteno = {}          # přepisy, které Statistiky ještě neviděly: cesta → čísla
 _STARTED = False
@@ -46,7 +46,7 @@ def wake():
 
 
 def _reset(chyba=""):
-    STAV.update(radek=None, stopka=None, plati_zde=False, stejne=False, cas=0, chyba=chyba)
+    STAV.update(radek=None, stopka=None, kredit=None, plati_zde=False, stejne=False, cas=0, chyba=chyba)
 
 
 def _loop():
@@ -80,7 +80,7 @@ def _loop():
 def odeslat(token):
     data, err, kind = account._call("/gw/spotreba/pocitac", token=token, payload=souhrn(), timeout=30)
     if data is not None:
-        STAV.update(radek=data.get("radek"), stopka=data.get("stopka"),
+        STAV.update(radek=data.get("radek"), stopka=data.get("stopka"), kredit=data.get("kredit"),
                     plati_zde=bool(data.get("plati_zde")), stejne=bool(data.get("stejne_predplatne")),
                     cas=time.time(), chyba="")
     elif kind == account.AUTH:

@@ -27,7 +27,7 @@ os.environ["HUB_GW_USERS"] = os.path.join(TMP, "users")
 os.environ["HUB_GW_DB"] = os.path.join(TMP, "accounts.db")
 os.makedirs(os.environ["HUB_GW_DIR"], exist_ok=True)
 
-from gateway import admin, config, predplatna, server, shared, spotreba, tym, workspace  # noqa: E402
+from gateway import admin, config, kredit, predplatna, server, shared, spotreba, tym, workspace  # noqa: E402
 from gateway.accounts import Accounts  # noqa: E402
 
 TOK = {k: "sk-ant-oat01-" + k * 90 for k in "abcd"}
@@ -149,6 +149,7 @@ class Base(unittest.TestCase):
             "own@firm.test", "ext@x.test", "reg@mail.test"))
         self.answer = {"ok": True, "session": {"pct": 10, "resets": None}, "week": {"pct": 40, "resets": None}}
         predplatna.LIMITY = predplatna._limity.Limity(fetch=lambda tok: dict(self.answer))
+        kredit.STAVY = kredit._limity.Limity(fetch=lambda _key: {"ok": True})
         spotreba._plan.update(lide={}, klic={}, cas={}, bezi=False)
         mock.patch.object(server, "hub_post", side_effect=fake_post).start()
         self.addCleanup(mock.patch.stopall)

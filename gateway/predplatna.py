@@ -119,14 +119,15 @@ def stopka(user):
     if workspace.nezname(user):
         return {"predplatne": True, "do": 0,
                 "text": workspace.chyba_udaju(user) + " Nová zpráva neodejde."}
+    from . import kredit
     if workspace.zdroj_predplatneho(user) != "server":
-        return None
+        return kredit.stopka(user)
     stav = serverovy_stav(cekat=2.5)["stav"]
     if stav in ("ok", "api", "zadne"):
         # „Zadne“ u účtu, který na server nikdo nezapsal, je čerstvý server —
         # tam se každý přihlásí sám.
         if not workspace.pristup_claude(user)["chybi"]:
-            return None
+            return kredit.stopka(user)
     proc = STOPKY[stav]
     return {"predplatne": True, "do": 0,
             "text": f"Předplatné serveru teď není k dispozici: {proc}. Nová zpráva neodejde. "

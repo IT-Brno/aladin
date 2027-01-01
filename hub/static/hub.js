@@ -5493,6 +5493,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
       },
       // Týdenní limit se stopkou (hlidejLimit) — bublina zprávu Claudovi nepošle.
       stopka: () => STOPKA,
+      stopkaZnovu: () => hlidejLimit(),
       // Úhoz v bublině: sdílející vidí, že tu píšu.
       pise: () => { tab.pisuOd = Date.now(); },
       online,
@@ -5594,6 +5595,7 @@ function createTab({kind, path, title, id, agent, model, background, bypass, mod
     });
     // Rozepsaná zpráva z minula (restart serveru, reload, zavřené okno).
     obnovKoncept(tab);
+    setTimeout(kreditVChatu, 0);       // the tab joins TABS only after this
   } else {
     // Bublina se v holém shellu neinstaluje, ale řádek kláves ano — na
     // telefonu je Tab i Ctrl+C jinak nedosažitelný. Na počítači ho CSS skryje.
@@ -7330,6 +7332,44 @@ function ukazStopku(st) {
   hlidejLimit();
 }
 
+/* Hláška s odkazy: kontakt na člověka (e-mail, telefon) jde rovnou kliknout. */
+function textSOdkazy(kam, text, kontakty, dobit) {
+  const KONTAKT = /([^\s·,:;]+@[^\s·,:;]+\.[a-z]{2,})|(\+?\d[\d ]{7,}\d)/gi;
+  let posledni = 0;
+  for (const m of (kontakty ? text.matchAll(KONTAKT) : [])) {
+    kam.append(text.slice(posledni, m.index));
+    const a = document.createElement('a');
+    a.textContent = m[0];
+    a.href = m[1] ? 'mailto:' + m[1] : 'tel:' + m[2].replace(/\s+/g, '');
+    kam.appendChild(a);
+    posledni = m.index + m[0].length;
+  }
+  kam.append(text.slice(posledni));
+  if (/^https:\/\//.test(dobit || '')) {
+    const a = document.createElement('a');
+    a.textContent = 'Dobít kredit';
+    a.href = dobit;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    kam.append(' ', a);
+  }
+}
+
+/* Na klíči API došel kredit: věta přímo v každém chatu s Claudem, nad polem. */
+function kreditVChatu() {
+  const st = STOPKA && STOPKA.kredit ? STOPKA : null;
+  for (const t of TABS) {
+    const box = t.pane && t.pane.querySelector('.composer-kredit');
+    if (!box) continue;
+    const text = st && (t.agent || 'claude') === 'claude' ? st.text : '';
+    box.hidden = !text;
+    if (box.dataset.text === text) continue;
+    box.dataset.text = text;
+    box.textContent = '';
+    if (text) textSOdkazy(box, text, st.technik, st.odkaz);
+  }
+}
+
 let limitKolo = 0;            // jen poslední dotaz plánuje další (žádné dvojí smyčky)
 
 async function hlidejLimit() {
@@ -7338,7 +7378,8 @@ async function hlidejLimit() {
   spotrebaTimer = setTimeout(hlidejLimit, 600000);
   if (document.hidden) { clearTimeout(spotrebaTimer); spotrebaTimer = setTimeout(hlidejLimit, 60000); return; }
   let data = null;
-  try { data = await api('stopka'); } catch (_) { data = null; }
+  // Se stopkou se ptá znovu, ne z paměti — ať po dobití kreditu hned zmizí.
+  try { data = await api(STOPKA ? 'stopka?fresh=1' : 'stopka'); } catch (_) { data = null; }
   let ja = data && data.radek;
   // Brána bez /gw/spotreba/stopka (starší) — limit aspoň postaru, bez stopky.
   if (!(data && 'radek' in data) && onServer()) {
@@ -7351,21 +7392,28 @@ async function hlidejLimit() {
   }
   if (kolo !== limitKolo) return;
   STOPKA = data && data.stopka && data.stopka.text ? data.stopka : null;
+  kreditVChatu();
   // Se stopkou častěji — ať je hned vidět, že ji správce zrušil.
   clearTimeout(spotrebaTimer);
   spotrebaTimer = setTimeout(hlidejLimit, STOPKA ? 120000 : 600000);
   let bar = document.getElementById('spotreba-pruh');
   const limit = ja && (ja.limit || (ja.limity && (ja.limity.pct || ja.limity.tokeny)));
   let stav = STOPKA ? 'stopka' : (limit && ja.stav && ja.stav !== 'ok' ? ja.stav : '');
+  // Administrátorovi: na klíči API serveru došel kredit (gateway/kredit.py).
+  const kredit = data && data.kredit && data.kredit.dosel ? data.kredit : null;
+  if (!STOPKA && kredit) stav = 'kredit';
   if (!stav && data && data.stopka_na_serveru) stav = 'jinde';
   if (!stav || (stav === 'stopka' && stopkaSkryta === STOPKA.text)) { if (bar) bar.remove(); return; }
-  const klic = 'hub-spotreba-' + stav + '-' + new Date().toISOString().slice(0, 10);
+  const klic = 'hub-spotreba-' + stav + (stav === 'kredit' ? '-' + kredit.od : '') + '-' + new Date().toISOString().slice(0, 10);
   if (stav !== 'stopka') {
     try { if (localStorage.getItem(klic)) { if (bar) bar.remove(); return; } } catch (_) {}
   }
   let text;
   if (stav === 'stopka') {
     text = STOPKA.text;
+  } else if (stav === 'kredit') {
+    text = 'Na klíči API serveru došel kredit. Claude teď neodpovídá: ' + kredit.lide.slice(0, 6).join(', ') +
+      (kredit.lide.length > 6 ? ' a další (' + (kredit.lide.length - 6) + ')' : '') + '.';
   } else if (stav === 'jinde') {
     text = 'Na serveru máš vyčerpaný týdenní limit na Clauda. Tady na počítači jedeš na jiném předplatném, ' +
       'takže tady můžeš psát dál.';
@@ -7383,21 +7431,11 @@ async function hlidejLimit() {
     bar.id = 'spotreba-pruh';
     document.body.appendChild(bar);
   }
-  bar.className = 'spotreba-pruh ' + (stav === 'stopka' ? 'nad stopka' : stav === 'jinde' ? 'blizko' : stav);
+  bar.className = 'spotreba-pruh ' + (stav === 'stopka' || stav === 'kredit' ? 'nad stopka' + (STOPKA && STOPKA.kredit ? ' v-chatu' : '') : stav === 'jinde' ? 'blizko' : stav);
   bar.textContent = '';
   const t = document.createElement('span');
-  // Kontakt na technika (e-mail, telefon) z hlášky o stopce jde rovnou kliknout.
-  const KONTAKT = /([^\s·,:;]+@[^\s·,:;]+\.[a-z]{2,})|(\+?\d[\d ]{7,}\d)/gi;
-  let posledni = 0;
-  for (const m of (stav === 'stopka' && STOPKA.technik ? text.matchAll(KONTAKT) : [])) {
-    t.append(text.slice(posledni, m.index));
-    const a = document.createElement('a');
-    a.textContent = m[0];
-    a.href = m[1] ? 'mailto:' + m[1] : 'tel:' + m[2].replace(/\s+/g, '');
-    t.appendChild(a);
-    posledni = m.index + m[0].length;
-  }
-  t.append(text.slice(posledni));
+  const dobit = stav === 'kredit' ? kredit.odkaz : stav === 'stopka' ? STOPKA.odkaz : '';
+  textSOdkazy(t, text, stav === 'stopka' && STOPKA.technik, dobit);
   const x = document.createElement('button');
   x.textContent = '×';
   x.title = stav === 'stopka' ? 'Skrýt (zprávy Claudovi se stejně nepošlou, dokud stopka platí)'
