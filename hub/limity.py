@@ -62,7 +62,7 @@ class Limity:
         Co je starší než TTL (nebo `obnovit`), se začne zjišťovat na pozadí;
         `cekat` = kolik vteřin nanejvýš počkat na čerstvá čísla."""
         ted = time.time()
-        nova, vlakna = [], []
+        vlakna = []
         with self._lock:
             for kl in [k for k, v in self._pamet.items() if ted - v["t"] > ZAHODIT]:
                 del self._pamet[kl]
@@ -73,12 +73,11 @@ class Limity:
                          or (obnovit and ted - c["t"] > MIN_OBNOVA))
                 if stare and kl not in self._bezi:
                     t = threading.Thread(target=self._zjisti, args=(token, kl), daemon=True)
+                    # Spustit ještě pod zámkem: souběžný dotaz by jinak čekal na vlákno, které neběží.
+                    t.start()
                     self._bezi[kl] = t
-                    nova.append(t)
                 if kl in self._bezi:
                     vlakna.append(self._bezi[kl])
-        for t in nova:
-            t.start()
         if cekat:
             # Počká i na dotazy, které začal dřívější požadavek.
             konec = ted + cekat

@@ -501,12 +501,14 @@ def lokal_prejmenuj(sid, label, email=None):
 
 def lokal_odeber(sid):
     """Odebere předplatné z počítače (token se smaže). Vrací, jestli se tím
-    změnilo, na čem jedou taby — pak zpátky na běžné přihlášení."""
+    změnilo, na čem jedou taby — pak na běžné přihlášení, a když v počítači
+    nikdo přihlášený není, na první zbylé předplatné."""
     def zmen(items, active):
         left = [it for it in items if it["id"] != sid]
         if not sid or len(left) == len(items):
             raise ValueError("Tohle předplatné už neexistuje — otevři nastavení znovu.")
-        _lokal_uloz(left, active if active != sid else "")
+        dalsi = left[0]["id"] if left and not core.claude_account().get("email") else ""
+        _lokal_uloz(left, active if active != sid else dalsi)
         return active == sid
     return _lokal_zmen(zmen)
 

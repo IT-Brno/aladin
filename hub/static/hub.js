@@ -3820,7 +3820,7 @@ function renderPlace() {
   if (!renderPlace.noticed) {
     renderPlace.noticed = true;
     if (u) HubPredplatne.notice(hubIO());
-    HubPredplatne.hlidej({...hubIO(), oPredplatnem: true});
+    HubPredplatne.hlidej(hubIO());
   }
   renderMistoChips();
 }
@@ -7709,7 +7709,7 @@ async function main() {
   $('btn-settings').onclick = () => HubSettings.open({...hubIO(), state: STATE});
   $('btn-stats').onclick = () => HubStats.open(hubIO());
   $('btn-stazeni').onclick = () => HubSettings.open({...hubIO(), state: STATE, tab: 'stazeni'});
-  // Zkušební limit vyčerpaný (stopka s `pripojit`): Nastavení → Účet, kde se
+  // Zkušební limit vyčerpaný (stopka s `pripojit`): Nastavení → Předplatné, kde se
   // připojí vlastní předplatné Claude (predplatne.js, serverBlock).
   document.addEventListener('hub-pripojit-predplatne', () => {
     if (!document.querySelector('.set-modal')) HubSettings.open({...hubIO(), state: STATE, tab: 'predplatne'});

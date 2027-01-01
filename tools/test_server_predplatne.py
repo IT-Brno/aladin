@@ -393,7 +393,7 @@ class NoSilentFallback(Base):
         self.assertFalse({"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} & set(env))
         st = self.claude(self.m)[1]
         self.assertEqual((st["server_chybi"], st["server"]["stav"]), (True, "chybi"))
-        self.assertIn("Moje osobní", predplatna.stopka(self.m)["text"])
+        self.assertIn("Nastavení → Předplatné", predplatna.stopka(self.m)["text"])
         self.claude(self.m, {"zdroj": "vlastni"})
         self.assertIsNone(predplatna.stopka(self.m))
         # even with the whole list gone the key does not silently come back

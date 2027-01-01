@@ -88,7 +88,7 @@ class Who(unittest.TestCase):
         for user in (self.o, self.member):
             st = brzda.stopka(user)
             self.assertIn("Další zpráva půjde za", st["text"])
-            self.assertIn("přepnout na Moje osobní", st["text"])
+            self.assertIn("Předplatné", st["text"])
             self.assertGreater(st["do"], time.time())
         self.assertIsNone(brzda.stopka(self.solo))
         workspace.nastav_volbu(self.member, zdroj="vlastni")       # switched to their own

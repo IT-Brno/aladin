@@ -25,11 +25,9 @@
   const STARE = {prehled: 'ucet', napojeni: 'rozsireni', pluginy: 'rozsireni', taby: 'vzhled', panel: 'vzhled',
                  projekty: 'pocitac', pamet: 'osobni', synchronizace: 'data', zaloha: 'data/zaloha',
                  naplanovane: 'agenti', stazeni: 'aladin/stazeni', pruvodce: 'aladin/napoveda',
-                 aktualizace: 'aladin', logy: 'aladin/logy', ostatni: 'aladin', predplatne: 'ucet'};
+                 aktualizace: 'aladin', logy: 'aladin/logy', ostatni: 'aladin'};
   // Záloha je na počítači u počítače (ukládá to, co je v něm), v prostoru u dat serveru.
   function cil(cesta) {
-    // Předplatné Claude: v počítači platí pro počítač (AI modely), v prostoru je u účtu.
-    if (cesta === 'predplatne' && !naServeru()) return 'agenti';
     const c = String(STARE[cesta] || cesta || '');
     return c === 'data/zaloha' && !naServeru() ? 'pocitac/zaloha' : c;
   }
@@ -47,6 +45,7 @@
   // Hlavní dělení je Server × Počítač (`kde`), stejné jako ve Statistikách.
   const SECTIONS = [
     ['ucet',       'Účet',                'i-user',   () => ucet(), '', ''],
+    ['predplatne', 'Předplatné',          'i-karta',  () => predplatne(), '', ''],
     ['vzhled',     'Vzhled',              'i-sun',    () => vzhled(), '', ''],
     ['chat',       'Chat',                'i-compose',   () => chat(), '', ''],
     ['osobni',     'Odpovědi a paměť',    'i-star',   () => osobni(), '', ''],
@@ -90,9 +89,7 @@
     ['Profilovka', 'ucet', 'fotka obrázek avatar', 'server'],
     ['Profilovka', 'pocitac', 'fotka obrázek avatar', 'pc'],
     ['Jméno', 'pocitac', 'přezdívka pozdrav', 'pc'],
-    ['Předplatné Claude', 'ucet', 'max pro přepnout účet přihlásit claude.ai limit předplatné serveru moje osobní', 'server'],
-    ['Předplatné Claude', 'agenti', 'max pro přepnout účet přihlásit claude.ai limit', 'pc'],
-    ['Předplatné v prostoru na serveru', 'ucet', 'claude max pro', 'pc'],
+    ['Předplatné Claude', 'predplatne', 'max pro přepnout účet přihlásit odhlásit odebrat claude.ai limit e-mail serveru moje osobní'],
     ['Servery', 'ucet', 'přihlášení heslo brána prostor odhlásit', 'pc'],
     ['Zabezpečení', 'ucet', 'heslo 2fa dvoufázové ověření passkey kód', 'server'],
     ['Přístup', 'ucet', 'pozvat kolega sdílet prostor', 'server'],
@@ -274,7 +271,7 @@
   function zjistiVarovani() {
     varovani = {};
     const dej = (kde, text) => { if (root) { varovani[kde] = text; tecky(); } };
-    io.api('claude-ucet').then(({account: a}) => { if (!a || !a.email) dej(cil('predplatne'), 'Aladin není přihlášený ke Claudovi'); }).catch(() => {});
+    HubPredplatne.problem({...io, state}).then((text) => { if (text) dej('predplatne', text); }).catch(() => {});
     if (!naServeru()) {
       io.api('pocitac').then((p) => {
         if (p.server && p.access !== 'off' && p.state !== 'online') dej('pocitac', p.note || 'Spojení se serverem se nedaří');
@@ -306,8 +303,7 @@
     let posledni = '';
     try { posledni = localStorage.getItem('hub-set-tab') || ''; } catch (_) { /* soukromé okno */ }
     // Otevřeno rovnou na stránku (Stažení z menu…): na úzkém okně hned ta stránka, ne seznam.
-    // „Spravovat předplatná“ (predplatne.js) míří na Účet; v počítači je předplatné jinde.
-    const tab = opts.oPredplatnem && opts.tab === 'ucet' ? 'predplatne' : opts.tab;
+    const tab = opts.tab;
     if (tab && jdiNa(tab)) mobCtenar = true;
     else jdiNa(posledni);
     root = el('div', 'onb set-modal okno-velke');
@@ -1897,10 +1893,15 @@
     return body;
   }
 
+  /* Předplatné Claude: na čem jede počítač, můj prostor a (administrátor) celý server. */
+  function predplatne() {
+    const box = section('Předplatné');
+    box.appendChild(HubPredplatne.stranka(io, {skupina, vyber: vyber_}));
+    return box;
+  }
+
   function agenti() {
     const box = section('AI modely', 'V čem se otevírají chaty a koho si smí Claude vzít na pomoc.');
-    // Přihlášení Clauda v tomhle počítači; v prostoru na serveru je předplatné u účtu.
-    if (!naServeru()) box.appendChild(blok(claudeUcet()));
     const pomoc = () => skupina('Pomocníci Clauda', [spoluprace(), gemini(), jev()],
       'Claude si z povolených vybírá sám podle úkolu. Platí v nově otevřeném chatu.');
     if (!advanced()) {
@@ -2225,36 +2226,6 @@
    */
   /* Účet claude.ai, pod kterým je Claude Code přihlášený. Na něm visí
      konektory z claude.ai (Gmail, Drive…) — jiný účet = jiné konektory. */
-  function claudeUcet() {
-    const wrap = el('div', 'acc-claude');
-    wrap.appendChild(el('div', 'set-title plg-podnadpis', 'Předplatné Claude'));
-    const radek = el('div', 'mcp-acct');
-    radek.appendChild(el('span', 'set-dim', 'Zjišťuji účet…'));
-    wrap.appendChild(radek);
-    io.api('claude-ucet').then(({account: a}) => {
-      radek.textContent = '';
-      const col = el('span', 'onb-col');
-      if (a && a.email) {
-        col.appendChild(el('span', null, a.email));
-        col.appendChild(el('small', null, 'Předplatné: ' + (a.plan || 'neznámé') +
-          (a.org ? ' · ' + a.org : '') + (a.name ? ' · ' + a.name : '')));
-        col.appendChild(el('small', null, 'Konektory z claude.ai patří k tomuhle účtu.'));
-      } else {
-        col.appendChild(el('span', 'set-warn', 'Aladin není přihlášený ke Claudovi'));
-        col.appendChild(el('small', null, 'Bez přihlášení Claude nepracuje a konektory z claude.ai nejsou vidět.'));
-      }
-      radek.appendChild(col);
-      radek.appendChild(el('span', 'spacer'));
-      const swap = el('button', 'btn ghost', a && a.email ? 'Přepnout účet' : 'Přihlásit');
-      swap.title = 'Přihlásí Claude k jinému účtu. Jiný účet = jiné konektory (třeba druhá gmailová schránka).';
-      swap.onclick = () => { close(); io.login(); };
-      radek.appendChild(swap);
-    }, () => { radek.textContent = ''; radek.appendChild(el('span', 'set-warn', 'Účet se nepodařilo zjistit.')); });
-    // Další předplatná pro Claude Code na tomhle počítači (predplatne.js).
-    if (window.HubPredplatne && HubPredplatne.lokalBlock) wrap.appendChild(HubPredplatne.lokalBlock(io));
-    return wrap;
-  }
-
   /* Jméno na tomhle počítači: ukazuje se v patce panelu vlevo místo jména ze systému
      (pascaljura, Svobodici…). Na serveru jméno drží brána (účet), tam se tohle nekreslí. */
   function mojeJmeno() {
@@ -2376,7 +2347,7 @@
       profil(prof, initials);
 
       srv.textContent = '';
-      srv.append(blok(HubPredplatne.serverBlock(io), 'Předplatné Claude'), blok(zabezpeceni()), blok(pristup()));
+      srv.append(blok(zabezpeceni()), blok(pristup()));
     }
 
     /* Členové serveru (gateway/tym.py, akce clen-pozvat / clen-znovu) — jen
@@ -2509,8 +2480,6 @@
         const lide = vsichni.filter((c) => !c.archivovany).sort((a, b) =>
           (b.role === 'admin') - (a.role === 'admin') || (a.name || a.email).localeCompare(b.name || b.email, 'cs'));
         if (d.dvafa) list.appendChild(dvafaPravidlo(d.dvafa, lide.filter((c) => !c.blokovany)));
-        if (d.spravuje_predplatne) list.appendChild(serverBlok());
-        list.appendChild(brzdaBlok(d));
         const adm = roleNova.querySelector('option[value="admin"]');
         adm.hidden = adm.disabled = !d.majitel;
         for (const c of lide) {
@@ -2572,258 +2541,6 @@
           }
           list.appendChild(det);
         }
-      }
-
-      /* Předplatné serveru (gateway/tym.py, server-*): jeden seznam pro celý
-         server, spravuje ho každý administrátor. Token a klíč API se sem jen
-         vkládají, zpátky je server nevydá. */
-      const SERVER_STAV = {
-        chybi: 'Aktivní předplatné je odebrané. Účty na předplatném serveru teď nemají na čem jet — vyber jiné.',
-        neplatne: 'Přihlášení aktivního předplatného neplatí. Připoj ho znovu, nebo vyber jiné.',
-        zadne: 'Server zatím nemá předplatné ani klíč API. Kdo nemá vlastní, přihlašuje se sám.',
-        porucha: 'Uložená předplatná serveru jsou poškozená (server.json) a nejde je přečíst.',
-      };
-      function serverBlok() {
-        const box = el('div', 'clen-dvafa clen-server');
-        box.appendChild(el('div', 'set-title', 'Předplatné serveru'));
-        box.appendChild(el('div', 'set-note', 'Jedno společné pro všechny, kdo mají v Nastavení → Účet zvolené ' +
-          '„Předplatné serveru“; limit mají dohromady. V aplikaci token nikdo nepřečte, v prostorech, ' +
-          'které na něm jedou, ale je — stejně jako každé přihlášení Clauda.'));
-        const telo = el('div', null, 'Zjišťuji…');
-        box.appendChild(telo);
-        const volej = async (payload, hotovo) => {
-          try {
-            const s = await gw(payload);
-            kresli(s);
-            if (hotovo) io.toast(typeof hotovo === 'function' ? hotovo(s) : hotovo);
-            return s;
-          } catch (err) { io.toast(err.message); return null; }
-        };
-        const tlacitko = (text, run, cls) => {
-          const b = el('button', cls || 'btn ghost', text);
-          b.onclick = run;
-          return b;
-        };
-        const ptej = async (text, title, ok, danger) => (global.HubDialog && global.HubDialog.confirm
-          ? global.HubDialog.confirm(text, {title, ok, danger}) : confirm(text));
-        let pokusy = 0;
-        function polozka(it, s) {
-          const api = it.id === 'api';
-          const on = s.aktivni === it.id;
-          const r = el('div', 'pd-item' + (on ? ' on' : ''));
-          const main = el('div', 'pd-main');
-          const name = el('div', 'pd-name');
-          name.appendChild(el('span', 'pd-label', it.label));
-          if (on) name.appendChild(el('span', 'pd-tag', 'používá se'));
-          main.appendChild(name);
-          const l = (s.limity || {})[it.id];
-          if (l && l.ok) {
-            const pct = (o) => (o && typeof o.pct === 'number' ? Math.round(o.pct) + ' %' : '—');
-            main.appendChild(el('div', 'pd-sub', 'týden ' + pct(l.week) + ' · 5 h ' + pct(l.session)));
-          } else if (l) {
-            main.appendChild(el('div', 'pd-sub warn', l.chyba || 'Limit se nepodařilo zjistit.'));
-          }
-          const tl = el('div', 'clen-server-tl');
-          if (!on) {
-            tl.appendChild(tlacitko('Používat', async () => {
-              if (!(await ptej('Všechny účty na předplatném serveru přejdou na „' + it.label +
-                  '“. Rozdělaná práce doběhne na původním.', 'Přepnout předplatné serveru?', 'Přepnout'))) return;
-              volej({akce: 'server-aktivovat', id_predplatneho: it.id}, 'Server teď jede na „' + it.label + '“.');
-            }));
-          }
-          if (api) {
-            tl.appendChild(tlacitko('Odebrat', async () => {
-              if (!(await ptej('Klíč se ze serveru smaže.' + (on ? ' Je právě aktivní: účty na předplatném serveru ' +
-                  'nebudou mít na čem jet, dokud nevybereš jiné.' : ''), 'Odebrat klíč API serveru?', 'Odebrat', true))) return;
-              volej({akce: 'server-klic-smazat'}, 'Klíč API odebraný.');
-            }));
-          } else {
-            tl.appendChild(tlacitko('Přejmenovat', async () => {
-              const nazev = global.HubDialog && global.HubDialog.prompt
-                ? await global.HubDialog.prompt('Jak se má předplatné jmenovat?', it.label, {title: 'Název předplatného', ok: 'Uložit'})
-                : prompt('Název předplatného', it.label);
-              if (nazev && nazev.trim()) volej({akce: 'server-prejmenovat', id_predplatneho: it.id, nazev: nazev.trim()});
-            }));
-            tl.appendChild(tlacitko('Odebrat', async () => {
-              if (!(await ptej('Token se ze serveru smaže.' + (on ? ' Je právě aktivní: účty na předplatném serveru ' +
-                  'nebudou mít na čem jet, dokud nevybereš jiné.' : ''), 'Odebrat „' + it.label + '“?', 'Odebrat', true))) return;
-              volej({akce: 'server-odebrat', id_predplatneho: it.id}, 'Odebráno.');
-            }));
-          }
-          if (tl.children.length) main.appendChild(tl);
-          r.appendChild(main);
-          return r;
-        }
-        /* Externí účty po jednom: kdo má i svoje další účty vedené jako externí,
-           pustí je na předplatné serveru tady. Hromadně to schválně nejde. */
-        const JEDE = {server: 'předplatné serveru', vlastni: 'vlastní předplatné', klic: 'klíč API', nic: 'nic, musí se přihlásit'};
-        function externiBlok(s) {
-          if (!(s.externi || []).length) return null;
-          const b = el('div', 'clen-externi');
-          b.append(el('div', 'clen-externi-nadpis', 'Externí účty na předplatném serveru'),
-            el('div', 'set-note', 'Zapni ty, které jsou tvoje a používáš je jen ty. Ostatní externí ať jedou ' +
-              'na vlastním předplatném nebo na klíči API.'));
-          for (const c of s.externi) {
-            const kdo = c.name || c.email;
-            const l = el('label', 'clen-volba');
-            const i = el('input');
-            i.type = 'checkbox';
-            i.checked = c.povoleno;
-            i.onchange = async () => {
-              const on = i.checked;
-              if (on && !(await ptej(kdo + ' pojede na předplatném serveru a bude čerpat ze společného limitu. ' +
-                  'Je to tvůj vlastní účet, který nepoužívá nikdo jiný?', 'Pustit na předplatné serveru?', 'Ano, je můj'))) {
-                i.checked = false;
-                return;
-              }
-              i.disabled = true;
-              try {
-                await gw({akce: 'predplatne-povolit', id: c.id, zapnout: on});
-                io.toast(kdo + (on ? ' jede na předplatném serveru.' : ' už na předplatném serveru nejede.'));
-                nacti();
-              } catch (err) { io.toast(err.message); i.checked = !on; i.disabled = false; }
-            };
-            const t = el('span', 'clen-externi-kdo');
-            t.append(el('span', null, kdo),
-              el('span', 'set-note', [c.name ? c.email : '', 'jede na: ' + (JEDE[c.jede] || '—')].filter(Boolean).join(' · ')));
-            l.append(i, t);
-            b.appendChild(l);
-          }
-          return b;
-        }
-        function kresli(s) {
-          telo.textContent = '';
-          if (SERVER_STAV[s.stav]) {
-            telo.appendChild(el('div', s.stav === 'zadne' ? 'set-note' : 'set-warn', SERVER_STAV[s.stav]));
-          }
-          if (s.chyba) telo.appendChild(el('div', 'set-warn', s.chyba));
-          if (s.kredit && s.kredit.dosel) {
-            const k = el('div', 'clen-kredit');
-            k.append(el('b', null, 'Na klíči API došel kredit.'),
-              ' Claude teď neodpovídá: ' + s.kredit.lide.join(', ') + '. ');
-            const a = el('a', null, 'Dobít kredit');
-            a.href = s.kredit.odkaz;
-            a.target = '_blank';
-            a.rel = 'noopener';
-            k.appendChild(a);
-            telo.appendChild(k);
-          }
-          const items = (s.items || []).concat(s.klic_api ? [{id: 'api', label: 'Klíč API serveru'}] : []);
-          if (items.length) {
-            const seznam = el('div', 'pd-list');
-            for (const it of items) seznam.appendChild(polozka(it, s));
-            telo.appendChild(seznam);
-          }
-          const akce = el('div', 'clen-server-tl');
-          akce.appendChild(tlacitko('+ Přidat přihlášením', async () => {
-            const r = await HubPredplatne.pridatServeru(io);
-            if (r && r.done) volej({akce: 'server-stav'}, 'Předplatné serveru je přidané.');
-          }, items.length ? 'btn ghost' : 'btn primary'));
-          const token = el('input', 'set-input');
-          token.type = 'password';
-          token.autocomplete = 'new-password';
-          token.placeholder = 'nebo token z claude setup-token';
-          token.setAttribute('aria-label', 'Token předplatného serveru');
-          const radek = el('div', 'clen-server-token');
-          radek.append(token, tlacitko('Připojit', async () => {
-            if (!token.value.trim()) { io.toast('Vlož token.'); token.focus(); return; }
-            await volej({akce: 'server-pridat', token: token.value.trim()}, 'Předplatné serveru je přidané.');
-          }));
-          const vsichni = tlacitko('Přepnout všechny na předplatné serveru', async () => {
-            const n = s.zmeni;
-            if (!(await ptej('Na předplatné serveru se přepne ' + n + (n === 1 ? ' účet' : n < 5 ? ' účty' : ' účtů') +
-                '. Vlastní předplatná zůstanou uložená a každý se může přepnout zpátky.',
-                'Přepnout všechny?', 'Přepnout'))) return;
-            const out = await volej({akce: 'vsichni-na-server'}, (o) => 'Přepnuto účtů: ' + o.prepnuto + '.');
-            if (out) nacti();
-          });
-          // Jen na server, na kterém je na čem jet, a když je koho přepnout.
-          vsichni.disabled = !s.zmeni || !['ok', 'api'].includes(s.stav);
-          const klic = el('input', 'set-input');
-          klic.type = 'password';
-          klic.autocomplete = 'new-password';
-          klic.placeholder = s.klic_api ? 'nový klíč API (nahradí uložený)' : 'klíč API (sk-ant-api…)';
-          klic.setAttribute('aria-label', 'Klíč API serveru');
-          const radekKlic = el('div', 'clen-server-token');
-          radekKlic.append(klic, tlacitko('Uložit klíč', async () => {
-            if (!klic.value.trim()) { io.toast('Vlož klíč.'); klic.focus(); return; }
-            await volej({akce: 'server-klic-ulozit', klic: klic.value.trim()}, 'Klíč API je uložený.');
-          }));
-          const ext = externiBlok(s);
-          if (ext) telo.appendChild(ext);
-          telo.append(el('div', 'set-note', 'Přihlášením předplatným'), akce, radek,
-            el('div', 'set-note', 'Klíčem API — platí se podle spotřeby (console.anthropic.com → API keys)'),
-            radekKlic, vsichni);
-          if (s.limity_pocita && pokusy++ < 4) {
-            setTimeout(() => { if (box.isConnected && !token.value) volej({akce: 'server-stav'}); }, 3000);
-          }
-        }
-        volej({akce: 'server-stav'}).then((s) => { if (!s) telo.textContent = 'Nepodařilo se načíst.'; });
-        return box;
-      }
-
-      /* Brzda sdíleného předplatného (gateway/brzda.py), pro celý server. */
-      function brzdaBlok(d) {
-        const zapnuta = !!d.brzda;
-        const box = el('div', 'clen-dvafa clen-brzda');
-        box.appendChild(el('div', 'set-note', 'Brzda sdíleného předplatného: ' + (zapnuta ? 'zapnutá' : 'vypnutá') +
-          '. Ať jeden člověk nevyčerpá společný limit dlouho před obnovením — platí jen pro účty na předplatném serveru.'));
-        box.appendChild(el('div', 'set-note', 'Nejvýš smí být vyčerpáno: 4 h a víc před obnovením 5hodinového limitu 50 %, ' +
-          '3 h 75 %, 2 h 90 %, 1 h 95 %, 30 min 98 %, 15 min 99 %, 5 min 99,5 %. Týdenní limit má stejný tvar ' +
-          'roztažený na 7 dní (50 % do 5,6 dne před obnovením, 90 % 2,8 dne). Rozdělaná práce doběhne, nová zpráva počká.'));
-        const rezim = vyber_('Brzda sdíleného předplatného', [['0', 'Vypnutá'], ['1', 'Zapnutá']]);
-        rezim.value = zapnuta ? '1' : '0';
-        rezim.onchange = async () => {
-          rezim.disabled = true;
-          if (!(await uloz({zapnout: rezim.value === '1'}))) { rezim.disabled = false; rezim.value = zapnuta ? '1' : '0'; }
-        };
-        const uloz = async (zmena) => {
-          try {
-            await gw(Object.assign({akce: 'brzda'}, zmena));
-            io.toast('Uloženo.');
-            nacti();
-            return true;
-          } catch (err) { io.toast(err.message); return false; }
-        };
-        const row = el('div', 'set-row');
-        row.appendChild(rezim);
-        box.appendChild(row);
-        // Pro koho: všichni na předplatném serveru, nebo zaškrtnuté účty.
-        box.appendChild(el('div', 'set-note', 'Pro koho'));
-        const pro = vyber_('Pro koho brzda platí', [['vsichni', 'Všechny na předplatném serveru'], ['vybrane', 'Jen vybrané účty']]);
-        pro.value = d.brzda_pro || 'vsichni';
-        const radekPro = el('div', 'set-row');
-        radekPro.appendChild(pro);
-        box.appendChild(radekPro);
-        const vyber = el('div', 'clen-brzda-ucty');
-        const zaskrtnute = new Set(d.brzda_ucty || []);
-        const seznam = el('div', 'clen-brzda-seznam');
-        for (const c of (d.lide || []).filter((x) => !x.archivovany)) {
-          const l = el('label', 'clen-brzda-ucet');
-          const ch = el('input');
-          ch.type = 'checkbox';
-          ch.checked = zaskrtnute.has(c.id);
-          ch.onchange = () => { if (ch.checked) zaskrtnute.add(c.id); else zaskrtnute.delete(c.id); };
-          const kdo = el('span');
-          kdo.appendChild(el('span', 'clen-brzda-jmeno', c.name || c.email));
-          if (c.name) kdo.appendChild(el('span', 'set-dim', c.email));
-          l.append(ch, kdo);
-          seznam.appendChild(l);
-        }
-        const ulozit = el('button', 'btn ghost', 'Uložit výběr');
-        ulozit.onclick = async () => {
-          if (!zaskrtnute.size) { io.toast('Zaškrtni aspoň jeden účet.'); return; }
-          ulozit.disabled = true;
-          if (!(await uloz({pro: 'vybrane', ucty: [...zaskrtnute]}))) ulozit.disabled = false;
-        };
-        vyber.append(seznam, ulozit);
-        vyber.hidden = pro.value !== 'vybrane';
-        box.appendChild(vyber);
-        pro.onchange = () => {
-          vyber.hidden = pro.value !== 'vybrane';
-          if (pro.value === 'vsichni' && d.brzda_pro === 'vybrane') uloz({pro: 'vsichni'});
-        };
-        return box;
       }
 
       /* Povinné dvoufázové ověření pro celý server (gateway/dvafa.py, tym.py
@@ -3801,7 +3518,7 @@
         srv.appendChild(el('div', 'set-warn', '! ' + data.note + ' Zůstáváš přihlášený, jen se teď k serveru nedá.'));
       }
       const servery = blok(serveryBlok(data));
-      srv.append(servery, blok(HubPredplatne.panel(io), 'Předplatné v prostoru na serveru'));
+      srv.append(servery);
     }
 
     /* Počítač počítá, kopie chatů je na serveru (hub/zrcadlo.py): vypínač

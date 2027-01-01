@@ -3899,7 +3899,7 @@ ALADIN_PROMPT = (
     "řekni, že Aladin používá model Claude od Anthropic. Jestli o Aladinovi lidé mluví, mluví o tobě "
     "a o téhle aplikaci — nikdy neodpovídej, že žádného Aladina neznáš.\n"
     "Aladin umí: chaty a projekty v postranním panelu, vlastní agenty (stránka Agenti, přivolání @jménem, "
-    "plány), nastavení (Nastavení → Účet, Napojení, "
+    "plány), nastavení (Nastavení → Účet, Předplatné, Napojení, "
     "Členové, Hlas, Počítač, O Aladinovi), napojení MCP (`mcp__…`), skilly a pluginy, paměť v Obsidianu, "
     "čtení odpovědí nahlas a hovor (ElevenLabs), statistiky spotřeby, vestavěný prohlížeč "
     "a ovládání počítače ze serveru (nástroje `pocitac`). Na serveru se uživatelé přepínají mezi vlastním "
@@ -4176,7 +4176,7 @@ def cmd_agent(path, agent_id="", slash="", model="", resume="", fork=False, vaul
         env["HUB_SESSION_ID"] = session
     if launch:
         env.update(launch["env"])
-    # Další předplatné vybrané v Nastavení → Účet (hub/predplatne.py): tab
+    # Další předplatné vybrané v Nastavení → Předplatné (hub/predplatne.py): tab
     # s Claude Code jede na něm místo běžného přihlášení. /login ne — ten
     # přihlašuje právě to běžné a s tokenem v prostředí by ho Claude Code obešel.
     if (spec.get("id") or "") == "claude" and not on_gateway() and not str(slash).startswith("/login"):

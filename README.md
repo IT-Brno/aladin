@@ -597,8 +597,9 @@ prostoru:
    nepracuje, restartuje se hned.
 
 Když se prohlížeč neotevře, karta ukáže odkaz a pole na kód ze stránky.
-Stav je v ⚙ → Účet na počítači i v prostoru (*Claude v prostoru jede na tvém
-předplatném · platí do …*), tamtéž *Připojit znovu* a *Odpojit*. Kdo appku na
+Všechno kolem předplatného je na jedné stránce ⚙ → Předplatné, na počítači
+i v prostoru: nahoře věta, na čem se teď jede a jestli limit stačí, pod ní seznam
+s e-mailem účtu, limity, *Upravit* a *Odebrat*. Kdo appku na
 počítači nemá, přihlásí se v tabu Claude Code v prostoru sám.
 
 - **Token se na počítači neukládá** — appka ho jen předá. U brány leží podle
@@ -606,8 +607,9 @@ počítači nemá, přihlásí se v tabu Claude Code v prostoru sám.
   `CLAUDE_CODE_OAUTH_TOKEN`. V prostoru hub předvyplní, že je Claude Code
   nastavený, jinak by se i s tokenem ptal na motiv a přihlášení.
 - **Předplatné má přednost** před klíčem API: kdo si ho připojil, jede na něm.
-- **Předplatné serveru:** administrátoři můžou v ⚙ → Členové přidat předplatné
-  pro celý server. Každý si pak v ⚙ → Účet vybere v jednom seznamu *Předplatné
+- **Předplatné serveru:** administrátoři můžou v ⚙ → Předplatné → *Celý server*
+  přidat předplatné pro celý server a u každého člověka vidí a přepínají, na čem
+  jede. Každý si pak v ⚙ → Předplatné vybere v jednom seznamu *Předplatné
   serveru* (limity společné), nebo některé svoje osobní. Podrobně
   `gateway/README.md`.
 
@@ -617,13 +619,14 @@ Kdo má účtů Claude víc (třeba Max v práci a Pro doma), může jich mít
 v prostoru připojených víc a přepínat mezi nimi. Když jednomu ve čtvrtek dojde
 týdenní limit, přepne se jedním klikem na druhé — a po obnovení limitu zpátky.
 
-- **Přidání:** ⚙ → Účet → *Claude* → **+ Přidat další předplatné**. V prostoru
+- **Přidání:** ⚙ → Předplatné → **+ Přidat předplatné**. V prostoru
   se otevře přihlášení Claude: přihlásíš se účtem, jehož předplatné přidáváš,
   klikneš na *Authorize* a vložíš kód ze stránky. Z appky na počítači totéž
-  bez kódu (⚙ → Účet → *Claude v prostoru na serveru*). Stránka Claude použije
+  bez kódu (⚙ → Předplatné → *Chaty v mém prostoru na serveru*). Stránka Claude použije
   účet, kterým jsi v prohlížeči přihlášený na claude.ai — druhý účet přidáš
   přes odkaz otevřený v anonymním okně. Nové předplatné se hned zapne a appka
-  se zeptá na název (*Max — práce*); z tokenu se e-mail ani tarif zjistit nedá.
+  se zeptá na název a e-mail. Z tokenu se e-mail zjistit nedá; když jsi tím účtem
+  byl na počítači někdy přihlášený, doplní ho Aladin sám (`hub/ucet_claude.py`).
 - **Limity u každého:** v seznamu je u každého předplatného skutečný limit
   od Anthropicu — kolik je vyčerpáno z týdne a z 5 hodin a kdy se obnoví.
   Ptá se brána (nejvýš jednou za 5 minut), token z ní neodejde; ven jdou jen
@@ -636,16 +639,17 @@ týdenní limit, přepne se jedním klikem na druhé — a po obnovení limitu z
 - **Návrh:** když má aktivní předplatné vyčerpáno přes 90 % týdne a jiné má
   volno, ukáže appka kartu *Přepnout na „Pro — doma“?*. *Teď ne* platí do
   obnovení limitu.
-- **Přejmenovat, Odebrat, Připojit znovu** (když token brzy vyprší) jsou
-  u každého předplatného. Po odebrání aktivního se zapne další v pořadí.
+- **Upravit** (název a e-mail), **Odebrat** a **Připojit znovu** (když token brzy
+  vyprší) jsou u každého předplatného; odebrat jde i přihlášení v počítači
+  (odhlásí Claude Code) a vlastní klíč nebo přihlášení v prostoru. Po odebrání aktivního se zapne další v pořadí.
 - U brány leží předplatná účtu v jednom souboru (`claude-predplatne/<id>.json`,
   `0600`); starý soubor s jedním tokenem se převede sám a aktivní token zůstává
   i ve starém tvaru, takže návrat na starší verzi brány nic nerozbije. Starší
   appka, která pošle nový token, pořád obnoví to aktivní (nepřidá druhé).
   `claude-hub-admin predplatne status` ukáže, kolik jich kdo má a na kterém jede.
 
-**Na počítači** jde totéž pro Claude Code v tabech (⚙ → Účet → *Víc
-předplatných*). Výchozí zůstává běžné přihlášení Claude Code (`/login`) —
+**Na počítači** jde totéž pro Claude Code v tabech (⚙ → Předplatné).
+Výchozí zůstává běžné přihlášení Claude Code (`/login`) —
 kvůli němu se nic neukládá. Další předplatné (token z `claude setup-token`) se
 uloží jen na tomhle počítači do `~/.claude/hub-predplatna.json` (`0600`) a nové
 taby s Claude Code ho dostanou jako `CLAUDE_CODE_OAUTH_TOKEN`; *Statistiky*
@@ -1422,7 +1426,9 @@ hub/account.py            účet na serveru: ověření adresy, přihlášení, 
 hub/static/server.js      přihlášení na server, přechod okna do prostoru a zpět, obrazovka při startu
 hub/pocitac.py            Claude ze serveru na počítači: most k bráně a provádění úkolů (soubory, příkazy)
 hub/predplatne.py         Claude v prostoru na vlastním předplatném: claude setup-token → brána; příprava Claude Code v prostoru
-hub/static/predplatne.js  karta s propojením předplatného, stav v Nastavení → Účet
+hub/static/predplatne.js  karta s propojením předplatného, stránka Nastavení → Předplatné
+hub/static/predplatne-sprava.js  její část pro administrátora: co platí server, kdo na čem jede, brzda
+hub/ucet_claude.py        e-mail účtu Claude k předplatnému (podle organizace z hlavičky odpovědi)
 gateway/safefs.py         zápis brány do domovů bez následování odkazů (O_NOFOLLOW, dir_fd)
 hub/static/pocitac.js     volba přístupu, dotaz před prvním vstupem do prostoru, štítek počítače v prostoru
 tools/pocitac_mcp.py      MCP server v prostoru — nástroje mcp__pocitac__* pro Claude Code (i úkoly na později)

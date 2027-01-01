@@ -482,7 +482,7 @@
 
   /* Na čem Claude pojede (jen účet z registrace): zkušební limit na klíči
      serveru, nebo vlastní předplatné Claude. Připojení je stejné jako
-     v Nastavení → Účet → Claude (predplatne.js, serverBlock). */
+     v Nastavení → Předplatné (predplatne.js, serverBlock). */
   function claude(box) {
     head('Na čem Claude pojede', 'Zkoušet můžeš hned. Na víc práce si připoj svoje předplatné.');
     const tiles = el('div', 'onb-funkce');
@@ -503,7 +503,7 @@
       box.appendChild(global.HubPredplatne.serverBlock({...io, state}));
     }
     box.appendChild(el('div', 'onb-note', 'Předplatné nemáš nebo ho připojíš později? Klikni na Dál — ' +
-      'připojit ho jde kdykoli v Nastavení → Účet → Claude.'));
+      'připojit ho jde kdykoli v Nastavení → Předplatné.'));
   }
 
   /* ── posun ──────────────────────────────────────────────────────────────── */

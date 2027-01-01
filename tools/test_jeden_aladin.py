@@ -34,7 +34,7 @@ class Jmeno(unittest.TestCase):
         spatne = re.compile(r"[\"'`>„][^\"'`<\n]*Aladin(?:|a|u|em|ovi) (?:na|v) (?:tomhle |tomto |tvém )?(?:počítači|serveru)"
                             r"(?! (?:potřebuje|není))|Claude Code (?:PC|server)\b")
         soubory = [f for v in ("hub/static/*.js", "hub/static/*.html", "desktop/*.js", "gateway/tym.py", "README.md")
-                   for f in glob.glob(os.path.join(ROOT, v)) if os.path.basename(f) != "predplatne.js"]
+                   for f in glob.glob(os.path.join(ROOT, v)) if not os.path.basename(f).startswith("predplatne")]
         self.assertGreater(len(soubory), 20)
         for f in soubory:
             with open(f, encoding="utf-8") as fh:
@@ -103,14 +103,17 @@ class ServerPocitac(unittest.TestCase):
         self.assertEqual(out["false"][0], ["ucet", "data"])
         self.assertEqual(out["true"][1], ["pocitac"])
         self.assertEqual(sorted(out["false"][0] + out["false"][1]), sorted(ids))
-        self.assertEqual(out["false"][2:], ["pocitac/zaloha"] * 2 + ["agenti"])
-        self.assertEqual(out["true"][2:], ["data/zaloha"] * 2 + ["ucet"])
+        self.assertEqual(out["false"][2:], ["pocitac/zaloha"] * 2 + ["predplatne"])
+        self.assertEqual(out["true"][2:], ["data/zaloha"] * 2 + ["predplatne"])
 
     def test_co_je_v_pocitaci_neni_u_serveru(self):
         ucet = NASTAVENI[NASTAVENI.index("  function ucet("):]
-        self.assertNotIn("claudeUcet()", ucet)
+        # Předplatné má jednu stránku na počítači i na serveru, jinde není.
+        self.assertEqual(NASTAVENI.count("HubPredplatne.stranka("), 1)
+        self.assertIn("HubPredplatne.stranka(", funkce(NASTAVENI, "predplatne"))
+        for zbytek in ("lokalBlock(", "HubPredplatne.serverBlock(", "HubPredplatne.panel(", "server-stav"):
+            self.assertNotIn(zbytek, NASTAVENI)
         self.assertNotIn("mojeJmeno()", ucet)
-        self.assertIn("claudeUcet()", funkce(NASTAVENI, "agenti"))
         self.assertIn("mojeJmeno()", funkce(NASTAVENI, "pocitac"))
 
     def test_prazdna_cast_se_neukaze(self):

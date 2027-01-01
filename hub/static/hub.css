@@ -5307,6 +5307,44 @@ button.st-osoba-jmeno:hover { color: var(--accent); }
 .pd-volba input, .clen-volba input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
 .clen-volba { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; min-width: 0; cursor: pointer;
   color: var(--fg-bright); font-size: 13.5px; overflow-wrap: anywhere; }
+/* Stránka Předplatné: pruh „na čem teď jedeš“, řádky lidí a sbalené části. */
+.pd-stranka { display: flex; flex-direction: column; gap: 18px; }
+.set-modal .pd-stranka .ns-sk { margin: 0; }
+.pd-stranka .acc-sec, .pd-stranka .pd-lokal { margin: 0; padding: 14px; border: none; }
+.pd-stranka .pd-seznam, .pd-stranka .pd-ucet:empty { margin: 0; }
+.pd-stranka .set-warn, .pd-stranka .acc-sec > .set-row { margin: 0 0 10px; }
+.pd-stranka .pd-foot { margin-bottom: 0; }
+.pd-pruh { padding: 12px 14px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; color: var(--fg-bright);
+  background: color-mix(in srgb, var(--green) 12%, var(--bg-card)); border: 1px solid color-mix(in srgb, var(--green) 45%, transparent); }
+.pd-pruh.blizko { background: color-mix(in srgb, var(--amber) 13%, var(--bg-card)); border-color: color-mix(in srgb, var(--amber) 55%, transparent); }
+.pd-pruh.nad { background: color-mix(in srgb, var(--red) 12%, var(--bg-card)); border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+.pd-pruh-t { overflow-wrap: anywhere; }
+.pd-pruh-v { font-size: 12.5px; color: var(--fg); margin-top: 2px; }
+.pd-sub.chyba { color: var(--red); }
+.pd-sub.chyba a { color: inherit; text-decoration: underline; }
+.pd-cely { border-top: 1px solid var(--border); padding-top: 18px; }
+.pds { display: flex; flex-direction: column; gap: 18px; margin-top: 10px; }
+.pds-plati, .pds-lide, .pds-det { padding: 12px 14px; }
+.pds-plati .pds-det { padding: 0; margin-top: 12px; }
+.pds-det > summary { cursor: pointer; font-size: 13px; color: var(--fg-bright); }
+.pds-det[open] > summary { margin-bottom: 8px; }
+.pds-det > .set-row, .pds-det > .set-note { margin-top: 8px; }
+.pds-clovek { display: grid; grid-template-columns: minmax(0, 1fr) 210px 150px; align-items: center; gap: 4px 14px;
+  padding: 10px 0; border-bottom: 1px solid var(--border); }
+.pds-clovek:last-of-type { border-bottom: none; }
+.pds-clovek .pds-na { width: 100%; font-size: 13px; color: var(--fg-bright); min-width: 0; }
+.pds-limit { font-size: 12px; color: var(--dim); text-align: right; }
+.pds-vsichni { margin-top: 10px; }
+.pd-uprava { display: flex; flex-direction: column; gap: 12px; }
+.pd-pole { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--fg); }
+.pd-pole .set-input, .pd-pole .set-input:focus { width: 100%; height: 38px; margin: 0; padding: 8px 12px; font-size: 13.5px; }
+@media (max-width: 620px) {
+  .pd-item { flex-wrap: wrap; }
+  .pd-main { flex-basis: calc(100% - 28px); }
+  .pd-use { margin-left: 28px; }
+  .pds-clovek { grid-template-columns: minmax(0, 1fr); }
+  .pds-limit { text-align: left; }
+}
 .pd-nadpis { margin-top: 4px; font-size: 12.5px; font-weight: 600; color: var(--fg-bright); }
 /* Návrh přepnout, když dochází týdenní limit — vpravo nahoře, mimo bublinu na psaní */
 .pd-navrh { position: fixed; top: var(--pod-listou, 60px); right: 16px; z-index: 70; width: min(380px, calc(100vw - 32px));
@@ -6183,15 +6221,8 @@ html .chat-wa.druh-prohlizec { --druh: var(--prohlizec); }
 .clen-sprava-radek .btn { flex: 0 0 auto; }
 
 /* Členové → předplatné serveru (settings.js, serverBlok) */
-.clen-server .pd-list { margin-top: 8px; }
 .clen-kredit { margin-top: 8px; padding: 10px 12px; border: 2px solid var(--red); border-radius: 10px; font-size: 13px; line-height: 1.5; }
 .clen-kredit a { color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
-.clen-externi { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
-.clen-externi-nadpis { font-weight: 600; }
-.clen-externi .clen-volba { flex: none; }
-.clen-externi .clen-volba .clen-externi-kdo { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.clen-externi .clen-externi-kdo .set-note { margin: 0; font-weight: 400; }
-.clen-server .pd-name { gap: 8px; }
 .clen-server-tl { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .clen-server-token { display: flex; gap: 8px; margin-top: 8px; }
 .clen-server-token .set-input { flex: 1; min-width: 0; }

@@ -177,12 +177,12 @@ class OwnAccounts(Base):
         return tym.act(self.a, who, form, None, "https://server.test")
 
     def test_one_by_one_onto_the_server_subscription(self):
-        row = {r["email"]: r for r in self.act(self.o, akce="server-stav")["externi"]}
+        row = {r["email"]: r for r in self.act(self.o, akce="server-stav")["lide"] if r["externi"]}
         self.assertEqual({e: (r["povoleno"], r["jede"]) for e, r in row.items()},
                          {"ext@x.test": (False, "klic"), "mine@x.test": (False, "klic")})
         self.act(self.o, akce="predplatne-povolit", id=self.mine["id"], zapnout=True)
         out = self.act(self.o, akce="server-stav")
-        self.assertEqual({r["email"]: r["jede"] for r in out["externi"]},
+        self.assertEqual({r["email"]: r["jede"] for r in out["lide"] if r["externi"]},
                          {"ext@x.test": "klic", "mine@x.test": "server"})
         self.assertEqual(out["kredit"]["lide"], ["Externista"])
         self.assertIsNone(predplatna.stopka(self.mine))
@@ -190,6 +190,18 @@ class OwnAccounts(Base):
             self.act(self.o, akce="vsichni-na-server")
         self.act(self.o, akce="predplatne-povolit", id=self.mine["id"], zapnout=False)
         self.assertEqual(workspace.pristup_claude(self.mine)["klic"], KEY)
+
+    def test_people_and_the_name_of_a_subscription(self):
+        out = self.act(self.o, akce="server-stav")
+        self.assertEqual(len(out["lide"]), len([r for r in self.a.list() if not r["disabled"]]))
+        row = next(r for r in out["lide"] if r["email"] == "ext@x.test")
+        self.assertEqual((row["externi"], row["jede"], row["stoji"]), (True, "klic", True))
+        sid = out["items"][0]["id"]
+        out = self.act(self.o, akce="server-udaje", id_predplatneho=sid, nazev="Hlavní", email="max@x.test")
+        self.assertEqual((out["items"][0]["label"], out["items"][0]["email"]), ("Hlavní", "max@x.test"))
+        with self.assertRaises(ValueError):
+            self.act(self.o, akce="server-udaje", id_predplatneho=sid, nazev="Hlavní", email="nesmysl")
+        self.assertNotIn("sk-ant", repr(out))
 
     def test_members_cannot(self):
         with self.assertRaises(PermissionError):
