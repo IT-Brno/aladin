@@ -205,7 +205,45 @@ def rozbal_na_disk(src, claude_dir, cwd):
             for kus in body:
                 fh.write(kus)
         os.replace(tmp, target)
-    return rozbal(src, cwd, zapis)
+    meta = rozbal(src, cwd, zapis)
+    _zapamatuj_prijaty(claude_dir, meta["id"], os.path.join(folder, meta["id"] + ".jsonl"))
+    return meta
+
+
+# ── právě přijaté chaty ──────────────────────────────────────────────────────
+def _prijate(claude_dir):
+    try:
+        with open(os.path.join(claude_dir, "hub-prijate.json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _zapamatuj_prijaty(claude_dir, cid, cesta):
+    data = _prijate(claude_dir)
+    data.pop(cid, None)
+    data[cid] = os.path.getsize(cesta)
+    data = dict(list(data.items())[-50:])
+    try:
+        with open(os.path.join(claude_dir, "hub-prijate.json"), "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+    except OSError:
+        pass                          # bez záznamu se appka jen zeptá „běží jinde?“
+
+
+def nedotcene(claude_dir):
+    """Id chatů, do kterých od přijetí z druhého místa nikdo nic nenapsal. Jsou
+    „čerstvé“ jen proto, že je appka právě uložila — nikde jinde neběží."""
+    out = set()
+    for cid, velikost in _prijate(claude_dir).items():
+        cesta, _sub = najdi(claude_dir, cid)
+        try:
+            if cesta and os.path.getsize(cesta) == velikost:
+                out.add(cid)
+        except OSError:
+            continue
+    return out
 
 
 def sloz(kusy_cesty, cil):

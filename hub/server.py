@@ -37,7 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (account, automodel, chats, hledani, clockify, connect, core, cteni, jev, motivy, pocitac, predplatne,
                fronta, pozadi, prenos, prenos_hub, prohlizec, pty_backend, qr, remote, restart, setup, stats, stazene,
                stavradek, uspavani, vzhled, rewind, soubory_hledani, kontext, vetev, misto, zaloha)
-from . import baterie, synchronizace, tymy, vlakno
+from . import agenti_server, baterie, synchronizace, tymy, vlakno, vybava_server
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 mimetypes.add_type("image/webp", ".webp")       # Python < 3.11 a Windows ho neznají
@@ -1637,6 +1637,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "Nepovoleno."}, 403)
             return self._json(predplatne.host_action(str(payload.get("action") or ""), payload,
                                                      HUB.broadcast, HUB.prenacti_chaty))
+        if name == "vybava-z-pc":
+            # Skilly a pluginy z vlastního počítače (hub/vybava_server.py). Host do cizího
+            # prostoru nic nenahraje.
+            if guest or not core.on_gateway():
+                return self._json({"error": "Nepovoleno."}, 403)
+            return self._json(vybava_server.prijmout(payload))
         if name == "web-host":
             # Web (FTP), který účtu přidělil správce (hub/web.py). Stejně jako
             # predplatne-host volá jen brána přímo, z prohlížeče se sem nedostane.
@@ -1748,7 +1754,10 @@ class Handler(BaseHTTPRequestHandler):
             # Hovory z Křemílka (hub/telefon.py) — oranžově s telefonem.
             from . import telefon
             z_telefonu = telefon.chaty_hovoru()
+            # Právě přijaté z druhého místa (hub/prenos.py): neptat se „běží jinde?“.
+            prijate = prenos.nedotcene(core.CLAUDE_DIR)
             seznam = [dict(c, tab=running.get(c["id"]), **({"misto": mista[c["id"]]} if c["id"] in mista else {}),
+                           **({"prijaty": True} if c["id"] in prijate else {}),
                            **({"prohlizec": True} if c["id"] in z_prohlizece or
                               any(p in z_prohlizece for p in c.get("predci", ())) else {}),
                            **({"volani": z_telefonu.get(c["id"]) or next(
@@ -3428,6 +3437,19 @@ class Handler(BaseHTTPRequestHandler):
         from . import naplanovane, postavy
         akce = str(payload.get("akce") or "")
         aid = str(payload.get("id") or "")
+
+        def seznam():
+            agenti = postavy.seznam()
+            return {"agenti": agenti, "ulohy": naplanovane.seznam(), "domov": core.HOME, **tymy.seznam(),
+                    "sekce": vlakno.enabled(), "tymy_plugin": tymy.plugin_bezi(),
+                    "pocitace": naplanovane.pocitace(), "chaty": postavy.vsechny_chaty(),
+                    "sablony": postavy.SABLONY, "styly": list(postavy.STYLY),
+                    "napojeni": sorted((core._claude_json().get("mcpServers") or {}).keys())}
+
+        # Přihlášený počítač: agenti a úkoly stejné jako na serveru (agenti_server.py).
+        ze_serveru = agenti_server.obslouzit(payload, seznam)
+        if ze_serveru:
+            return self._json(*ze_serveru)
         try:
             if akce == "uloz":
                 return self._json({"agent": postavy.uloz(payload.get("agent"))})
@@ -3510,12 +3532,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(naplanovane.spust(aid))
         except (postavy.Chyba, naplanovane.Chyba, tymy.Chyba) as exc:
             return self._json({"error": str(exc)}, 400)
-        agenti = postavy.seznam()
-        return self._json({"agenti": agenti, "ulohy": naplanovane.seznam(), "domov": core.HOME, **tymy.seznam(),
-                           "sekce": vlakno.enabled(), "tymy_plugin": tymy.plugin_bezi(),
-                           "pocitace": naplanovane.pocitace(), "chaty": postavy.vsechny_chaty(),
-                           "sablony": postavy.SABLONY, "styly": list(postavy.STYLY),
-                           "napojeni": sorted((core._claude_json().get("mcpServers") or {}).keys())})
+        return self._json(seznam())
 
     def _project(self, payload):
         """Štítek, briefing, archivace, přidání a odebrání projektu.
@@ -4052,6 +4069,7 @@ def start():
     from . import spotreba_pc, stopka
     spotreba_pc.start()
     stopka.pri_startu()          # rychlé (jeden soubor) a dřív, než se otevře první tab
+    vybava_server.start()        # skilly a pluginy z počítače i na server
     synchronizace.start()        # osobní nastavení přes server (na pozadí, jen přihlášeně)
     from . import hlas
     hlas.uklid()                 # starý místní Whisper a Piper pryč (na pozadí)

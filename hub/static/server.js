@@ -175,12 +175,37 @@
   }
 
   // `kryt` = obrázek už se chystá (zakryj), dokud se čeká na adresu.
+  /* Jeden odchod naráz: další klepnutí by rozdělanou navigaci jen utnulo a začalo znovu
+     (stalo se 1. 1. 2027: dvanáct přihlášení za devět vteřin a žádná stránka).
+     Když se stránka do NACTENI_MS nevymění, zkusí se to ještě jednou; kód v adrese už
+     nastavil přihlášení, takže druhý pokus vede rovnou dovnitř. Pak se to řekne. */
+  const NACTENI_MS = 12000;
+  let odchazi = false;
   async function prejdi(url, kryt) {
+    if (odchazi) return;
+    odchazi = true;
     global.HUB_LEAVING = true;
     try { sessionStorage.setItem(PRECHOD_KEY, String(Date.now())); } catch (_) { /* bez paměti */ }
     await (kryt || zakryj());
     location.href = url;
+    let pokus = 1;
+    const hlidac = () => {
+      if (pokus++ === 1) {
+        location.replace(url);
+        setTimeout(hlidac, NACTENI_MS);
+        return;
+      }
+      odchazi = false;
+      global.HUB_LEAVING = false;
+      if (global.hubApp && global.hubApp.hotovo) global.hubApp.hotovo();
+      if (global.toast) {
+        global.toast('Stránka se nenačetla. Zkus to znovu, a kdyby to nešlo, Aladina u hodin ukonči a otevři znovu.');
+      }
+    };
+    setTimeout(hlidac, NACTENI_MS);
   }
+  // Návrat tlačítkem Zpět vytáhne stránku z paměti i s příznakem „odcházím“.
+  global.addEventListener('pageshow', (e) => { if (e.persisted) odchazi = false; });
 
   /* Nová stránka je vykreslená → appka obrázek sundá, nejdéle po PRECHOD_MS. */
   const PRECHOD_MS = 5000;
@@ -208,7 +233,17 @@
   }
 
   /* ── na počítači: přejít na server ───────────────────────────────────────── */
-  async function go(io, opts) {
+  let bezi = null;
+  function go(io, opts) {
+    if (odchazi) return Promise.resolve({ok: true});
+    if (!bezi) {
+      if (io.toast) io.toast('Otevírám server…');
+      bezi = prejitNaServer(io, opts).finally(() => { bezi = null; });
+    }
+    return bezi;
+  }
+
+  async function prejitNaServer(io, opts) {
     // Jednou, před prvním vstupem do prostoru: smí Claude ze serveru sahat
     // i na tenhle počítač? Bez odpovědi by o tom člověk nevěděl.
     const cfg = io.state && io.state.config;

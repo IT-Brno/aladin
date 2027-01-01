@@ -156,11 +156,16 @@ def _uloz(agenti):
     _zapis(soubor(), {"agenti": agenti})
 
 
+# Agenti z prostoru na serveru (hub/agenti_server.py): neukládají se tu, jen je
+# tenhle počítač zná, takže chat s nimi dostane jejich pokyny.
+VZDALENI = {}
+
+
 def najdi(aid):
     if not aid:
         return None
     with _LOCK:
-        return next((a for a in _nacti() if a["id"] == aid), None)
+        return next((a for a in _nacti() if a["id"] == aid), None) or VZDALENI.get(aid)
 
 
 # ── čištění vstupu ──────────────────────────────────────────────────────────

@@ -705,6 +705,19 @@ pokračovat; doma na počítači zase dokončíš, co jsi začal na telefonu.
   domovy (`zrcadla/<id>.json`). Poprvé se kopírují chaty z posledních tří dnů.
 - **Vypnout** jde v appce na počítači: ⚙ → Data a synchronizace → *Chaty na serveru*.
 
+#### Agenti a skilly na obou místech
+
+Přihlášený počítač ukazuje **agenty, týmy a úkoly z prostoru na serveru**, i když
+je okno přepnuté na počítač (`hub/agenti_server.py`). Psaní agentovi jde do
+stejného vlákna jako na serveru. Co existuje jen v počítači, zůstává vidět taky;
+kdo na serveru žádné agenty nemá, má to jako dřív.
+
+**Vlastní skilly a pluginy appky** se z počítače samy pošlou na server
+(`hub/vybava_server.py`). Na serveru se nic nemaže a co jsi tam upravil, se
+nepřepíše. Neposílá se složka s heslem nebo klíčem ani větší než 1,5 MB, skilly
+od Anthropic server má sám. Vypnout: `"vybava_na_server": false` v
+`~/.claude/hub-config.json`. Pluginy Claude Code z katalogu se takhle nepřenášejí.
+
 #### Napojení ze serveru i na počítači
 
 Když Claude počítá na počítači, má po ruce i napojení, která máš v prostoru na

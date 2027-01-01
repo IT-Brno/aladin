@@ -57,6 +57,7 @@ setInterval(zkus, 3000);
  * IndexedDB a appka se otevře s ?sdileno=<id> — výběr chatu a nahrání na hub
  * pak obstará stránka (sdileni.js) s běžným přihlášením. Adresa akce ani
  * přesměrování nenesou nic tajného. */
+const LIMIT_MS = 25000;
 const SDILENI = '/sdilet';
 const SDILENI_DB = 'aladin-sdileni';     // stejné jméno v sdileni.js
 const SDILENI_STARI = 24 * 3600 * 1000;  // nevybrané sdílení se po dni zahodí
@@ -135,6 +136,8 @@ self.addEventListener('fetch', (ev) => {
     return;
   }
   if (req.mode !== 'navigate') return;   // zbytek jde rovnou na síť
-  ev.respondWith(fetch(req).catch(() => new Response(
+  // Bez limitu by zaseknutý požadavek držel okno na staré stránce donekonečna.
+  const limit = new Promise((_, chyba) => setTimeout(() => chyba(new Error('timeout')), LIMIT_MS));
+  ev.respondWith(Promise.race([fetch(req), limit]).catch(() => new Response(
     OFFLINE, {status: 503, headers: {'Content-Type': 'text/html; charset=utf-8'}})));
 });
