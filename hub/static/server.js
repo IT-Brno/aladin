@@ -74,7 +74,7 @@
   /* ── na serveru: odkud se přišlo ─────────────────────────────────────────── */
   function captureLocal() {
     const m = /(?:^#|&)local=([^&]+)/.exec(location.hash);
-    if (!m) return;
+    if (!m) return false;
     let back = '';
     try { back = decodeURIComponent(m[1]); } catch (_) { return; }
     // Jen hub na tomhle počítači. Odkaz s `#local=` na cizí web by jinak
@@ -112,6 +112,7 @@
       } catch (_) { /* bez localStorage zůstane jen sessionStorage */ }
     } catch (_) { /* bez sessionStorage cesta zpátky prostě nebude */ }
     history.replaceState(null, '', location.pathname + location.search);
+    return true;
   }
 
   function localBack() {
@@ -158,12 +159,26 @@
 
   /* Odchod okna na jinou adresu (počítač ↔ server, jiný prostor). Appka mezitím drží
      obrázek okna (desktop/main.js, nasadKryt), ať nic neproblikne; jinde se prostě přejde. */
-  async function prejdi(url) {
-    global.HUB_LEAVING = true;
+  const PRECHOD_KEY = 'hub.prechod';
+  function prisloOdjinud() {                     // jen přechod, ne nové otevření okna
+    try {
+      const kdy = Number(sessionStorage.getItem(PRECHOD_KEY)) || 0;
+      sessionStorage.removeItem(PRECHOD_KEY);
+      return Date.now() - kdy < 60000;
+    } catch (_) { return false; }
+  }
+
+  function zakryj() {
     const app = global.hubApp;
-    if (app && app.prechod) {
-      await Promise.race([Promise.resolve(app.prechod()).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
-    }
+    if (!app || !app.prechod) return null;
+    return Promise.race([Promise.resolve(app.prechod()).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  }
+
+  // `kryt` = obrázek už se chystá (zakryj), dokud se čeká na adresu.
+  async function prejdi(url, kryt) {
+    global.HUB_LEAVING = true;
+    try { sessionStorage.setItem(PRECHOD_KEY, String(Date.now())); } catch (_) { /* bez paměti */ }
+    await (kryt || zakryj());
     location.href = url;
   }
 
@@ -205,8 +220,11 @@
     if (global.HubPredplatne && cfg && !cfg.gateway_user) {
       await global.HubPredplatne.ensure(io);
     }
-    const res = await io.api('account', {action: 'connect'});
-    if (!res.url) return res;                 // {error, kind}
+    const kryt = zakryj();
+    const zustan = () => { if (kryt) kryt.then(() => global.hubApp.hotovo()); };
+    let res;
+    try { res = await io.api('account', {action: 'connect'}); } catch (e) { zustan(); throw e; }
+    if (!res.url) { zustan(); return res; }   // {error, kind}
     const here = new URL(location.href);
     here.hash = '';
     here.searchParams.delete('mode');
@@ -216,7 +234,7 @@
     await prejdi(res.url + '#local=' + encodeURIComponent(here.toString()) +
       '&app=' + encodeURIComponent(version) +
       (opts && opts.vstoupit !== undefined ? '&vstoupit=' + Number(opts.vstoupit) +
-        '&firma=' + encodeURIComponent(opts.firma || '') + '&text=' + encodeURIComponent((opts.text || '').slice(0, 8000)) : ''));
+        '&firma=' + encodeURIComponent(opts.firma || '') + '&text=' + encodeURIComponent((opts.text || '').slice(0, 8000)) : ''), kryt);
     return {ok: true};
   }
 
@@ -548,7 +566,7 @@
     return root;
   }
 
-  global.HubServer = {takeCil, nechCil, captureLocal, localBack, backTo, go, prejdi, poNacteni, panel, okno, gate, prihlaseni, odemkni,
+  global.HubServer = {takeCil, nechCil, captureLocal, localBack, backTo, go, prejdi, prisloOdjinud, poNacteni, panel, okno, gate, prihlaseni, odemkni,
                       isAppWindow, hostOf, appAtLeast, oldAppNote, friendly};
 
 })(window);

@@ -203,10 +203,15 @@ function applyMotiv(m) {
       link = document.createElement('link');
       link.id = 'hub-motiv';
       link.rel = 'stylesheet';
+      document.head.appendChild(link);
+    }
+    if (!link.hlidany) {               // odkaz mohl založit už index.html (vzhled z minula)
+      link.hlidany = true;
       // Přepínač „kde pracuju“ (renderMistoChips) se řídí tím, jestli motiv
       // ukazuje pole na úvodu — to je poznat až po načtení jeho CSS.
-      link.addEventListener('load', () => { if (typeof renderMistoChips === 'function') renderMistoChips(); });
-      document.head.appendChild(link);
+      const nacteny = () => { if (typeof renderMistoChips === 'function') renderMistoChips(); };
+      link.addEventListener('load', nacteny);
+      if (link.sheet) setTimeout(nacteny, 0);
     }
     if (link.getAttribute('href') !== href) link.setAttribute('href', href);
   }
@@ -273,6 +278,17 @@ function applyTheme() {
   } catch (_) { /* jiný prohlížeč — tam stačí color-scheme */ }
   // Každý tab má svou barvu — firemní je fialový i vedle modrého osobního.
   for (const tab of TABS) tab.term.options.theme = termTheme(tab);
+  zapamatujVzhled();
+}
+
+/* Vzhled pro příští načtení stránky — index.html ho nasadí dřív, než se cokoli ukáže. */
+function zapamatujVzhled() {
+  if (!STATE) return;                  // ještě se neví, který motiv platí
+  const h = document.documentElement, link = document.getElementById('hub-motiv');
+  try {
+    localStorage.setItem('hub-vzhled', JSON.stringify({css: h.style.cssText, tema: h.dataset.theme,
+      motiv: h.dataset.motiv || '', styl: link ? link.getAttribute('href').replace(/&t=[^&]*$/, '') : ''}));
+  } catch (_) { /* soukromé okno */ }
 }
 
 function setTheme(dark, remember) {
@@ -7666,7 +7682,7 @@ async function main() {
   appMenu();
   // Hub na serveru: appka sem přišla s `#local=`, cestou zpátky na počítač.
   // Čte se hned, ať adresa s tokenem nezůstane viset v řádku ani v historii.
-  HubServer.captureLocal();
+  const odjinud = [HubServer.prisloOdjinud(), HubServer.captureLocal()].some(Boolean);
   // Návrat ze serveru se zapíše dřív, než se načte zbytek hubu: kdo okno
   // zavře hned po návratu, má příště naskočit tady, ne zase na serveru.
   const returned = await applyReturn();
@@ -7684,7 +7700,7 @@ async function main() {
   if (STATE.config.zamceno && !STATE.setup) {
     HubServer.prihlaseni({...hubIO(), state: STATE}, {start: true});
   }
-  autoUpdateAtStart();
+  autoUpdateAtStart(!!(odjinud || returned));
   if (!STATE.config.gateway_user) HubPocitac.watchPending(hubIO());
 
   $('search').oninput = (ev) => renderProjects(ev.target.value);
@@ -8311,6 +8327,14 @@ window.hubServerUpdate = () => { closeServerUpdate(); srvNewest ? showServerUpda
  * verzi se to zkusí jednou za 10 minut. */
 const AUTO_TRIED_KEY = 'hub.autoUpdateTried';
 
+function splashAzPriInstalaci() {
+  let s = null;
+  return {
+    set(stage, msg) { if (stage !== 'check') (s = s || startSplash()).set(stage, msg); },
+    close() { if (s) s.close(); },
+  };
+}
+
 function startSplash() {
   const root = document.createElement('div');
   root.className = 'startsplash';
@@ -8383,17 +8407,18 @@ function autoOdloz(verze) {
   }, AUTO_ZKUS_MS);
 }
 
-async function autoUpdateAtStart() {
+/* `potichu` = okno jen přešlo odjinud (počítač ↔ server): animace až při skutečné instalaci. */
+async function autoUpdateAtStart(potichu) {
   if (STATE.config && STATE.config.auto_update === false) return;
   /* Instalace v okně (Setup.exe) běží ze ~/.claude/hub-src — aktualizace by tu složku
      stáhla znovu a smazala instalaci pod rukama („Cannot find path …hub-src\claude-hub.py“,
      Svobodovi 5. 11. 2026). Instalačka stejně nainstaluje, co přinesla; aktualizace až potom. */
   if (STATE.setup) return;
-  const splash = startSplash();
+  const splash = potichu ? splashAzPriInstalaci() : startSplash();
   const started = Date.now();
   const finish = async () => {
     // Aspoň chvilku, ať animace neproblikne.
-    await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - started))));
+    if (!potichu) await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - started))));
     splash.close();
   };
   splash.set('check', 'Kontroluji aktualizace…');

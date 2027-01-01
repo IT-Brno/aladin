@@ -313,6 +313,12 @@ function noveOkno(url) {
   win.webContents.on('render-process-gone', () => { try { win.reload(); } catch (_) { /* okno už není */ } });
   // Server neodpověděl: chybová stránka má být vidět hned, ne až po KRYT_MS.
   win.webContents.on('did-fail-load', (_e, kod, _p, _u, hlavni) => { if (hlavni && kod !== -3) sundejKryt(win); });
+  // Přihlašovací stránka serveru nebo starší hub se sám neozve (`appka:hotovo`).
+  win.webContents.on('did-finish-load', () => {
+    if (!win.__kryt) return;
+    win.webContents.executeJavaScript('!!(window.HubServer && HubServer.poNacteni)')
+      .then((ozveSe) => { if (!ozveSe) sundejKryt(win); }, () => sundejKryt(win));
+  });
   // Hub se před zavřením ptá (beforeunload), když by se utnula rozdělaná práce.
   // Chrome na to ukáže dialog, Electron zavření bez ptaní zablokuje — okno by
   // nešlo zavřít a Cmd+Q by nic neudělalo. Zeptáme se tedy sami.
@@ -625,7 +631,8 @@ async function nasadKryt(win) {
   const vrstva = async (wc, x, y, width, height) => {
     const s = await wc.capturePage();
     if (s.isEmpty()) return false;
-    html.push(`<img src="${s.toDataURL()}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px">`);
+    // JPEG: PNG celého okna se skládá přes půl vteřiny.
+    html.push(`<img src="data:image/jpeg;base64,${s.toJPEG(94).toString('base64')}" style="left:${x}px;top:${y}px;width:${width}px;height:${height}px">`);
     return true;
   };
   const [sirka, vyska] = win.getContentSize();
@@ -705,8 +712,9 @@ function mostMenu() {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || IS_MAC) return;
     win.__menuVListe = !!ano;
-    win.setAutoHideMenuBar(!!ano);
-    win.setMenuBarVisibility(!ano);
+    // Jen když se něco mění: na Linuxu by nastavení téhož lištu na okamžik ukázalo.
+    if (win.isMenuBarAutoHide() !== !!ano) win.setAutoHideMenuBar(!!ano);
+    if (win.isMenuBarVisible() === !!ano) win.setMenuBarVisibility(!ano);
   });
 }
 

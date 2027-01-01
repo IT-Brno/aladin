@@ -2508,6 +2508,11 @@ class Handler(BaseHTTPRequestHandler):
                 pocitac.wake()
                 return self._json(res)
             if action == "local":
+                # Okno se právě vrací ze serveru a k hubu se teprve připojí. Hlídač zavřeného
+                # okna (claude-hub.py, wait_for_page) by jinak počítal od chvíle, kdy odešlo,
+                # a hub ukončil dřív, než se stránka načte.
+                if HUB.last_empty_at is not None:
+                    HUB.last_empty_at = time.time() + 30
                 core.save_config({"server_mode": False})
                 HUB.na_serveru = False
                 return self._json({"ok": True})

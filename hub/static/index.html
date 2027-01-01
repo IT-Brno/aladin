@@ -47,6 +47,26 @@
 <link rel="stylesheet" href="/sdileni-okno.css">
 <link rel="stylesheet" href="/synchronizace.css">
 <link rel="stylesheet" href="/github-repa.css">
+<script>
+/* Vzhled z minula (hub.js, zapamatujVzhled) hned, ne až po načtení skriptů a stavu:
+   bez něj každé načtení i přechod počítač ↔ server na chvíli ztmavly. */
+(function () {
+  try {
+    var v = JSON.parse(localStorage.getItem('hub-vzhled') || 'null'), h = document.documentElement;
+    if (!v || !v.css) return;
+    h.style.cssText = v.css;
+    h.dataset.theme = v.tema;
+    h.dataset.motiv = v.motiv || '';
+    if (v.styl && v.styl.indexOf('/api/motiv-soubor?') === 0) {
+      var l = document.createElement('link');
+      l.id = 'hub-motiv';
+      l.rel = 'stylesheet';
+      l.href = v.styl + '&t=' + encodeURIComponent(new URLSearchParams(location.search).get('t') || '');
+      document.head.appendChild(l);
+    }
+  } catch (_) { /* první spuštění: vzhled nastaví hub.js */ }
+})();
+</script>
 </head>
 <body>
 
