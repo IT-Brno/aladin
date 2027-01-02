@@ -277,6 +277,7 @@ class Session:
         self._vystup_at = 0.0
         self._prekresluje = False
         self._vstup_at = 0.0
+        self._text_at = 0.0             # poslední výstup s písmeny nebo číslicemi (animace se nepočítá, fronta.py)
         # Kdy Claude Code po startu ukázal pole pro zprávu (❯ + patička) —
         # od té chvíle bere vstup, není třeba čekat pevnou dobu (fronta.py).
         self._pripraven_at = 0.0
@@ -300,6 +301,10 @@ class Session:
     _DUVERA = re.compile(r"(trust (this|the files in this|the contents of this) (folder|directory|workspace)|"
                          r"do you trust|trust this workspace)", re.I)
     _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+    # Řídicí sekvence včetně výběru znakové sady a useknutého konce kusu — ať z nich
+    # nezbude písmeno, které by se počítalo jako text (_text_at).
+    _RIDICI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\[[0-?]*[ -/]*$|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[ -/]*[0-~]")
+    _OBSAH = re.compile(r"[^\W_]")
 
     def _potvrd_duveru(self, text):
         """Claude Code i Gemini se na začátku ptají „věříš téhle složce?“. Tab nad
@@ -350,6 +355,8 @@ class Session:
                 if len(self.buffer) > SCROLLBACK:
                     del self.buffer[:len(self.buffer) - SCROLLBACK]
                 text = self._decoder.decode(data)
+                if self._OBSAH.search(self._RIDICI.sub("", text)):
+                    self._text_at = self._vystup_at
                 self._potvrd_duveru(text)
                 if not self._pripraven_at and text:
                     self._hlidej_pripravenost(text)
@@ -521,6 +528,7 @@ class Session:
             self.uspany = False
             self.started = self.posledni = time.time()
             self._vystup_at = 0.0
+            self._text_at = 0.0
             self._pripraven_at = 0.0
             self._pripraven_okno = ""
             self.resume = (env or {}).get("HUB_AGENT_RESUME", "") or self.resume
