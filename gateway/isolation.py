@@ -123,7 +123,7 @@ def wrap(mode, argv, home, extra_ro=(), extra_rw=(), limits=None, unit="",
     if mode == "none":
         return _limited(list(argv), limits, unit)
     if mode == "bwrap":
-        sandbox = _bwrap(argv, home, extra_ro, extra_rw, aliases, masks, tmp)
+        sandbox = _bwrap(argv, home, extra_ro, extra_rw, aliases, masks, tmp, _cgroup_scope(unit))
         if PER_USER and ucet and unit:
             # Scope zakládá root ve SYSTÉMOVÉM manažeru (--uid), ne v uživatelském
             # manažeru účtu hub. Limity si spouštěč nastaví sám, proto `limits`
@@ -163,7 +163,17 @@ def _limited(argv, limits, unit=""):
     return scope + argv
 
 
-def _bwrap(argv, home, extra_ro, extra_rw=(), aliases=(), masks=(), tmp=""):
+def _cgroup_scope(unit):
+    """Kde bude cgroup scope, ve které prostor poběží, nebo ''. Když se sandbox skládá, scope ještě není,
+    cesta se proto odvodí: `systemd-run --user --scope` zakládá v app.slice, root (PER_USER) v system.slice."""
+    if not unit:
+        return ""
+    uid = os.getuid()
+    slozka = "system.slice" if PER_USER else f"user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+    return f"/sys/fs/cgroup/{slozka}/{unit}.scope"
+
+
+def _bwrap(argv, home, extra_ro, extra_rw=(), aliases=(), masks=(), tmp="", cgroup=""):
     # /tmp na disku (workspace.tmp_na_disku), jinak v paměti. Tmpfs se počítá
     # do stropu paměti prostoru — velký soubor v /tmp ho uměl shodit.
     tmp_args = ["--bind", tmp, "/tmp"] if tmp and os.path.isdir(tmp) else ["--tmpfs", "/tmp"]
@@ -208,6 +218,11 @@ def _bwrap(argv, home, extra_ro, extra_rw=(), aliases=(), masks=(), tmp=""):
     resolv = os.path.realpath("/etc/resolv.conf")
     if resolv != "/etc/resolv.conf" and os.path.isfile(resolv):
         cmd += ["--ro-bind", os.path.dirname(resolv), os.path.dirname(resolv)]
+    if cgroup:
+        # Hub uvnitř podle svého stropu paměti uspává nečinné chaty (hub/uspavani.py) a hlásí, že paměť dochází.
+        # Bez téhle složky viděl jen paměť celého serveru a prostor narazil na strop dřív. Jen vlastní scope:
+        # ve jménech ostatních jsou e-maily lidí. `-try` = když tam není, prostor se spustí i tak.
+        cmd += ["--ro-bind-try", cgroup, cgroup]
     for path in extra_ro:
         # (zdroj, cíl) = přivázat jinou složku na známé místo — tak jede
         # prostor z připravené verze hubu, a uvnitř je to pořád REPO_DIR.

@@ -1,4 +1,4 @@
-"""Dvě chyby, které se projeví jen na Windows. Spuštění: py -3 tests/test_windows_soubory.py"""
+"""Dvě chyby, které se projeví jen na Windows. Spuštění: py -3 tools/test_windows_soubory.py"""
 import json, os, subprocess, sys, tempfile, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
