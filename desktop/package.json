@@ -1,7 +1,7 @@
 {
   "name": "claude-code-hub-desktop",
   "productName": "Aladin",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Okno pro Aladina: vlastní aplikace s vlastním menu a novými okny místo karty v Chromu.",
   "main": "main.js",
   "license": "MIT",
@@ -14,8 +14,8 @@
     "dist": "npm run ikony && electron-builder --publish never"
   },
   "devDependencies": {
-    "electron": "^39.0.0",
-    "electron-builder": "^26.0.0",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.1",
     "playwright": "1.63.0"
   },
   "build": {
@@ -68,5 +68,11 @@
       }
     ]
   },
-  "desktopName": "claude-code-hub.desktop"
+  "desktopName": "claude-code-hub.desktop",
+  "overrides": {
+    "tar": "^8.2.4",
+    "cross-spawn@^7.0.0": "^7.1.1",
+    "minimatch@^9.0.0": "^11.0.33",
+    "minimatch@^10.0.0": "^11.0.33"
+  }
 }
