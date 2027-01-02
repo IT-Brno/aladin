@@ -189,18 +189,40 @@ def _prihlaseni(user):
     Klíč API brány, jinak předplatné, na kterém ten člověk jede
     (workspace.predplatne) — obojí s prázdným domovem
     brány. Jako poslední vlastní přihlášení účtu, pod kterým brána běží (kdo
-    se na serveru jako `hub` přihlásil `claude`), s jeho domovem."""
+    se na serveru jako `hub` přihlásil `claude`), s jeho domovem.
+    Klíč, na kterém došel kredit, se přeskočí, když je kam: jinak by brána
+    (i Aladin na WhatsAppu) mlčela, i když vedle leží předplatné, které jede."""
     prazdny = os.path.join(uloziste.DIR, "claude-domov")
     key = workspace.api_key()
-    if key:
-        return {"ANTHROPIC_API_KEY": key}, prazdny
     sub = workspace.predplatne(user) if user else None
+    home = os.path.expanduser("~")
+    vlastni = os.path.isfile(os.path.join(home, ".claude", ".credentials.json"))
+    if key and not ((sub or vlastni) and _bez_kreditu(key)):
+        return {"ANTHROPIC_API_KEY": key}, prazdny
     if sub:
         return {"CLAUDE_CODE_OAUTH_TOKEN": sub["token"]}, prazdny
-    home = os.path.expanduser("~")
-    if os.path.isfile(os.path.join(home, ".claude", ".credentials.json")):
-        return {}, home
-    return None
+    return ({}, home) if vlastni else None
+
+
+def _bez_kreditu(key):
+    """Na klíči API prokazatelně došel kredit (gateway/kredit.py); když se to nedá zjistit, tak ne."""
+    from . import kredit
+    try:
+        return kredit.stav(key, cekat=kredit.CEKAT) == "dosel"
+    except Exception:
+        return False
+
+
+def duvod(r):
+    """Proč `claude -p` neodpověděl, jedním slovem do záznamu (nikdy text, mohl by v něm být obsah zprávy)."""
+    text = ((r.stdout or "") + " " + (r.stderr or "")).lower()
+    for slovo, znaky in (("kredit", ("credit balance",)),
+                         ("prihlaseni", ("invalid api key", "x-api-key", "authentication", "oauth", "please run /login")),
+                         ("limit", ("usage limit", "hit your limit", "rate limit", "rate_limit")),
+                         ("pretizeni", ("overloaded", "529", "api error: 5"))):
+        if any(z in text for z in znaky):
+            return slovo
+    return "prazdna" if r.returncode == 0 else f"kod-{r.returncode}"
 
 
 def _fakta(c):

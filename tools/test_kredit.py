@@ -235,6 +235,41 @@ class Space(unittest.TestCase):
         self.assertEqual(cteni._bloky_zpravy(entry)[0]["text"], "Credit balance is too low")
 
 
+class BranaPreskociPrazdnyKlic(unittest.TestCase):
+    """Brána sama (i Aladin na WhatsAppu) nesahá po klíči bez kreditu, když má kam jinam."""
+
+    def prihlaseni(self, stav, sub, vlastni=False, key=KEY):
+        from gateway import rozbor
+        with mock.patch.object(workspace, "api_key", lambda *a: key), \
+                mock.patch.object(workspace, "predplatne", lambda u: sub), \
+                mock.patch.object(kredit, "stav", lambda k, cekat=0.0: stav), \
+                mock.patch.object(rozbor.os.path, "isfile", lambda p: vlastni):
+            return rozbor._prihlaseni({"id": 1})
+
+    def test_prazdny_klic_a_predplatne(self):
+        self.assertEqual(self.prihlaseni("dosel", {"token": TOK})[0], {"CLAUDE_CODE_OAUTH_TOKEN": TOK})
+
+    def test_klic_ktery_jede_ma_prednost(self):
+        for stav in ("ok", ""):          # "" = nedá se zjistit, nic se nemění
+            self.assertEqual(self.prihlaseni(stav, {"token": TOK})[0], {"ANTHROPIC_API_KEY": KEY})
+
+    def test_bez_predplatneho_vlastni_prihlaseni_brany(self):
+        env, domov = self.prihlaseni("dosel", None, vlastni=True)
+        self.assertEqual((env, domov), ({}, os.path.expanduser("~")))
+
+    def test_neni_kam_jinam(self):
+        self.assertEqual(self.prihlaseni("dosel", None)[0], {"ANTHROPIC_API_KEY": KEY})
+        self.assertIsNone(self.prihlaseni("dosel", None, key=""))
+
+    def test_duvod_chyby(self):
+        import subprocess
+        from gateway import rozbor
+        for out, kod, ceka in (("Credit balance is too low", 1, "kredit"), ("Invalid API key · Please run /login", 1, "prihlaseni"),
+                               ("You've hit your limit · resets 5am", 1, "limit"), ("API Error: 529", 1, "pretizeni"),
+                               ("", 0, "prazdna"), ("cokoliv", 3, "kod-3")):
+            self.assertEqual(rozbor.duvod(subprocess.CompletedProcess([], kod, out, "")), ceka)
+
+
 if __name__ == "__main__":
     try:
         unittest.main()

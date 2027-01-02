@@ -566,6 +566,47 @@ class Podklady(ProvozZaklad):
         self.assertEqual(videno["manifest"], {"skupina Vedení.md": {"text": "tajné"}})
         self.assertEqual([f for f in os.listdir(domov) if f.endswith(".json")], [])   # nic nezůstane
 
+    def _claude_vraci(self, *vysledky):
+        """Opravdové `_zeptat_se` s podstrčenými výsledky `claude -p`; vrátí (odpověď, počet volání, důvody v záznamu)."""
+        import json as _json
+        import subprocess as _sp
+        wp._zeptat_se = self._zeptat
+        puvodni = (wp.rozbor._claude, wp.rozbor._prihlaseni, wp.rozbor.VYPNUTO, wp.subprocess.run, wp.OPAKOVAT_PO)
+        domov, volani, fronta = tempfile.mkdtemp(prefix="hub-wa-domov-"), [], list(vysledky)
+        if os.path.exists(wa._zaznam()):
+            os.unlink(wa._zaznam())
+
+        def run(args, **kw):
+            volani.append(args)
+            v = fronta.pop(0)
+            if isinstance(v, Exception):
+                raise v
+            return _sp.CompletedProcess(args, v[0], v[1], "")
+        wp.rozbor._claude, wp.rozbor._prihlaseni = (lambda: "/bin/true"), (lambda platce: ({}, domov))
+        wp.rozbor.VYPNUTO, wp.subprocess.run, wp.OPAKOVAT_PO = False, run, 0
+        try:
+            odpoved = wp._zeptat_se("a", "S", [], "tajný dotaz")
+        finally:
+            wp.rozbor._claude, wp.rozbor._prihlaseni, wp.rozbor.VYPNUTO, wp.subprocess.run, wp.OPAKOVAT_PO = puvodni
+        zaznam = ""
+        if os.path.exists(wa._zaznam()):
+            with open(wa._zaznam(), encoding="utf-8") as fh:
+                zaznam = fh.read()
+        self.assertNotIn("tajný", zaznam)
+        radky = [_json.loads(r) for r in zaznam.splitlines()]
+        return odpoved, len(volani), [r["duvod"] for r in radky if r["akce"] == "claude-chyba"]
+
+    def test_kratky_vypadek_se_zkusi_znovu(self):
+        self.assertEqual(self._claude_vraci((1, "API Error: 529 overloaded"), (0, "Tady jsem.")),
+                         ("Tady jsem.", 2, ["pretizeni"]))
+
+    def test_dosly_kredit_se_zapise_a_neopakuje(self):
+        self.assertEqual(self._claude_vraci((1, "Credit balance is too low")), ("", 1, ["kredit"]))
+
+    def test_vyprseni_casu_se_zapise(self):
+        import subprocess as _sp
+        self.assertEqual(self._claude_vraci(_sp.TimeoutExpired("claude", 1)), ("", 1, ["cas"]))
+
     def test_poznamky_ctou_i_prepis_skupiny(self):
         soubory = {"skupina Vedení.md": {"text": "rozpočet je 120 tisíc"}}
         self.assertIn("120 tisíc", wp.wa_poznamky.nastroj(soubory, "hledat", {"dotaz": "rozpocet"}))
